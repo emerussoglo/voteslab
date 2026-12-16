@@ -1,0 +1,47 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
+import { apiFetch, DEFAULT_SITE_NAME } from '@/lib/api';
+import type { AppConfig } from '@/components/PublicLayout';
+
+const INITIAL_CONFIG: AppConfig = {
+  siteName: DEFAULT_SITE_NAME,
+  countries: [],
+  legal: {
+    company: `${DEFAULT_SITE_NAME} Afrique SAS`,
+    email: 'support@voteslab.africa',
+    phone: '+225 07 00 00 00 00',
+    address: "Plateau, Rue du Commerce, Abidjan, Côte d'Ivoire",
+  },
+};
+
+export function usePublicRuntime() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [config, setConfig] = useState<AppConfig>(INITIAL_CONFIG);
+
+  const refreshConfig = useCallback(async () => {
+    try {
+      const nextConfig = await apiFetch<AppConfig>('/api/config');
+      setConfig(nextConfig);
+      document.title = `${nextConfig.siteName} — Vote en ligne & Billetterie pour événements africains`;
+    } catch {
+      // Keep the stable fallback configuration.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshConfig();
+  }, [refreshConfig]);
+
+  const navigate = useCallback(
+    (path: string) => {
+      router.push(path);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [router],
+  );
+
+  return { config, navigate, pathname: pathname || '/', refreshConfig };
+}

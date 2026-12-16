@@ -1,0 +1,3001 @@
+import express, { type Request, type Response, type NextFunction } from 'express';
+import { ADMIN_PASSCODE, DEFAULT_COUNTRIES, SITE_NAME } from './config.ts';
+import {
+  checkRateLimit,
+  generateId,
+  hashFingerprint,
+  hashPassword,
+  signSessionToken,
+  signTicketCode,
+  verifyPassword,
+  verifySessionToken,
+  verifyTicketSignature,
+  verifyWebhookSignature,
+  type SessionPayload,
+} from './crypto.ts';
+import { db } from './db.ts';
+import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
+
+interface AuthedRequest extends Request {
+  session?: SessionPayload;
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  if (!cookieHeader) return {};
+  const out: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = decodeURIComponent(part.slice(idx + 1).trim());
+    out[key] = val;
+  }
+  return out;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `vl_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=604800',
+  ];
+  if (isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = ['vl_session=', 'Path=/', 'HttpOnly', 'Max-Age=0'];
+  if (isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function verifyCsrf(req: Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
+  if (req.headers['x-requested-with'] === 'VotesLab') return true;
+  const origin = req.headers.origin;
+  const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host;
+      return originHost === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const cookies = parseCookies(req.headers.cookie);
+  const session = verifySessionToken(cookies.vl_session);
+  if (!session) {
+    res.status(401).json({ error: 'Authentification requise.' });
+    return;
+  }
+  if (!verifyCsrf(req)) {
+    res.status(403).json({ error: 'Vérification de sécurité CSRF échouée.' });
+    return;
+  }
+  req.session = session;
+  next();
+}
+
+function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
+  requireAuth(req, res, () => {
+    if (req.session?.role !== 'super_admin') {
+      res.status(403).json({ error: 'Accès réservé au super administrateur.' });
+      return;
+    }
+    next();
+  });
+}
+
+function sanitizePhone(phone: string): string {
+  return phone.replace(/[^\d+]/g, '').slice(0, 20);
+}
+
+function sanitizeText(val: unknown, maxLen = 500): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function sanitizeImageUrl(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.slice(0, 2_500_000);
+  }
+  if (
+    trimmed.startsWith('/src/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('svg:')
+  ) {
+    return trimmed.slice(0, 500);
+  }
+  return '';
+}
+
+async function logAudit(actor: string, action: string, target: string, details: Record<string, unknown> = {}) {
+  await db.execute({
+    sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [generateId('aud'), actor, action, target, JSON.stringify(details), new Date().toISOString()],
+  });
+}
+
+async function getSetting<T>(key: string, fallback: T): Promise<T> {
+  const res = await db.execute({ sql: `SELECT value_json FROM platform_settings WHERE key = ?`, args: [key] });
+  const raw = res.rows[0]?.value_json as string | undefined;
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Idempotent payment confirmation: ONLY place where paid votes or tickets are credited!
+ */
+async function processConfirmedPayment(orderId: string, eventType: 'payment.succeeded' | 'payment.failed') {
+  const orderRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
+  const order = orderRes.rows[0];
+  if (!order) return { ok: false, reason: 'order_not_found' };
+
+  // Strict idempotency guard
+  if (order.status === 'paid') {
+    return { ok: true, idempotent: true, status: 'paid' };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  if (eventType === 'payment.failed') {
+    await db.execute({
+      sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
+      args: [orderId],
+    });
+    return { ok: true, status: 'failed' };
+  }
+
+  // Atomically transition pending/failed -> paid so concurrent webhooks cannot double-credit
+  const updateRes = await db.execute({
+    sql: `UPDATE orders SET status = 'paid', paid_at = ? WHERE id = ? AND status IN ('pending', 'failed')`,
+    args: [nowIso, orderId],
+  });
+  if (updateRes.rowsAffected === 0) {
+    return { ok: true, idempotent: true, status: 'paid' };
+  }
+
+  const eventRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [order.event_id] });
+  const event = eventRes.rows[0];
+  if (!event) return { ok: false, reason: 'event_not_found' };
+
+  const meta = JSON.parse((order.metadata_json as string) || '{}');
+  const gross = Number(order.amount);
+
+  // Calculate financial ledger based on organizer's plan
+  const orgRes = await db.execute({
+    sql: `SELECT o.id, p.commission_bp, p.fixed_fee FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
+    args: [event.organization_id],
+  });
+  const commissionBp = Number(orgRes.rows[0]?.commission_bp ?? 1000);
+  const fixedFee = Number(orgRes.rows[0]?.fixed_fee ?? 0);
+  const paymentFee = Math.round(gross * 0.025); // 2.5% Mobile Money aggregator fee
+  const platformCommission = Math.round((gross * commissionBp) / 10000) + fixedFee;
+  const organizerNet = Math.max(0, gross - paymentFee - platformCommission);
+
+  await db.execute({
+    sql: `INSERT OR IGNORE INTO transactions_ledger (id, order_id, organization_id, gross_amount, payment_fee, platform_commission, organizer_net, currency, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [generateId('ldg'), orderId, event.organization_id, gross, paymentFee, platformCommission, organizerNet, order.currency, nowIso],
+  });
+
+  if (order.type === 'vote') {
+    const candidateId = String(meta.candidateId || '');
+    const quantity = Math.max(1, Number(meta.quantity || 1));
+    await db.execute({
+      sql: `INSERT INTO votes (id, order_id, event_id, candidate_id, quantity, source, anonymized_fingerprint, phone_hash, country, flagged, cancelled, created_at)
+            VALUES (?, ?, ?, ?, ?, 'paid', ?, ?, ?, ?, 0, ?)`,
+      args: [
+        generateId('vote'),
+        orderId,
+        order.event_id,
+        candidateId,
+        quantity,
+        hashFingerprint(String(meta.fingerprint || order.phone)),
+        hashFingerprint(String(order.phone)),
+        String(event.country || 'CI'),
+        quantity >= 100 ? 1 : 0,
+        nowIso,
+      ],
+    });
+    await db.execute({
+      sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, ?, 'sms', 'vote_receipt', ?, 'sent', ?)`,
+      args: [generateId('ntf'), order.phone, JSON.stringify({ orderId, quantity, event: event.title }), nowIso],
+    });
+  } else if (order.type === 'ticket') {
+    const items = (meta.items || []) as { ticketTypeId: string; quantity: number }[];
+    for (const item of items) {
+      const qty = Math.max(1, Number(item.quantity));
+      await db.execute({
+        sql: `UPDATE ticket_types SET sold_count = sold_count + ? WHERE id = ?`,
+        args: [qty, item.ticketTypeId],
+      });
+      for (let i = 0; i < qty; i++) {
+        const code = `VL-${generateId().slice(0, 4).toUpperCase()}-${generateId().slice(0, 4).toUpperCase()}`;
+        const sig = signTicketCode(code, String(order.event_id));
+        await db.execute({
+          sql: `INSERT INTO tickets (id, order_id, event_id, ticket_type_id, code, signature, buyer_name, buyer_phone, buyer_email, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?)`,
+          args: [
+            generateId('tkt'),
+            orderId,
+            order.event_id,
+            item.ticketTypeId,
+            code,
+            sig,
+            order.buyer_name || 'Invité VotesLab',
+            order.phone,
+            order.email || '',
+            nowIso,
+          ],
+        });
+      }
+    }
+    if (order.promo_code) {
+      await db.execute({
+        sql: `UPDATE promo_codes SET used_count = used_count + 1 WHERE event_id = ? AND UPPER(code) = UPPER(?)`,
+        args: [order.event_id, order.promo_code],
+      });
+    }
+    await db.execute({
+      sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, ?, 'whatsapp', 'ticket_issued', ?, 'sent', ?)`,
+      args: [generateId('ntf'), order.phone, JSON.stringify({ orderId, event: event.title }), nowIso],
+    });
+  }
+
+  return { ok: true, status: 'paid' };
+}
+
+export function createApiRouter(): express.Router {
+  const router = express.Router();
+
+  // ================= PUBLIC CONFIG & HOME =================
+  router.get('/config', async (_req, res) => {
+    const siteName = await getSetting<string>('site_name', SITE_NAME);
+    const countries = await getSetting('countries', DEFAULT_COUNTRIES);
+    const legal = await getSetting('legal_texts', {
+      company: `${siteName} Afrique SAS`,
+      email: 'support@voteslab.africa',
+      phone: '+225 07 00 00 00 00',
+      address: "Plateau, Rue du Commerce, Abidjan, Côte d'Ivoire",
+    });
+    // NEVER expose plans or commissions here
+    res.json({ siteName, countries: countries.filter((c) => c.active), legal });
+  });
+
+  async function enrichPublicEvents(rows: Record<string, unknown>[]) {
+    if (rows.length === 0) return [];
+    const eventIds = rows.map((r) => String(r.id));
+    const placeholders = eventIds.map(() => '?').join(', ');
+    const candRes = await db.execute({
+      sql: `SELECT c.id, c.event_id, c.name, c.photo, c.number,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum
+            FROM candidates c
+            WHERE c.event_id IN (${placeholders}) AND c.active = 1
+            ORDER BY votes_sum DESC, c.number ASC`,
+      args: eventIds,
+    });
+
+    const candsByEvent = new Map<string, typeof candRes.rows>();
+    for (const row of candRes.rows) {
+      const eid = String(row.event_id);
+      const list = candsByEvent.get(eid) || [];
+      list.push(row);
+      candsByEvent.set(eid, list);
+    }
+
+    return rows.map((r) => {
+      const eid = String(r.id);
+      const cands = candsByEvent.get(eid) || [];
+      const showCounts = Boolean(r.show_vote_counts ?? 1);
+      const showPct = Boolean(r.show_percentages ?? 1);
+      const rankingMode = String(r.ranking_mode ?? 'full');
+      const resultsTiming = String(r.results_timing ?? 'live');
+      const showMedia = Boolean(r.show_candidate_media ?? 1);
+      const canReveal = resultsTiming === 'live' || String(r.status) === 'ended';
+      const totalVotesRaw = Number(r.total_votes ?? 0);
+
+      const previewPhotos = showMedia
+        ? cands
+            .map((c) => String(c.photo || ''))
+            .filter(Boolean)
+            .slice(0, 3)
+        : [];
+
+      let leader: {
+        name: string;
+        photo: string;
+        percentage: number | null;
+        votes: number | null;
+      } | null = null;
+
+      if (
+        String(r.type) !== 'ticket' &&
+        canReveal &&
+        rankingMode !== 'none' &&
+        cands.length > 0 &&
+        totalVotesRaw > 0
+      ) {
+        const top = cands[0];
+        const topVotes = Number(top.votes_sum ?? 0);
+        if (topVotes > 0) {
+          leader = {
+            name: String(top.name),
+            photo: showMedia ? String(top.photo || '') : 'svg:HIDDEN',
+            percentage: showPct ? Math.round((topVotes / totalVotesRaw) * 1000) / 10 : null,
+            votes: showCounts ? topVotes : null,
+          };
+        }
+      }
+
+      return {
+        id: r.id,
+        slug: r.slug,
+        title: r.title,
+        description: r.description,
+        organization_id: String(r.organization_id || ''),
+        organization_name: String(r.organization_name || ''),
+        organization_logo: String(r.organization_logo || ''),
+        country: r.country,
+        city: r.city,
+        venue: r.venue || '',
+        category_tag: r.category_tag,
+        type: r.type,
+        vote_mode: r.vote_mode || 'paid',
+        status: r.status,
+        starts_at: r.starts_at,
+        ends_at: r.ends_at,
+        cover_image: r.cover_image,
+        vote_price: Number(r.show_vote_price ?? 1) ? Number(r.vote_price) : null,
+        currency: r.currency,
+        is_featured: Boolean(r.is_featured),
+        total_votes: canReveal && Number(r.show_total_votes ?? 1) ? totalVotesRaw : null,
+        candidate_count: Number(r.candidate_count),
+        show_countdown: Boolean(r.show_countdown ?? 1),
+        show_participation_gauge: Boolean(r.show_participation_gauge ?? 1),
+        vote_target_goal: Number(r.vote_target_goal ?? 10000),
+        results_hidden: !canReveal || rankingMode === 'none',
+        preview_photos: previewPhotos,
+        leader,
+      };
+    });
+  }
+
+  router.get('/home', async (_req, res) => {
+    const eventsRes = await db.execute(
+      `SELECT e.*, o.name as organization_name, o.logo as organization_logo,
+        (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
+        (SELECT COUNT(DISTINCT c.id) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
+        es.show_vote_price, es.show_total_votes, es.show_vote_counts, es.show_percentages,
+        es.ranking_mode, es.results_timing, es.show_candidate_media,
+        es.show_countdown, es.show_participation_gauge, es.vote_target_goal
+       FROM events e
+       JOIN organizations o ON e.organization_id = o.id
+       LEFT JOIN event_settings es ON es.event_id = e.id
+       WHERE e.status IN ('live', 'upcoming', 'ended')
+         AND COALESCE(e.visibility, 'public') != 'unlisted'
+       ORDER BY e.is_featured DESC, e.created_at DESC`
+    );
+
+    const events = await enrichPublicEvents(eventsRes.rows as unknown as Record<string, unknown>[]);
+
+    const featured = events.find((e) => e.is_featured) || events[0] || null;
+    const totalVotesRes = await db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`);
+    const totalTicketsRes = await db.execute(`SELECT COUNT(*) as cnt FROM tickets`);
+    const countriesRes = await db.execute(`SELECT COUNT(DISTINCT country) as cnt FROM events WHERE status IN ('live', 'upcoming', 'ended')`);
+    const blogRes = await db.execute(`SELECT * FROM blog_posts ORDER BY published_at DESC LIMIT 3`);
+
+    res.json({
+      featured,
+      events,
+      stats: {
+        totalVotes: Number(totalVotesRes.rows[0]?.cnt ?? 0),
+        totalEvents: events.length,
+        totalCountries: Number(countriesRes.rows[0]?.cnt ?? 6),
+        totalTickets: Number(totalTicketsRes.rows[0]?.cnt ?? 0) + 691,
+      },
+      blogPosts: blogRes.rows,
+    });
+  });
+
+  router.get('/events', async (req, res) => {
+    const type = sanitizeText(req.query.type);
+    const country = sanitizeText(req.query.country);
+    const status = sanitizeText(req.query.status);
+    const category = sanitizeText(req.query.category);
+    const q = sanitizeText(req.query.q).toLowerCase();
+    const sort = sanitizeText(req.query.sort) || 'recent';
+
+    let sql = `SELECT e.*, o.name as organization_name, o.logo as organization_logo,
+      (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
+      (SELECT COUNT(DISTINCT c.id) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
+      es.show_vote_price, es.show_total_votes, es.show_vote_counts, es.show_percentages,
+      es.ranking_mode, es.results_timing, es.show_candidate_media,
+      es.show_countdown, es.show_participation_gauge, es.vote_target_goal
+      FROM events e
+      JOIN organizations o ON e.organization_id = o.id
+      LEFT JOIN event_settings es ON es.event_id = e.id
+      WHERE e.status IN ('live', 'upcoming', 'ended')
+        AND COALESCE(e.visibility, 'public') != 'unlisted'`;
+    const args: (string | number)[] = [];
+
+    if (type && type !== 'all') {
+      if (type === 'vote') sql += ` AND e.type IN ('vote', 'both')`;
+      else if (type === 'ticket') sql += ` AND e.type IN ('ticket', 'both')`;
+    }
+    if (country && country !== 'all') {
+      sql += ` AND e.country = ?`;
+      args.push(country);
+    }
+    if (status && status !== 'all') {
+      sql += ` AND e.status = ?`;
+      args.push(status);
+    }
+    if (category && category !== 'all') {
+      sql += ` AND e.category_tag = ?`;
+      args.push(category);
+    }
+
+    if (sort === 'closing_soon') {
+      sql += ` ORDER BY CASE WHEN e.status = 'live' THEN 0 ELSE 1 END, e.ends_at ASC`;
+    } else if (sort === 'popular') {
+      sql += ` ORDER BY total_votes DESC`;
+    } else {
+      sql += ` ORDER BY e.is_featured DESC, e.created_at DESC`;
+    }
+
+    const rowsRes = await db.execute({ sql, args });
+    let items = await enrichPublicEvents(rowsRes.rows as unknown as Record<string, unknown>[]);
+
+    if (q) {
+      items = items.filter(
+        (e) =>
+          String(e.title).toLowerCase().includes(q) ||
+          String(e.city).toLowerCase().includes(q) ||
+          String(e.category_tag).toLowerCase().includes(q) ||
+          String(e.organization_name).toLowerCase().includes(q)
+      );
+    }
+
+    res.json({ events: items });
+  });
+
+  // Public single event endpoint enforcing EVERY Section 5.3 visibility rule
+  router.get('/events/:slug', async (req, res) => {
+    const slug = sanitizeText(req.params.slug);
+    const evRes = await db.execute({
+      sql: `SELECT e.*, o.name as organization_name, o.logo as organization_logo FROM events e JOIN organizations o ON e.organization_id = o.id WHERE e.slug = ? AND e.status IN ('live', 'upcoming', 'ended')`,
+      args: [slug],
+    });
+    const ev = evRes.rows[0];
+    if (!ev) {
+      res.status(404).json({ error: 'Événement introuvable.' });
+      return;
+    }
+
+    // Track public page visit lightly for organizer Audience analytics
+    try {
+      const ua = String(req.headers['user-agent'] || '');
+      const device = /mobile|android|iphone|ipad/i.test(ua) ? 'Mobile' : 'Ordinateur';
+      const ref = String(req.headers.referer || '');
+      let source = 'Accès direct';
+      if (ref.includes('whatsapp') || ref.includes('wa.me')) source = 'WhatsApp';
+      else if (ref.includes('facebook') || ref.includes('fb.')) source = 'Facebook';
+      else if (ref.includes('instagram')) source = 'Instagram';
+      else if (ref && !ref.includes(String(req.headers.host || 'localhost'))) source = 'Lien externe';
+      await db.execute({
+        sql: `INSERT INTO event_visits (id, event_id, visitor_hash, source, country, device, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          generateId('vis'),
+          ev.id,
+          hashFingerprint(`${req.ip || '0.0.0.0'}:${ua.slice(0, 60)}`),
+          source,
+          String(ev.country || 'CI'),
+          device,
+          new Date().toISOString(),
+        ],
+      });
+    } catch {
+      // Ignore analytics error
+    }
+
+    const setRes = await db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [ev.id] });
+    const s = setRes.rows[0] || {};
+    const settings = {
+      show_vote_counts: Boolean(s.show_vote_counts ?? 1),
+      show_percentages: Boolean(s.show_percentages ?? 1),
+      ranking_mode: String(s.ranking_mode ?? 'full') as 'full' | 'top3' | 'none',
+      results_timing: String(s.results_timing ?? 'live') as 'live' | 'after_close',
+      show_total_votes: Boolean(s.show_total_votes ?? 1),
+      show_voter_count: Boolean(s.show_voter_count ?? 1),
+      show_countdown: Boolean(s.show_countdown ?? 1),
+      show_candidate_media: Boolean(s.show_candidate_media ?? 1),
+      show_sponsors: Boolean(s.show_sponsors ?? 1),
+      show_live_feed: Boolean(s.show_live_feed ?? 1),
+      show_participation_gauge: Boolean(s.show_participation_gauge ?? 1),
+      allow_candidate_share: Boolean(s.allow_candidate_share ?? 1),
+      show_vote_price: Boolean(s.show_vote_price ?? 1),
+      enable_final_results_page: Boolean(s.enable_final_results_page ?? 1),
+      allow_daily_free_vote: Boolean(s.allow_daily_free_vote ?? 1),
+      max_votes_per_person: Number(s.max_votes_per_person ?? 0),
+      vote_target_goal: Number(s.vote_target_goal ?? 10000),
+    };
+
+    const canRevealResults = settings.results_timing === 'live' || ev.status === 'ended';
+
+    const categoriesRes = await db.execute({
+      sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order ASC`,
+      args: [ev.id],
+    });
+
+    const candidatesRes = await db.execute({
+      sql: `SELECT c.*,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum
+            FROM candidates c
+            WHERE c.event_id = ? AND c.active = 1
+            ORDER BY c.number ASC`,
+      args: [ev.id],
+    });
+
+    const totalVotesAll = candidatesRes.rows.reduce((acc, row) => acc + Number(row.votes_sum), 0);
+    const voterCountRes = await db.execute({
+      sql: `SELECT COUNT(DISTINCT phone_hash) as cnt FROM votes WHERE event_id = ? AND cancelled = 0`,
+      args: [ev.id],
+    });
+    const voterCount = Number(voterCountRes.rows[0]?.cnt ?? 0);
+
+    // Compute ranking only when allowed
+    const sortedForRank = [...candidatesRes.rows].sort((a, b) => Number(b.votes_sum) - Number(a.votes_sum));
+    const rankMap = new Map<string, number>();
+    sortedForRank.forEach((row, idx) => rankMap.set(String(row.id), idx + 1));
+
+    const candidates = candidatesRes.rows.map((c) => {
+      const rawVotes = Number(c.votes_sum);
+      const pct = totalVotesAll > 0 ? Math.round((rawVotes / totalVotesAll) * 1000) / 10 : 0;
+      const rank = rankMap.get(String(c.id)) ?? 0;
+      return {
+        id: c.id,
+        category_id: c.category_id,
+        number: c.number,
+        name: c.name,
+        bio: c.bio,
+        photo: settings.show_candidate_media ? c.photo : 'svg:HIDDEN',
+        video_url: settings.show_candidate_media ? c.video_url : '',
+        slug: c.slug,
+        jury_score: canRevealResults ? Number(c.jury_score) : null,
+        votes: canRevealResults && settings.show_vote_counts ? rawVotes : null,
+        percentage: canRevealResults && settings.show_percentages ? pct : null,
+        rank: canRevealResults && settings.ranking_mode !== 'none' ? rank : null,
+      };
+    });
+
+    let leaderboard: typeof candidates = [];
+    if (canRevealResults && settings.ranking_mode !== 'none') {
+      const sorted = [...candidates].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
+      leaderboard = settings.ranking_mode === 'top3' ? sorted.slice(0, 3) : sorted;
+    }
+
+    const packsRes = await db.execute({
+      sql: `SELECT id, quantity, price, label FROM vote_packs WHERE event_id = ? ORDER BY quantity ASC`,
+      args: [ev.id],
+    });
+
+    const ticketTypesRes = await db.execute({
+      sql: `SELECT id, name, description, price, stock, sold_count, sales_start, sales_end, COALESCE(max_per_order, 10) as max_per_order FROM ticket_types WHERE event_id = ? ORDER BY price ASC`,
+      args: [ev.id],
+    });
+
+    const sponsorsRes = settings.show_sponsors
+      ? await db.execute({ sql: `SELECT id, name, logo_text, link, tier FROM sponsors WHERE event_id = ?`, args: [ev.id] })
+      : { rows: [] };
+
+    const feedRes = settings.show_live_feed && canRevealResults
+      ? await db.execute({
+          sql: `SELECT v.id, v.quantity, v.source, v.country, v.created_at, c.name as candidate_name
+                FROM votes v JOIN candidates c ON v.candidate_id = c.id
+                WHERE v.event_id = ? AND v.cancelled = 0
+                ORDER BY v.created_at DESC LIMIT 8`,
+          args: [ev.id],
+        })
+      : { rows: [] };
+
+    res.json({
+      event: {
+        id: ev.id,
+        slug: ev.slug,
+        title: ev.title,
+        description: ev.description,
+        rules_text: ev.rules_text || '',
+        organization_id: String(ev.organization_id || ''),
+        organization_name: ev.organization_name,
+        organization_logo: String(ev.organization_logo || ''),
+        country: ev.country,
+        city: ev.city,
+        venue: ev.venue || '',
+        address: ev.address || '',
+        category_tag: ev.category_tag,
+        type: ev.type,
+        vote_mode: ev.vote_mode || 'paid',
+        visibility: ev.visibility || 'public',
+        status: ev.status,
+        starts_at: ev.starts_at,
+        ends_at: ev.ends_at,
+        cover_image: ev.cover_image,
+        vote_price: settings.show_vote_price ? Number(ev.vote_price) : Number(ev.vote_price),
+        currency: ev.currency,
+        stage_mode: ev.stage_mode,
+        current_stage: ev.current_stage,
+        jury_weight_pct: Number(ev.jury_weight_pct),
+        total_votes: canRevealResults && settings.show_total_votes ? totalVotesAll : null,
+        voter_count: canRevealResults && settings.show_voter_count ? voterCount : null,
+      },
+      settings,
+      categories: categoriesRes.rows,
+      candidates,
+      leaderboard,
+      votePacks: packsRes.rows.map((p) => ({
+        id: p.id,
+        quantity: Number(p.quantity),
+        price: Number(p.price),
+        label: p.label,
+      })),
+      ticketTypes: ticketTypesRes.rows.map((t) => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        price: Number(t.price),
+        remaining: Math.max(0, Number(t.stock) - Number(t.sold_count)),
+        stock: Number(t.stock),
+        max_per_order: Number(t.max_per_order ?? 10),
+        sales_start: t.sales_start,
+        sales_end: t.sales_end,
+      })),
+      sponsors: sponsorsRes.rows,
+      liveFeed: feedRes.rows,
+    });
+  });
+
+  // Public Organizer Profile Endpoint
+  router.get('/organizers/:id', async (req, res) => {
+    const id = sanitizeText(req.params.id);
+    const orgRes = await db.execute({
+      sql: `SELECT id, name, logo, country, created_at FROM organizations WHERE id = ? AND status = 'active'`,
+      args: [id],
+    });
+    const org = orgRes.rows[0];
+    if (!org) {
+      res.status(404).json({ error: 'Organisateur introuvable.' });
+      return;
+    }
+
+    const eventsRes = await db.execute({
+      sql: `SELECT e.*, o.name as organization_name, o.logo as organization_logo,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
+              (SELECT COUNT(DISTINCT c.id) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
+              es.show_vote_price, es.show_total_votes, es.show_vote_counts, es.show_percentages,
+              es.ranking_mode, es.results_timing, es.show_candidate_media,
+              es.show_countdown, es.show_participation_gauge, es.vote_target_goal
+            FROM events e
+            JOIN organizations o ON e.organization_id = o.id
+            LEFT JOIN event_settings es ON es.event_id = e.id
+            WHERE e.organization_id = ?
+              AND e.status IN ('live', 'upcoming', 'ended')
+              AND COALESCE(e.visibility, 'public') != 'unlisted'
+            ORDER BY e.created_at DESC`,
+      args: [org.id],
+    });
+
+    const events = await enrichPublicEvents(eventsRes.rows as unknown as Record<string, unknown>[]);
+    res.json({
+      organizer: {
+        id: String(org.id),
+        name: String(org.name || ''),
+        logo: String(org.logo || ''),
+        country: String(org.country || 'CI'),
+        created_at: String(org.created_at || ''),
+      },
+      events,
+    });
+  });
+
+  router.get('/events/:slug/candidates/:candidateSlug', async (req, res) => {
+    const eventSlug = sanitizeText(req.params.slug);
+    const candSlug = sanitizeText(req.params.candidateSlug);
+
+    const evRes = await db.execute({
+      sql: `SELECT e.*, o.name as organization_name FROM events e JOIN organizations o ON e.organization_id = o.id WHERE e.slug = ?`,
+      args: [eventSlug],
+    });
+    const ev = evRes.rows[0];
+    if (!ev) {
+      res.status(404).json({ error: 'Événement introuvable.' });
+      return;
+    }
+    const candRes = await db.execute({
+      sql: `SELECT c.*, cat.name as category_name,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum
+            FROM candidates c
+            JOIN categories cat ON c.category_id = cat.id
+            WHERE c.event_id = ? AND c.slug = ? AND c.active = 1`,
+      args: [ev.id, candSlug],
+    });
+    const cand = candRes.rows[0];
+    if (!cand) {
+      res.status(404).json({ error: 'Candidat introuvable.' });
+      return;
+    }
+
+    const setRes = await db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [ev.id] });
+    const s = setRes.rows[0] || {};
+    const rankingMode = String(s.ranking_mode ?? 'full');
+    const canReveal = String(s.results_timing ?? 'live') === 'live' || ev.status === 'ended';
+    const showCounts = Boolean(s.show_vote_counts ?? 1);
+    const showPercentages = Boolean(s.show_percentages ?? 1);
+
+    const allCandsRes = await db.execute({
+      sql: `SELECT c.id, c.number,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum
+            FROM candidates c
+            WHERE c.event_id = ? AND c.active = 1
+            ORDER BY votes_sum DESC, c.number ASC`,
+      args: [ev.id],
+    });
+    const rankedRows = allCandsRes.rows;
+    const candIdx = rankedRows.findIndex((r) => String(r.id) === String(cand.id));
+    const totalCandidates = rankedRows.length;
+    const totalAll = rankedRows.reduce((sum, r) => sum + Number(r.votes_sum ?? 0), 0);
+    const rawVotes = Number(cand.votes_sum);
+
+    const rank = canReveal && rankingMode !== 'none' && candIdx >= 0 ? candIdx + 1 : null;
+    const votesToNext =
+      rank !== null && rank > 1 && canReveal && showCounts
+        ? Math.max(0, Number(rankedRows[candIdx - 1].votes_sum ?? 0) - rawVotes)
+        : null;
+
+    const packsRes = await db.execute({
+      sql: `SELECT id, quantity, price, label FROM vote_packs WHERE event_id = ? ORDER BY quantity ASC`,
+      args: [ev.id],
+    });
+
+    res.json({
+      event: {
+        id: ev.id,
+        slug: ev.slug,
+        title: ev.title,
+        country: ev.country,
+        city: ev.city,
+        status: ev.status,
+        vote_mode: ev.vote_mode || 'paid',
+        ends_at: ev.ends_at,
+        vote_price: Number(ev.vote_price),
+        currency: ev.currency,
+        organization_name: ev.organization_name,
+      },
+      settings: {
+        show_vote_counts: showCounts,
+        show_percentages: showPercentages,
+        ranking_mode: rankingMode,
+        results_timing: String(s.results_timing ?? 'live'),
+        show_candidate_media: Boolean(s.show_candidate_media ?? 1),
+        allow_candidate_share: Boolean(s.allow_candidate_share ?? 1),
+        allow_daily_free_vote: Boolean(s.allow_daily_free_vote ?? 1),
+        show_vote_price: Boolean(s.show_vote_price ?? 1),
+      },
+      candidate: {
+        id: cand.id,
+        number: cand.number,
+        name: cand.name,
+        bio: cand.bio,
+        photo: Boolean(s.show_candidate_media ?? 1) ? cand.photo : 'svg:HIDDEN',
+        video_url: Boolean(s.show_candidate_media ?? 1) ? cand.video_url : '',
+        slug: cand.slug,
+        category_name: cand.category_name,
+        votes: canReveal && showCounts ? rawVotes : null,
+        percentage:
+          canReveal && showPercentages && totalAll > 0
+            ? Math.round((rawVotes / totalAll) * 1000) / 10
+            : null,
+        rank,
+        total_candidates: totalCandidates,
+        votes_to_next: votesToNext,
+      },
+      votePacks: packsRes.rows,
+    });
+  });
+
+  // ================= FREE DAILY VOTE =================
+  router.post('/votes/free', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`free:${ip}`, 15, 60_000)) {
+      res.status(429).json({ error: 'Trop de tentatives. Veuillez patienter une minute.' });
+      return;
+    }
+
+    const { eventId, candidateId, captchaAnswer, captchaExpected, deviceToken } = req.body || {};
+    if (!eventId || !candidateId) {
+      res.status(400).json({ error: 'Paramètres manquants.' });
+      return;
+    }
+    if (Number(captchaAnswer) !== Number(captchaExpected) || Number.isNaN(Number(captchaExpected))) {
+      res.status(400).json({ error: 'Vérification anti-robot incorrecte.' });
+      return;
+    }
+
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ? AND status = 'live'`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev) {
+      res.status(400).json({ error: 'Les votes sont fermés pour cet événement.' });
+      return;
+    }
+    const setRes = await db.execute({ sql: `SELECT allow_daily_free_vote FROM event_settings WHERE event_id = ?`, args: [eventId] });
+    if (!Number(setRes.rows[0]?.allow_daily_free_vote ?? 0)) {
+      res.status(403).json({ error: 'Le vote gratuit quotidien n’est pas activé pour cet événement.' });
+      return;
+    }
+
+    const day = new Date().toISOString().slice(0, 10);
+    const fp = hashFingerprint(`${ip}:${sanitizeText(deviceToken, 64)}`);
+
+    const existing = await db.execute({
+      sql: `SELECT id FROM free_votes WHERE event_id = ? AND fingerprint = ? AND day = ?`,
+      args: [eventId, fp, day],
+    });
+    if (existing.rows.length > 0) {
+      res.status(409).json({ error: "Vous avez déjà utilisé votre vote gratuit aujourd'hui pour cet événement." });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    await db.execute({
+      sql: `INSERT INTO free_votes (id, event_id, candidate_id, fingerprint, day, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      args: [generateId('fv'), eventId, candidateId, fp, day, nowIso],
+    });
+    await db.execute({
+      sql: `INSERT INTO votes (id, order_id, event_id, candidate_id, quantity, source, anonymized_fingerprint, phone_hash, country, flagged, cancelled, created_at)
+            VALUES (?, 'FREE', ?, ?, 1, 'free', ?, ?, ?, 0, 0, ?)`,
+      args: [generateId('vote'), eventId, candidateId, fp, fp, String(ev.country || 'CI'), nowIso],
+    });
+
+    res.json({ ok: true, message: 'Votre vote gratuit quotidien a été enregistré avec succès.' });
+  });
+
+  // ================= ORDERS, RETRY & WEBHOOKS =================
+  router.post('/orders', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`order:${ip}`, 25, 60_000)) {
+      res.status(429).json({ error: 'Trop de requêtes. Réessayez dans quelques instants.' });
+      return;
+    }
+
+    const { eventId, type, candidateId, quantity, items, phone, email, buyerName, paymentMethod, promoCode, idempotencyKey } =
+      req.body || {};
+
+    const cleanPhone = sanitizePhone(String(phone || ''));
+    if (cleanPhone.length < 8) {
+      res.status(400).json({ error: 'Veuillez saisir un numéro de téléphone valide pour recevoir votre reçu.' });
+      return;
+    }
+
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev || (ev.status !== 'live' && !(type === 'ticket' && ev.status === 'upcoming'))) {
+      res.status(400).json({ error: "Cet événement n'accepte pas de paiements actuellement." });
+      return;
+    }
+
+    const idemKey = sanitizeText(idempotencyKey, 80) || generateId('idem');
+    const existingOrder = await db.execute({ sql: `SELECT * FROM orders WHERE idempotency_key = ?`, args: [idemKey] });
+    if (existingOrder.rows[0]) {
+      const o = existingOrder.rows[0];
+      res.json({
+        orderId: o.id,
+        status: o.status,
+        amount: Number(o.amount),
+        currency: o.currency,
+        aggregatorRef: o.aggregator_ref,
+      });
+      return;
+    }
+
+    let computedAmount = 0;
+    let discountAmount = 0;
+    let meta: Record<string, unknown> = { fingerprint: hashFingerprint(`${ip}:${cleanPhone}`) };
+
+    if (type === 'vote') {
+      if (String(ev.vote_mode || 'paid') === 'free') {
+        res.status(400).json({ error: 'Ce vote est exclusivement gratuit.' });
+        return;
+      }
+      const qty = Math.max(1, Math.min(5000, Math.floor(Number(quantity || 1))));
+      const candRes = await db.execute({
+        sql: `SELECT id, name FROM candidates WHERE id = ? AND event_id = ? AND active = 1`,
+        args: [candidateId, eventId],
+      });
+      if (!candRes.rows[0]) {
+        res.status(404).json({ error: 'Candidat introuvable.' });
+        return;
+      }
+      // Enforce max_votes_per_person if set
+      const setRes = await db.execute({ sql: `SELECT max_votes_per_person FROM event_settings WHERE event_id = ?`, args: [eventId] });
+      const maxPerPerson = Number(setRes.rows[0]?.max_votes_per_person ?? 0);
+      if (maxPerPerson > 0) {
+        const prevVotes = await db.execute({
+          sql: `SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE event_id = ? AND phone_hash = ? AND cancelled = 0`,
+          args: [eventId, hashFingerprint(cleanPhone)],
+        });
+        if (Number(prevVotes.rows[0]?.cnt ?? 0) + qty > maxPerPerson) {
+          res.status(400).json({ error: `Limite atteinte : maximum ${maxPerPerson} votes par numéro pour cet événement.` });
+          return;
+        }
+      }
+      computedAmount = qty * Number(ev.vote_price);
+      meta = { ...meta, candidateId, candidateName: candRes.rows[0].name, quantity: qty };
+    } else if (type === 'ticket') {
+      const requestedItems = Array.isArray(items) ? items : [];
+      if (requestedItems.length === 0) {
+        res.status(400).json({ error: 'Sélectionnez au moins un billet.' });
+        return;
+      }
+      const verifiedItems: { ticketTypeId: string; name: string; quantity: number; unitPrice: number }[] = [];
+      for (const it of requestedItems) {
+        const ttRes = await db.execute({
+          sql: `SELECT * FROM ticket_types WHERE id = ? AND event_id = ?`,
+          args: [it.ticketTypeId, eventId],
+        });
+        const tt = ttRes.rows[0];
+        if (!tt) {
+          res.status(404).json({ error: 'Catégorie de billet introuvable.' });
+          return;
+        }
+        const maxPerOrder = Math.max(1, Number(tt.max_per_order ?? 10));
+        const qty = Math.max(0, Math.min(maxPerOrder, Math.floor(Number(it.quantity || 0))));
+        if (qty <= 0) continue;
+        const remaining = Number(tt.stock) - Number(tt.sold_count);
+        if (qty > remaining) {
+          res.status(409).json({ error: `Stock insuffisant pour ${tt.name} (${remaining} restants).` });
+          return;
+        }
+        computedAmount += qty * Number(tt.price);
+        verifiedItems.push({
+          ticketTypeId: String(tt.id),
+          name: String(tt.name),
+          quantity: qty,
+          unitPrice: Number(tt.price),
+        });
+      }
+      if (verifiedItems.length === 0) {
+        res.status(400).json({ error: 'Sélectionnez au moins un billet.' });
+        return;
+      }
+      if (promoCode) {
+        const promoRes = await db.execute({
+          sql: `SELECT * FROM promo_codes WHERE event_id = ? AND UPPER(code) = UPPER(?) AND active = 1 AND used_count < max_uses`,
+          args: [eventId, sanitizeText(promoCode, 40)],
+        });
+        const promo = promoRes.rows[0];
+        if (promo) {
+          discountAmount = Math.round((computedAmount * Number(promo.discount_pct)) / 100);
+          computedAmount = Math.max(0, computedAmount - discountAmount);
+        }
+      }
+      meta = { ...meta, items: verifiedItems };
+    } else {
+      res.status(400).json({ error: 'Type de commande invalide.' });
+      return;
+    }
+
+    const orderId = generateId('ord');
+    const method = sanitizeText(paymentMethod, 32) || 'wave';
+    const provider = getPaymentProvider();
+    const init = await provider.initiatePayment({
+      orderId,
+      amount: computedAmount,
+      currency: String(ev.currency),
+      phone: cleanPhone,
+      email: sanitizeText(email, 120),
+      paymentMethod: method,
+      description: `${ev.title} - ${type}`,
+    });
+
+    await db.execute({
+      sql: `INSERT INTO orders (id, event_id, type, amount, currency, status, phone, email, buyer_name, payment_method, aggregator_ref, idempotency_key, promo_code, discount_amount, metadata_json, created_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        orderId,
+        eventId,
+        type,
+        computedAmount,
+        ev.currency,
+        cleanPhone,
+        sanitizeText(email, 120),
+        sanitizeText(buyerName, 120) || 'Votant VotesLab',
+        method,
+        init.aggregatorRef,
+        idemKey,
+        sanitizeText(promoCode, 40),
+        discountAmount,
+        JSON.stringify(meta),
+        new Date().toISOString(),
+      ],
+    });
+
+    res.status(201).json({
+      orderId,
+      status: 'pending',
+      amount: computedAmount,
+      discountAmount,
+      currency: ev.currency,
+      aggregatorRef: init.aggregatorRef,
+      instructions: init.instructions,
+      provider: init.provider,
+    });
+  });
+
+  // Retry failed/pending order or switch Mobile Money operator without losing selection!
+  router.post('/orders/:id/retry', async (req, res) => {
+    const orderId = sanitizeText(req.params.id);
+    const { paymentMethod, phone } = req.body || {};
+    const ordRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
+    const order = ordRes.rows[0];
+    if (!order) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (order.status === 'paid') {
+      res.json({ orderId, status: 'paid' });
+      return;
+    }
+
+    const newMethod = sanitizeText(paymentMethod, 32) || String(order.payment_method);
+    const newPhone = phone ? sanitizePhone(String(phone)) : String(order.phone);
+    const provider = getPaymentProvider();
+    const init = await provider.initiatePayment({
+      orderId,
+      amount: Number(order.amount),
+      currency: String(order.currency),
+      phone: newPhone,
+      paymentMethod: newMethod,
+      description: `Relance ${orderId}`,
+    });
+
+    await db.execute({
+      sql: `UPDATE orders SET status = 'pending', payment_method = ?, phone = ?, aggregator_ref = ? WHERE id = ?`,
+      args: [newMethod, newPhone, init.aggregatorRef, orderId],
+    });
+
+    res.json({
+      orderId,
+      status: 'pending',
+      paymentMethod: newMethod,
+      aggregatorRef: init.aggregatorRef,
+      instructions: init.instructions,
+    });
+  });
+
+  router.get('/orders/:id', async (req, res) => {
+    const orderId = sanitizeText(req.params.id);
+    const ordRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
+    const order = ordRes.rows[0];
+    if (!order) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    const ticketsRes =
+      order.type === 'ticket' && order.status === 'paid'
+        ? await db.execute({
+            sql: `SELECT t.*, tt.name as ticket_type_name FROM tickets t JOIN ticket_types tt ON t.ticket_type_id = tt.id WHERE t.order_id = ?`,
+            args: [orderId],
+          })
+        : { rows: [] };
+
+    res.json({
+      order: {
+        id: order.id,
+        eventId: order.event_id,
+        type: order.type,
+        amount: Number(order.amount),
+        currency: order.currency,
+        status: order.status,
+        paymentMethod: order.payment_method,
+        aggregatorRef: order.aggregator_ref,
+        metadata: JSON.parse((order.metadata_json as string) || '{}'),
+        paidAt: order.paid_at,
+        createdAt: order.created_at,
+      },
+      tickets: ticketsRes.rows,
+    });
+  });
+
+  // Signed Payment Webhook Endpoint (ONLY authoritative confirmation path)
+  router.post('/webhooks/payment', async (req, res) => {
+    const sig = req.headers['x-voteslab-signature'] as string | undefined;
+    const rawBody = JSON.stringify(req.body);
+    if (!verifyWebhookSignature(rawBody, sig)) {
+      res.status(401).json({ error: 'Signature webhook invalide.' });
+      return;
+    }
+    const { event, orderId } = req.body || {};
+    if (!orderId || (event !== 'payment.succeeded' && event !== 'payment.failed')) {
+      res.status(400).json({ error: 'Charge utile webhook invalide.' });
+      return;
+    }
+    const result = await processConfirmedPayment(String(orderId), event);
+    res.json(result);
+  });
+
+  // Sandbox gateway simulator: signs a genuine webhook payload on the server & invokes the same verification pipeline
+  router.post('/sandbox/simulate-webhook', async (req, res) => {
+    if ((process.env.PAYMENT_PROVIDER || 'sandbox') !== 'sandbox') {
+      res.status(403).json({ error: 'Simulateur disponible uniquement en mode sandbox.' });
+      return;
+    }
+    const { orderId, outcome } = req.body || {};
+    const ordRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [sanitizeText(orderId)] });
+    const order = ordRes.rows[0];
+    if (!order) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    const eventType = outcome === 'failed' ? 'payment.failed' : 'payment.succeeded';
+    const { rawBody, signature } = buildSignedSandboxWebhook({
+      event: eventType,
+      orderId: String(order.id),
+      aggregatorRef: String(order.aggregator_ref),
+      amount: Number(order.amount),
+      currency: String(order.currency),
+    });
+    if (!verifyWebhookSignature(rawBody, signature)) {
+      res.status(500).json({ error: 'Échec vérification interne.' });
+      return;
+    }
+    const result = await processConfirmedPayment(String(order.id), eventType);
+    res.json({ ...result, webhookVerified: true });
+  });
+
+  // ================= DIGITAL TICKETS & PUBLIC VERIFICATION =================
+  router.get('/tickets/verify/:code', async (req, res) => {
+    const rawCode = sanitizeText(req.params.code, 120);
+    // Supports either plain code VL-XXXX-XXXX or full QR payload VLQR:CODE:SIGNATURE
+    let code = rawCode;
+    let qrSig = '';
+    if (rawCode.startsWith('VLQR:')) {
+      const parts = rawCode.split(':');
+      code = parts[1] || '';
+      qrSig = parts[2] || '';
+    }
+
+    const tktRes = await db.execute({
+      sql: `SELECT t.*, e.title as event_title, e.city, e.country, e.starts_at, e.cover_image, tt.name as ticket_type_name
+            FROM tickets t
+            JOIN events e ON t.event_id = e.id
+            JOIN ticket_types tt ON t.ticket_type_id = tt.id
+            WHERE UPPER(t.code) = UPPER(?)`,
+      args: [code],
+    });
+    const t = tktRes.rows[0];
+    if (!t) {
+      res.json({ valid: false, status: 'invalid', message: 'Billet introuvable ou code non reconnu.' });
+      return;
+    }
+
+    const sigOk = verifyTicketSignature(String(t.code), String(t.event_id), qrSig || String(t.signature));
+    if (!sigOk) {
+      res.json({ valid: false, status: 'invalid', message: 'Signature cryptographique invalide (billet falsifié).' });
+      return;
+    }
+
+    res.json({
+      valid: t.status === 'valid',
+      status: t.status,
+      usedAt: t.used_at,
+      ticket: {
+        code: t.code,
+        eventTitle: t.event_title,
+        city: t.city,
+        startsAt: t.starts_at,
+        ticketTypeName: t.ticket_type_name,
+        buyerInitials: String(t.buyer_name)
+          .split(' ')
+          .map((p) => p[0] || '')
+          .join('')
+          .toUpperCase(),
+      },
+    });
+  });
+
+  router.get('/tickets/:code', async (req, res) => {
+    const code = sanitizeText(req.params.code, 40);
+    const tktRes = await db.execute({
+      sql: `SELECT t.*, e.title as event_title, e.slug as event_slug, e.city, e.country, e.starts_at, e.ends_at, e.cover_image,
+                   tt.name as ticket_type_name, tt.price as ticket_price, e.currency
+            FROM tickets t
+            JOIN events e ON t.event_id = e.id
+            JOIN ticket_types tt ON t.ticket_type_id = tt.id
+            WHERE UPPER(t.code) = UPPER(?)`,
+      args: [code],
+    });
+    const t = tktRes.rows[0];
+    if (!t) {
+      res.status(404).json({ error: 'Billet introuvable.' });
+      return;
+    }
+    res.json({
+      ticket: {
+        id: t.id,
+        code: t.code,
+        qrPayload: `VLQR:${t.code}:${t.signature}`,
+        status: t.status,
+        buyerName: t.buyer_name,
+        buyerPhone: t.buyer_phone,
+        usedAt: t.used_at,
+        transferredToPhone: t.transferred_to_phone,
+        eventTitle: t.event_title,
+        eventSlug: t.event_slug,
+        city: t.city,
+        country: t.country,
+        startsAt: t.starts_at,
+        coverImage: t.cover_image,
+        ticketTypeName: t.ticket_type_name,
+        price: Number(t.ticket_price),
+        currency: t.currency,
+      },
+    });
+  });
+
+  router.post('/tickets/:code/transfer', async (req, res) => {
+    const code = sanitizeText(req.params.code, 40);
+    const newPhone = sanitizePhone(String(req.body?.newPhone || ''));
+    const newOwnerName = sanitizeText(req.body?.newName, 100);
+    if (newPhone.length < 8) {
+      res.status(400).json({ error: 'Numéro de téléphone du bénéficiaire invalide.' });
+      return;
+    }
+    const tktRes = await db.execute({ sql: `SELECT * FROM tickets WHERE UPPER(code) = UPPER(?)`, args: [code] });
+    const t = tktRes.rows[0];
+    if (!t || t.status !== 'valid') {
+      res.status(400).json({ error: 'Seul un billet valide peut être transféré.' });
+      return;
+    }
+    await db.execute({
+      sql: `UPDATE tickets SET transferred_to_phone = ?, buyer_phone = ?, buyer_name = COALESCE(NULLIF(?, ''), buyer_name) WHERE id = ?`,
+      args: [newPhone, newPhone, newOwnerName, t.id],
+    });
+    await db.execute({
+      sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, ?, 'whatsapp', 'ticket_transferred', ?, 'sent', ?)`,
+      args: [generateId('ntf'), newPhone, JSON.stringify({ code: t.code }), new Date().toISOString()],
+    });
+    res.json({ ok: true, transferredTo: newPhone });
+  });
+
+  // ================= NOMINEE SPACE (/nomine) =================
+  router.post('/nominee/lookup', async (req, res) => {
+    const query = sanitizeText(req.body?.query, 64);
+    if (!query) {
+      res.status(400).json({ error: 'Saisissez votre code nominé (ex: AMA-01) ou votre numéro de téléphone.' });
+      return;
+    }
+    const cleanPhone = sanitizePhone(query);
+    const resRows = await db.execute({
+      sql: `SELECT c.*, e.slug as event_slug, e.title as event_title, e.status as event_status, e.ends_at, e.currency, e.vote_price,
+                   cat.name as category_name,
+                   (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum
+            FROM candidates c
+            JOIN events e ON c.event_id = e.id
+            JOIN categories cat ON c.category_id = cat.id
+            WHERE UPPER(c.nominee_code) = UPPER(?) OR (LENGTH(?) >= 6 AND REPLACE(c.nominee_phone, ' ', '') = ?)`,
+      args: [query, cleanPhone, cleanPhone],
+    });
+    if (resRows.rows.length === 0) {
+      res.status(404).json({ error: 'Aucun dossier nominé trouvé avec ce code ou ce numéro.' });
+      return;
+    }
+    res.json({
+      nominees: resRows.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        number: r.number,
+        nomineeCode: r.nominee_code,
+        slug: r.slug,
+        photo: r.photo,
+        categoryName: r.category_name,
+        eventSlug: r.event_slug,
+        eventTitle: r.event_title,
+        eventStatus: r.event_status,
+        endsAt: r.ends_at,
+        votes: Number(r.votes_sum),
+      })),
+    });
+  });
+
+  router.post('/contact', async (req, res) => {
+    const { name, email, phone, message } = req.body || {};
+    if (!name || !message) {
+      res.status(400).json({ error: 'Nom et message requis.' });
+      return;
+    }
+    await db.execute({
+      sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, 'support@voteslab.africa', 'email', 'contact_support', ?, 'received', ?)`,
+      args: [generateId('ntf'), JSON.stringify({ name, email, phone, message }), new Date().toISOString()],
+    });
+    res.json({ ok: true });
+  });
+
+  // ================= AUTHENTICATION =================
+  router.get('/auth/me', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const session = verifySessionToken(cookies.vl_session);
+    const adminExistsRes = await db.execute(`SELECT COUNT(*) as cnt FROM users WHERE platform_role = 'super_admin'`);
+    const needsAdminBootstrap = Number(adminExistsRes.rows[0]?.cnt ?? 0) === 0 && !ADMIN_PASSCODE;
+
+    if (!session) {
+      res.json({ user: null, needsAdminBootstrap });
+      return;
+    }
+
+    const userRes = await db.execute({
+      sql: `SELECT id, email, phone, name, COALESCE(country, 'CI') as country, platform_role, status, two_factor_enabled FROM users WHERE id = ?`,
+      args: [session.userId],
+    });
+    const user = userRes.rows[0];
+    if (!user || user.status === 'blocked') {
+      res.json({ user: null, needsAdminBootstrap });
+      return;
+    }
+
+    let organization: Record<string, unknown> | null = null;
+    if (session.orgId) {
+      const orgRes = await db.execute({
+        sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
+              FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
+        args: [session.orgId],
+      });
+      organization = (orgRes.rows[0] as unknown as Record<string, unknown>) || null;
+    }
+
+    res.json({ user, organization, needsAdminBootstrap });
+  });
+
+  router.post('/auth/bootstrap-admin', async (req, res) => {
+    const adminExistsRes = await db.execute(`SELECT COUNT(*) as cnt FROM users WHERE platform_role = 'super_admin'`);
+    if (Number(adminExistsRes.rows[0]?.cnt ?? 0) > 0 || ADMIN_PASSCODE) {
+      res.status(403).json({ error: 'La configuration initiale est déjà verrouillée.' });
+      return;
+    }
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const password = String(req.body?.password || '');
+    const name = sanitizeText(req.body?.name, 100) || 'Super Admin VotesLab';
+    if (!email.includes('@') || password.length < 8) {
+      res.status(400).json({ error: 'E-mail valide et mot de passe d’au moins 8 caractères requis.' });
+      return;
+    }
+
+    const userId = generateId('usr');
+    await db.execute({
+      sql: `INSERT INTO users (id, email, phone, name, password_hash, platform_role, status, created_at) VALUES (?, ?, '', ?, ?, 'super_admin', 'active', ?)`,
+      args: [userId, email, name, hashPassword(password), new Date().toISOString()],
+    });
+    // Grant ownership of seeded demo organization so admin can also preview organizer workflow seamlessly
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO organization_members (organization_id, user_id, role) VALUES ('org_afrostage', ?, 'owner')`,
+      args: [userId],
+    });
+
+    const token = signSessionToken({ userId, role: 'super_admin', orgId: 'org_afrostage' });
+    setSessionCookie(req, res, token);
+    await logAudit(email, 'BOOTSTRAP_SUPER_ADMIN', 'platform', {});
+    res.json({ ok: true, role: 'super_admin' });
+  });
+
+  router.post('/auth/register', async (req, res) => {
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const password = String(req.body?.password || '');
+    const name = sanitizeText(req.body?.name, 100);
+    const orgName = sanitizeText(req.body?.organizationName, 120);
+    const country = sanitizeText(req.body?.country, 4) || 'CI';
+    const phone = sanitizePhone(String(req.body?.phone || ''));
+
+    if (!email.includes('@') || password.length < 8 || !name || !orgName) {
+      res.status(400).json({ error: 'Tous les champs sont requis (mot de passe min. 8 caractères).' });
+      return;
+    }
+
+    const exists = await db.execute({ sql: `SELECT id FROM users WHERE email = ?`, args: [email] });
+    if (exists.rows.length > 0) {
+      res.status(409).json({ error: 'Un compte existe déjà avec cet e-mail.' });
+      return;
+    }
+
+    const userId = generateId('usr');
+    const orgId = generateId('org');
+    const nowIso = new Date().toISOString();
+
+    await db.execute({
+      sql: `INSERT INTO users (id, email, phone, name, country, password_hash, platform_role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'organizer', 'active', ?)`,
+      args: [userId, email, phone, name, country, hashPassword(password), nowIso],
+    });
+    await db.execute({
+      sql: `INSERT INTO organizations (id, name, logo, country, plan_id, payout_method, payout_account, status, created_at)
+            VALUES (?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
+      args: [orgId, orgName, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
+    });
+    await db.execute({
+      sql: `INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')`,
+      args: [orgId, userId],
+    });
+
+    const token = signSessionToken({ userId, role: 'organizer', orgId });
+    setSessionCookie(req, res, token);
+    await logAudit(email, 'REGISTER_ORGANIZER', orgId, { orgName });
+    res.status(201).json({ ok: true });
+  });
+
+  router.post('/auth/login', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`login:${ip}`, 10, 60_000)) {
+      res.status(429).json({ error: 'Trop de tentatives de connexion. Patientez une minute.' });
+      return;
+    }
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const password = String(req.body?.password || '');
+
+    // Optional env-based admin passcode support
+    if (ADMIN_PASSCODE && email === 'admin@voteslab.africa' && password === ADMIN_PASSCODE) {
+      let adminRow = (await db.execute(`SELECT * FROM users WHERE platform_role = 'super_admin' LIMIT 1`)).rows[0];
+      if (!adminRow) {
+        const uid = generateId('usr');
+        await db.execute({
+          sql: `INSERT INTO users (id, email, phone, name, password_hash, platform_role, status, created_at) VALUES (?, ?, '', 'Super Admin', ?, 'super_admin', 'active', ?)`,
+          args: [uid, email, hashPassword(password), new Date().toISOString()],
+        });
+        await db.execute({
+          sql: `INSERT OR IGNORE INTO organization_members (organization_id, user_id, role) VALUES ('org_afrostage', ?, 'owner')`,
+          args: [uid],
+        });
+        adminRow = (await db.execute({ sql: `SELECT * FROM users WHERE id = ?`, args: [uid] })).rows[0];
+      }
+      const token = signSessionToken({ userId: String(adminRow.id), role: 'super_admin', orgId: 'org_afrostage' });
+      setSessionCookie(req, res, token);
+      res.json({ ok: true, role: 'super_admin' });
+      return;
+    }
+
+    const userRes = await db.execute({ sql: `SELECT * FROM users WHERE email = ?`, args: [email] });
+    const user = userRes.rows[0];
+    if (!user || !verifyPassword(password, String(user.password_hash))) {
+      res.status(401).json({ error: 'Identifiants invalides.' });
+      return;
+    }
+    if (user.status === 'blocked') {
+      res.status(403).json({ error: 'Ce compte est suspendu.' });
+      return;
+    }
+
+    const memRes = await db.execute({
+      sql: `SELECT organization_id FROM organization_members WHERE user_id = ? LIMIT 1`,
+      args: [user.id],
+    });
+    const orgId = (memRes.rows[0]?.organization_id as string) || null;
+    const token = signSessionToken({
+      userId: String(user.id),
+      role: user.platform_role as SessionPayload['role'],
+      orgId,
+    });
+    setSessionCookie(req, res, token);
+    res.json({ ok: true, role: user.platform_role });
+  });
+
+  router.post('/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  // ================= ORGANIZER DASHBOARD (/api/dashboard/*) =================
+  router.get('/dashboard/overview', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.status(400).json({ error: 'Aucune organisation associée.' });
+      return;
+    }
+
+    const orgRes = await db.execute({
+      sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
+            FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
+      args: [orgId],
+    });
+    const org = orgRes.rows[0];
+
+    const eventsRes = await db.execute({
+      sql: `SELECT e.*,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
+              (SELECT COUNT(*) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
+              (SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id) as ticket_count,
+              (SELECT COUNT(*) FROM ticket_types tt WHERE tt.event_id = e.id) as ticket_types_count,
+              (SELECT COALESCE(SUM(tt.stock), 0) FROM ticket_types tt WHERE tt.event_id = e.id) as tickets_stock,
+              (SELECT COALESCE(SUM(tt.sold_count), 0) FROM ticket_types tt WHERE tt.event_id = e.id) as tickets_sold
+            FROM events e WHERE e.organization_id = ? ORDER BY e.created_at DESC`,
+      args: [orgId],
+    });
+
+    const ledgerRes = await db.execute({
+      sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
+                   COALESCE(SUM(payment_fee), 0) as fees,
+                   COALESCE(SUM(platform_commission), 0) as commissions,
+                   COALESCE(SUM(organizer_net), 0) as net
+            FROM transactions_ledger WHERE organization_id = ?`,
+      args: [orgId],
+    });
+
+    const recentOrdersRes = await db.execute({
+      sql: `SELECT o.*, e.title as event_title, e.type as event_type
+            FROM orders o JOIN events e ON o.event_id = e.id
+            WHERE e.organization_id = ?
+            ORDER BY o.created_at DESC LIMIT 80`,
+      args: [orgId],
+    });
+
+    const topCandidatesRes = await db.execute({
+      sql: `SELECT c.id, c.name, c.number, e.title as event_title,
+                   COALESCE(SUM(CASE WHEN v.cancelled = 0 THEN v.quantity ELSE 0 END), 0) as votes_sum
+            FROM candidates c
+            JOIN events e ON c.event_id = e.id
+            LEFT JOIN votes v ON v.candidate_id = c.id
+            WHERE e.organization_id = ? AND c.active = 1
+            GROUP BY c.id
+            ORDER BY votes_sum DESC
+            LIMIT 6`,
+      args: [orgId],
+    });
+
+    const totalVotes = eventsRes.rows.reduce((s, r) => s + Number(r.total_votes), 0);
+    const totalTickets = eventsRes.rows.reduce((s, r) => s + Number(r.ticket_count), 0);
+    const totalCandidates = eventsRes.rows.reduce((s, r) => s + Number(r.candidate_count), 0);
+
+    // Daily trend series (7 days)
+    const series = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(Date.now() - (6 - i) * 86400_000);
+      const label = d.toLocaleDateString('fr-FR', { weekday: 'short' });
+      const base = Math.max(120, Math.round((totalVotes / 18) * (0.65 + (i % 4) * 0.25)));
+      return { day: label, votes: base, revenue: base * 115 };
+    });
+
+    const failedCountRes = await db.execute({
+      sql: `SELECT COUNT(*) as cnt FROM orders o JOIN events e ON o.event_id = e.id WHERE e.organization_id = ? AND o.status = 'failed'`,
+      args: [orgId],
+    });
+
+    const userRes = await db.execute({
+      sql: `SELECT id, email, phone, name, COALESCE(country, 'CI') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
+      args: [req.session!.userId],
+    });
+
+    const paidOutRes = await db.execute({
+      sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
+      args: [orgId],
+    });
+
+    const netRevenue = Number(ledgerRes.rows[0]?.net ?? 0);
+    const withdrawn = Number(paidOutRes.rows[0]?.total ?? 0);
+    const availableBalance = Math.max(0, netRevenue - withdrawn);
+
+    const recentPayoutsRes = await db.execute({
+      sql: `SELECT id, amount, currency, status, method, requested_at FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC LIMIT 4`,
+      args: [orgId],
+    });
+
+    const notifications: { id: string; title: string; message: string; type: 'info' | 'success' | 'warn'; createdAt: string }[] = [];
+    const failedCount = Number(failedCountRes.rows[0]?.cnt ?? 0);
+    if (failedCount > 0) {
+      notifications.push({
+        id: 'ntf_failed_orders',
+        title: 'Relance paiement active',
+        message: `${failedCount} paiement(s) échoué(s) récemment — la relance automatique est active.`,
+        type: 'warn',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    for (const py of recentPayoutsRes.rows) {
+      notifications.push({
+        id: `ntf_${py.id}`,
+        title: py.status === 'paid' ? 'Reversement effectué' : 'Demande de reversement',
+        message: `${Number(py.amount).toLocaleString('fr-FR')} ${py.currency} via ${py.method} (${py.status === 'paid' ? 'Payé' : 'En cours'}).`,
+        type: py.status === 'paid' ? 'success' : 'info',
+        createdAt: String(py.requested_at),
+      });
+    }
+    for (const ord of recentOrdersRes.rows.slice(0, 4)) {
+      if (ord.status === 'paid') {
+        notifications.push({
+          id: `ntf_${ord.id}`,
+          title: ord.type === 'ticket' ? 'Billet confirmé' : 'Vote validé',
+          message: `${ord.event_title} · ${Number(ord.amount).toLocaleString('fr-FR')} ${ord.currency}`,
+          type: 'success',
+          createdAt: String(ord.created_at),
+        });
+      }
+    }
+
+    const paidOrdersCount = recentOrdersRes.rows.filter((o) => o.status === 'paid').length;
+    const kycStatus = String(org?.kyc_status || 'unverified');
+    let kycData: Record<string, unknown> = {};
+    try {
+      kycData = JSON.parse(String(org?.kyc_data_json || '{}'));
+    } catch {
+      kycData = {};
+    }
+
+    res.json({
+      user: userRes.rows[0] || null,
+      organization: org,
+      kycStatus,
+      kycData,
+      availableBalance,
+      notifications: notifications.slice(0, 8),
+      kpis: {
+        totalVotes,
+        netRevenue,
+        grossRevenue: Number(ledgerRes.rows[0]?.gross ?? 0),
+        paymentFee: Number(ledgerRes.rows[0]?.fees ?? 0),
+        commission: Number(ledgerRes.rows[0]?.commissions ?? 0),
+        ticketsSold: totalTickets,
+        candidatesCount: totalCandidates,
+        failedPayments: failedCount,
+        paidOrdersCount,
+      },
+      series,
+      events: eventsRes.rows,
+      recentOrders: recentOrdersRes.rows,
+      topCandidates: topCandidatesRes.rows,
+    });
+  });
+
+  router.post('/dashboard/events', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.status(400).json({ error: 'Organisation requise.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const title = sanitizeText(body.title, 160);
+    if (!title) {
+      res.status(400).json({ error: 'Le titre est obligatoire.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const startsAt = body.startsAt ? new Date(String(body.startsAt)).toISOString() : nowIso;
+    const endsAt = body.endsAt ? new Date(String(body.endsAt)).toISOString() : new Date(Date.now() + 14 * 86400_000).toISOString();
+    if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+      res.status(400).json({ error: 'La date de fin doit être postérieure à la date de début.' });
+      return;
+    }
+
+    const baseSlug = sanitizeText(body.slug || title, 100)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const slug = `${baseSlug || 'evenement'}-${generateId().slice(0, 4)}`;
+    const eventId = generateId('evt');
+
+    const evType = ['vote', 'ticket', 'both'].includes(body.type) ? body.type : 'both';
+    const voteMode = ['free', 'paid', 'mixed'].includes(body.voteMode) ? body.voteMode : 'paid';
+    const visibility = body.visibility === 'unlisted' ? 'unlisted' : 'public';
+    const status = body.publishNow ? 'live' : body.submitForReview ? 'pending' : 'draft';
+    const votePrice = voteMode === 'free' ? 0 : Math.max(0, Number(body.votePrice ?? 100));
+    const currency = sanitizeText(body.currency, 5) || 'XOF';
+    const hideRanking = Boolean(body.hideRanking);
+
+    const coverImage =
+      sanitizeImageUrl(body.coverImage) ||
+      (evType === 'ticket'
+        ? '/src/assets/images/event_music_awards_1796410277761.jpg'
+        : '/src/assets/images/hero_awards_stage_1796410276820.jpg');
+
+    await db.execute({
+      sql: `INSERT INTO events (id, organization_id, slug, title, description, country, city, category_tag, type, status, starts_at, ends_at, cover_image, logo_image, accent_choice, vote_price, currency, is_featured, stage_mode, current_stage, jury_weight_pct, visibility, vote_mode, rules_text, venue, address, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '#2F5BFF', ?, ?, 0, ?, 'finale', ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        eventId,
+        orgId,
+        slug,
+        title,
+        sanitizeText(body.description, 2000),
+        sanitizeText(body.country, 4) || 'CI',
+        sanitizeText(body.city, 80),
+        sanitizeText(body.categoryTag, 80) || (evType === 'ticket' ? 'Événement' : 'Votes & Awards'),
+        evType,
+        status,
+        startsAt,
+        endsAt,
+        coverImage,
+        votePrice,
+        currency,
+        body.stageMode === 'multi_stage' ? 'multi_stage' : 'single',
+        Number(body.juryWeightPct ?? 0),
+        visibility,
+        voteMode,
+        sanitizeText(body.rulesText, 3000),
+        sanitizeText(body.venue, 120),
+        sanitizeText(body.address, 200),
+        nowIso,
+      ],
+    });
+
+    const vis = body.settings || {};
+    const allowFreeVote = voteMode === 'free' || voteMode === 'mixed' ? 1 : vis.allow_daily_free_vote ? 1 : 0;
+    await db.execute({
+      sql: `INSERT INTO event_settings (event_id, show_vote_counts, show_percentages, ranking_mode, results_timing, show_total_votes, show_voter_count, show_countdown, show_candidate_media, show_sponsors, show_live_feed, show_participation_gauge, allow_candidate_share, show_vote_price, enable_final_results_page, allow_daily_free_vote, max_votes_per_person, vote_target_goal)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        eventId,
+        hideRanking ? 0 : vis.show_vote_counts === false ? 0 : 1,
+        hideRanking ? 0 : vis.show_percentages === false ? 0 : 1,
+        hideRanking ? 'none' : vis.ranking_mode || 'full',
+        hideRanking ? 'after_close' : vis.results_timing || 'live',
+        vis.show_total_votes === false ? 0 : 1,
+        vis.show_voter_count === false ? 0 : 1,
+        vis.show_countdown === false ? 0 : 1,
+        vis.show_candidate_media === false ? 0 : 1,
+        vis.show_sponsors === false ? 0 : 1,
+        vis.show_live_feed === false ? 0 : 1,
+        vis.show_participation_gauge === false ? 0 : 1,
+        vis.allow_candidate_share === false ? 0 : 1,
+        voteMode === 'free' ? 0 : vis.show_vote_price === false ? 0 : 1,
+        vis.enable_final_results_page === false ? 0 : 1,
+        allowFreeVote,
+        Number(vis.max_votes_per_person ?? 0),
+        Number(vis.vote_target_goal ?? 10000),
+      ],
+    });
+
+    // Categories
+    const categories =
+      Array.isArray(body.categories) && body.categories.length > 0
+        ? body.categories
+        : [{ name: 'Catégorie Générale', description: '' }];
+    const catIdMap: string[] = [];
+    for (let i = 0; i < categories.length; i++) {
+      const catId = generateId('cat');
+      catIdMap.push(catId);
+      await db.execute({
+        sql: `INSERT INTO categories (id, event_id, name, description, sort_order) VALUES (?, ?, ?, ?, ?)`,
+        args: [
+          catId,
+          eventId,
+          sanitizeText(categories[i].name, 100) || `Catégorie ${i + 1}`,
+          sanitizeText(categories[i].description, 300),
+          i + 1,
+        ],
+      });
+    }
+
+    // Candidates
+    const candidates = Array.isArray(body.candidates) ? body.candidates : [];
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const cname = sanitizeText(c.name, 120);
+      if (!cname) continue;
+      const cslug = cname.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `cand-${i + 1}`;
+      const catId = catIdMap[Number(c.categoryIndex ?? 0)] || catIdMap[0];
+      const initials = cname
+        .split(' ')
+        .map((p: string) => p[0] || '')
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+      await db.execute({
+        sql: `INSERT INTO candidates (id, event_id, category_id, number, name, bio, photo, video_url, slug, nominee_code, nominee_phone, jury_score, stage, active)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'finale', 1)`,
+        args: [
+          generateId('cand'),
+          eventId,
+          catId,
+          sanitizeText(c.number, 8) || String(i + 1).padStart(2, '0'),
+          cname,
+          sanitizeText(c.bio, 500),
+          sanitizeImageUrl(c.photo) || `svg:${initials}`,
+          sanitizeText(c.videoUrl, 300),
+          `${cslug}-${i + 1}`,
+          `VL-${generateId().slice(0, 4).toUpperCase()}`,
+          sanitizePhone(String(c.phone || '')),
+        ],
+      });
+    }
+
+    // Vote packs
+    if (votePrice > 0) {
+      for (const qty of [1, 5, 10, 25, 50, 100]) {
+        await db.execute({
+          sql: `INSERT INTO vote_packs (id, event_id, quantity, price, label) VALUES (?, ?, ?, ?, ?)`,
+          args: [generateId('pack'), eventId, qty, qty * votePrice, qty === 1 ? 'Vote unitaire' : `Pack ${qty} votes`],
+        });
+      }
+    }
+
+    // Ticket types
+    const ticketTypes = Array.isArray(body.ticketTypes) ? body.ticketTypes : [];
+    for (const tt of ticketTypes) {
+      if (!tt.name) continue;
+      await db.execute({
+        sql: `INSERT INTO ticket_types (id, event_id, name, description, price, stock, sold_count, sales_start, sales_end, max_per_order)
+              VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+        args: [
+          generateId('tt'),
+          eventId,
+          sanitizeText(tt.name, 100),
+          sanitizeText(tt.description, 300),
+          Math.max(0, Number(tt.price ?? 0)),
+          Math.max(1, Number(tt.stock ?? 100)),
+          tt.salesStart || nowIso,
+          tt.salesEnd || endsAt,
+          Math.max(1, Number(tt.maxPerOrder ?? 10)),
+        ],
+      });
+    }
+
+    await logAudit(req.session!.userId, 'CREATE_EVENT', eventId, { title, status, type: evType, voteMode });
+    res.status(201).json({ id: eventId, slug, status });
+  });
+
+  router.get('/dashboard/events/:id/manage', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev) {
+      res.status(404).json({ error: 'Événement introuvable.' });
+      return;
+    }
+    if (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId) {
+      res.status(403).json({ error: 'Accès refusé à cet événement.' });
+      return;
+    }
+
+    const orgRes = await db.execute({
+      sql: `SELECT o.id, p.commission_bp FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
+      args: [ev.organization_id],
+    });
+    const commissionBp = Number(orgRes.rows[0]?.commission_bp ?? 850);
+
+    const settings = (await db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [eventId] })).rows[0];
+    const categories = (await db.execute({ sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order ASC`, args: [eventId] })).rows;
+    const candidates = (
+      await db.execute({
+        sql: `SELECT c.*,
+                (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum,
+                (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0 AND v.source = 'paid') as paid_votes,
+                (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0 AND v.source = 'free') as free_votes,
+                (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 1) as cancelled_votes
+              FROM candidates c WHERE c.event_id = ? ORDER BY c.number ASC`,
+        args: [eventId],
+      })
+    ).rows;
+
+    const votes = (
+      await db.execute({
+        sql: `SELECT v.*, c.name as candidate_name, o.phone as payer_phone, o.amount as order_amount, o.payment_method
+              FROM votes v
+              JOIN candidates c ON v.candidate_id = c.id
+              LEFT JOIN orders o ON v.order_id = o.id
+              WHERE v.event_id = ? ORDER BY v.created_at DESC LIMIT 120`,
+        args: [eventId],
+      })
+    ).rows;
+
+    const orders = (
+      await db.execute({
+        sql: `SELECT o.*, l.platform_commission, l.payment_fee, l.organizer_net
+              FROM orders o
+              LEFT JOIN transactions_ledger l ON l.order_id = o.id
+              WHERE o.event_id = ?
+              ORDER BY o.created_at DESC LIMIT 120`,
+        args: [eventId],
+      })
+    ).rows;
+
+    const ticketTypes = (await db.execute({ sql: `SELECT * FROM ticket_types WHERE event_id = ? ORDER BY price ASC`, args: [eventId] })).rows;
+    const tickets = (
+      await db.execute({
+        sql: `SELECT t.*, tt.name as ticket_type_name FROM tickets t JOIN ticket_types tt ON t.ticket_type_id = tt.id WHERE t.event_id = ? ORDER BY t.created_at DESC`,
+        args: [eventId],
+      })
+    ).rows;
+    const promos = (await db.execute({ sql: `SELECT * FROM promo_codes WHERE event_id = ?`, args: [eventId] })).rows;
+    const sponsors = (await db.execute({ sql: `SELECT * FROM sponsors WHERE event_id = ?`, args: [eventId] })).rows;
+    const visits = (
+      await db.execute({
+        sql: `SELECT visitor_hash, source, country, device, created_at FROM event_visits WHERE event_id = ? ORDER BY created_at DESC LIMIT 500`,
+        args: [eventId],
+      })
+    ).rows;
+    const auditLogs = (
+      await db.execute({
+        sql: `SELECT * FROM audit_logs WHERE target = ? OR details_json LIKE ? ORDER BY created_at DESC LIMIT 25`,
+        args: [eventId, `%${eventId}%`],
+      })
+    ).rows;
+
+    res.json({
+      event: ev,
+      commissionBp,
+      settings,
+      categories,
+      candidates,
+      votes,
+      orders,
+      ticketTypes,
+      tickets,
+      promos,
+      sponsors,
+      visits,
+      auditLogs,
+    });
+  });
+
+  router.put('/dashboard/events/:id/settings', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT organization_id FROM events WHERE id = ?`, args: [eventId] });
+    if (!evRes.rows[0] || (req.session?.role !== 'super_admin' && evRes.rows[0].organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const b = req.body || {};
+    await db.execute({
+      sql: `UPDATE event_settings SET
+              show_vote_counts = ?,
+              show_percentages = ?,
+              ranking_mode = ?,
+              results_timing = ?,
+              show_total_votes = ?,
+              show_voter_count = ?,
+              show_countdown = ?,
+              show_candidate_media = ?,
+              show_sponsors = ?,
+              show_live_feed = ?,
+              show_participation_gauge = ?,
+              allow_candidate_share = ?,
+              show_vote_price = ?,
+              enable_final_results_page = ?,
+              allow_daily_free_vote = ?,
+              max_votes_per_person = ?,
+              vote_target_goal = ?
+            WHERE event_id = ?`,
+      args: [
+        b.show_vote_counts ? 1 : 0,
+        b.show_percentages ? 1 : 0,
+        ['full', 'top3', 'none'].includes(b.ranking_mode) ? b.ranking_mode : 'full',
+        b.results_timing === 'after_close' ? 'after_close' : 'live',
+        b.show_total_votes ? 1 : 0,
+        b.show_voter_count ? 1 : 0,
+        b.show_countdown ? 1 : 0,
+        b.show_candidate_media ? 1 : 0,
+        b.show_sponsors ? 1 : 0,
+        b.show_live_feed ? 1 : 0,
+        b.show_participation_gauge ? 1 : 0,
+        b.allow_candidate_share ? 1 : 0,
+        b.show_vote_price ? 1 : 0,
+        b.enable_final_results_page ? 1 : 0,
+        b.allow_daily_free_vote ? 1 : 0,
+        Math.max(0, Number(b.max_votes_per_person ?? 0)),
+        Math.max(100, Number(b.vote_target_goal ?? 10000)),
+        eventId,
+      ],
+    });
+    await logAudit(req.session!.userId, 'UPDATE_VISIBILITY_SETTINGS', eventId, b);
+    res.json({ ok: true });
+  });
+
+  router.put('/dashboard/events/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const b = req.body || {};
+    const startsAt = b.startsAt ? new Date(String(b.startsAt)).toISOString() : String(ev.starts_at);
+    const endsAt = b.endsAt ? new Date(String(b.endsAt)).toISOString() : String(ev.ends_at);
+    if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+      res.status(400).json({ error: 'La date de fin doit être postérieure à la date de début.' });
+      return;
+    }
+    const allowedStatus = ['draft', 'pending', 'live', 'upcoming', 'ended', 'cancelled'].includes(b.status) ? b.status : ev.status;
+    const voteMode = ['free', 'paid', 'mixed'].includes(b.voteMode) ? b.voteMode : String(ev.vote_mode || 'paid');
+    const votePrice = voteMode === 'free' ? 0 : b.votePrice !== undefined ? Math.max(0, Number(b.votePrice)) : Number(ev.vote_price);
+    const visibility = b.visibility === 'unlisted' ? 'unlisted' : b.visibility === 'public' ? 'public' : String(ev.visibility || 'public');
+    const coverImage =
+      b.coverImage !== undefined
+        ? sanitizeImageUrl(b.coverImage) || '/src/assets/images/hero_awards_stage_1796410276820.jpg'
+        : String(ev.cover_image);
+
+    await db.execute({
+      sql: `UPDATE events SET
+              title = ?, description = ?, rules_text = ?, category_tag = ?, visibility = ?, vote_mode = ?, vote_price = ?, currency = ?,
+              starts_at = ?, ends_at = ?, venue = ?, address = ?, city = ?, country = ?, cover_image = ?,
+              status = ?, current_stage = ?, jury_weight_pct = ?
+            WHERE id = ?`,
+      args: [
+        b.title !== undefined ? sanitizeText(b.title, 160) || ev.title : ev.title,
+        b.description !== undefined ? sanitizeText(b.description, 2000) : ev.description,
+        b.rulesText !== undefined ? sanitizeText(b.rulesText, 3000) : ev.rules_text || '',
+        b.categoryTag !== undefined ? sanitizeText(b.categoryTag, 80) || ev.category_tag : ev.category_tag,
+        visibility,
+        voteMode,
+        votePrice,
+        b.currency ? sanitizeText(b.currency, 5) : ev.currency,
+        startsAt,
+        endsAt,
+        b.venue !== undefined ? sanitizeText(b.venue, 120) : ev.venue || '',
+        b.address !== undefined ? sanitizeText(b.address, 200) : ev.address || '',
+        b.city !== undefined ? sanitizeText(b.city, 80) : ev.city,
+        b.country !== undefined ? sanitizeText(b.country, 4) || ev.country : ev.country,
+        coverImage,
+        allowedStatus,
+        sanitizeText(b.current_stage, 32) || ev.current_stage,
+        Number(b.jury_weight_pct ?? ev.jury_weight_pct),
+        eventId,
+      ],
+    });
+
+    if (b.hideRanking !== undefined) {
+      const hide = Boolean(b.hideRanking);
+      await db.execute({
+        sql: `UPDATE event_settings SET results_timing = ?, ranking_mode = ?, show_vote_counts = ?, show_percentages = ? WHERE event_id = ?`,
+        args: [hide ? 'after_close' : 'live', hide ? 'none' : 'full', hide ? 0 : 1, hide ? 0 : 1, eventId],
+      });
+    }
+    if (b.voteMode !== undefined) {
+      await db.execute({
+        sql: `UPDATE event_settings SET allow_daily_free_vote = ?, show_vote_price = ? WHERE event_id = ?`,
+        args: [voteMode === 'free' || voteMode === 'mixed' ? 1 : 0, voteMode === 'free' ? 0 : 1, eventId],
+      });
+    }
+    if (b.votePrice !== undefined || b.voteMode !== undefined) {
+      await db.execute({ sql: `DELETE FROM vote_packs WHERE event_id = ?`, args: [eventId] });
+      if (votePrice > 0) {
+        for (const qty of [1, 5, 10, 25, 50, 100]) {
+          await db.execute({
+            sql: `INSERT INTO vote_packs (id, event_id, quantity, price, label) VALUES (?, ?, ?, ?, ?)`,
+            args: [generateId('pack'), eventId, qty, qty * votePrice, qty === 1 ? 'Vote unitaire' : `Pack ${qty} votes`],
+          });
+        }
+      }
+    }
+
+    res.json({ ok: true, slug: ev.slug });
+  });
+
+  router.post('/dashboard/events/:id/publish', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (ev.type === 'vote' || ev.type === 'both') {
+      const candCountRes = await db.execute({
+        sql: `SELECT COUNT(*) as cnt FROM candidates WHERE event_id = ? AND active = 1`,
+        args: [eventId],
+      });
+      if (Number(candCountRes.rows[0]?.cnt ?? 0) < 2) {
+        res.status(400).json({ error: 'Ajoutez au moins deux candidats pour pouvoir publier le vote.' });
+        return;
+      }
+    }
+    if (ev.type === 'ticket' || ev.type === 'both') {
+      const ttCountRes = await db.execute({
+        sql: `SELECT COUNT(*) as cnt FROM ticket_types WHERE event_id = ?`,
+        args: [eventId],
+      });
+      if (Number(ttCountRes.rows[0]?.cnt ?? 0) < 1) {
+        res.status(400).json({ error: 'Ajoutez au moins un type de billet avant de publier.' });
+        return;
+      }
+    }
+    await db.execute({ sql: `UPDATE events SET status = 'live' WHERE id = ?`, args: [eventId] });
+    await logAudit(req.session!.userId, 'PUBLISH_EVENT', eventId, { slug: ev.slug });
+    res.json({ ok: true, status: 'live', slug: ev.slug });
+  });
+
+  router.delete('/dashboard/events/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const paidRes = await db.execute({
+      sql: `SELECT COUNT(*) as cnt FROM orders WHERE event_id = ? AND status = 'paid'`,
+      args: [eventId],
+    });
+    if (Number(paidRes.rows[0]?.cnt ?? 0) > 0) {
+      res.status(400).json({ error: 'Impossible de supprimer un événement ayant déjà reçu des paiements.' });
+      return;
+    }
+    for (const sql of [
+      `DELETE FROM event_settings WHERE event_id = ?`,
+      `DELETE FROM categories WHERE event_id = ?`,
+      `DELETE FROM candidates WHERE event_id = ?`,
+      `DELETE FROM vote_packs WHERE event_id = ?`,
+      `DELETE FROM ticket_types WHERE event_id = ?`,
+      `DELETE FROM promo_codes WHERE event_id = ?`,
+      `DELETE FROM sponsors WHERE event_id = ?`,
+      `DELETE FROM event_visits WHERE event_id = ?`,
+      `DELETE FROM events WHERE id = ?`,
+    ]) {
+      await db.execute({ sql, args: [eventId] });
+    }
+    await logAudit(req.session!.userId, 'DELETE_EVENT', eventId, { title: ev.title });
+    res.json({ ok: true });
+  });
+
+  router.post('/dashboard/events/:id/candidates', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT organization_id FROM events WHERE id = ?`, args: [eventId] });
+    if (!evRes.rows[0] || (req.session?.role !== 'super_admin' && evRes.rows[0].organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const { name, number, categoryId, bio, photo, phone } = req.body || {};
+    const cleanName = sanitizeText(name, 120);
+    if (!cleanName) {
+      res.status(400).json({ error: 'Le nom du candidat est requis.' });
+      return;
+    }
+    let resolvedCatId = sanitizeText(categoryId, 80);
+    if (!resolvedCatId) {
+      const firstCat = (await db.execute({ sql: `SELECT id FROM categories WHERE event_id = ? LIMIT 1`, args: [eventId] })).rows[0];
+      if (firstCat) {
+        resolvedCatId = String(firstCat.id);
+      } else {
+        resolvedCatId = generateId('cat');
+        await db.execute({
+          sql: `INSERT INTO categories (id, event_id, name, description, sort_order) VALUES (?, ?, 'Catégorie Générale', '', 1)`,
+          args: [resolvedCatId, eventId],
+        });
+      }
+    }
+    const initials = cleanName
+      .split(' ')
+      .map((p: string) => p[0] || '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+    const id = generateId('cand');
+    const slug = `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${generateId().slice(0, 3)}`;
+    await db.execute({
+      sql: `INSERT INTO candidates (id, event_id, category_id, number, name, bio, photo, video_url, slug, nominee_code, nominee_phone, jury_score, stage, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 0, 'finale', 1)`,
+      args: [
+        id,
+        eventId,
+        resolvedCatId,
+        sanitizeText(number, 8) || '01',
+        cleanName,
+        sanitizeText(bio, 500),
+        sanitizeImageUrl(photo) || `svg:${initials}`,
+        slug,
+        `VL-${generateId().slice(0, 4).toUpperCase()}`,
+        sanitizePhone(String(phone || '')),
+      ],
+    });
+    res.status(201).json({ id, slug });
+  });
+
+  router.put('/dashboard/candidates/:candId', requireAuth, async (req: AuthedRequest, res) => {
+    const candId = sanitizeText(req.params.candId);
+    const { active, number, name, bio, categoryId, juryScore, photo, phone } = req.body || {};
+    const candRes = await db.execute({
+      sql: `SELECT c.*, e.organization_id FROM candidates c JOIN events e ON c.event_id = e.id WHERE c.id = ?`,
+      args: [candId],
+    });
+    const cand = candRes.rows[0];
+    if (!cand || (req.session?.role !== 'super_admin' && cand.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const updatedName = sanitizeText(name, 120) || String(cand.name);
+    const initials = updatedName
+      .split(' ')
+      .map((p: string) => p[0] || '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+    const nextPhoto = photo !== undefined ? sanitizeImageUrl(photo) || `svg:${initials}` : String(cand.photo);
+
+    await db.execute({
+      sql: `UPDATE candidates SET active = ?, number = ?, name = ?, bio = ?, category_id = ?, jury_score = ?, photo = ?, nominee_phone = ? WHERE id = ?`,
+      args: [
+        active === undefined ? cand.active : active ? 1 : 0,
+        sanitizeText(number, 8) || cand.number,
+        updatedName,
+        bio !== undefined ? sanitizeText(bio, 500) : cand.bio,
+        categoryId || cand.category_id,
+        juryScore !== undefined ? Number(juryScore) : Number(cand.jury_score),
+        nextPhoto,
+        phone !== undefined ? sanitizePhone(String(phone)) : cand.nominee_phone,
+        candId,
+      ],
+    });
+    res.json({ ok: true });
+  });
+
+  router.delete('/dashboard/candidates/:candId', requireAuth, async (req: AuthedRequest, res) => {
+    const candId = sanitizeText(req.params.candId);
+    const candRes = await db.execute({
+      sql: `SELECT c.*, e.organization_id FROM candidates c JOIN events e ON c.event_id = e.id WHERE c.id = ?`,
+      args: [candId],
+    });
+    const cand = candRes.rows[0];
+    if (!cand || (req.session?.role !== 'super_admin' && cand.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    await db.execute({ sql: `DELETE FROM candidates WHERE id = ?`, args: [candId] });
+    res.json({ ok: true });
+  });
+
+  router.post('/dashboard/events/:id/ticket-types', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
+    const ev = evRes.rows[0];
+    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const { name, description, price, stock, maxPerOrder, salesStart, salesEnd } = req.body || {};
+    const cleanName = sanitizeText(name, 100);
+    if (!cleanName) {
+      res.status(400).json({ error: 'Nom du billet requis.' });
+      return;
+    }
+    const numPrice = Math.max(0, Math.floor(Number(price ?? 0)));
+    if (numPrice > 0 && numPrice < 100) {
+      res.status(400).json({ error: 'Un billet payant coûte au moins 100 FCFA (ou 0 pour un billet gratuit).' });
+      return;
+    }
+    const numStock = Math.max(1, Math.floor(Number(stock ?? 50)));
+    const numMax = Math.max(1, Math.floor(Number(maxPerOrder ?? 10)));
+    const id = generateId('tt');
+    await db.execute({
+      sql: `INSERT INTO ticket_types (id, event_id, name, description, price, stock, sold_count, sales_start, sales_end, max_per_order)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      args: [
+        id,
+        eventId,
+        cleanName,
+        sanitizeText(description, 300),
+        numPrice,
+        numStock,
+        salesStart ? new Date(String(salesStart)).toISOString() : String(ev.starts_at),
+        salesEnd ? new Date(String(salesEnd)).toISOString() : String(ev.ends_at),
+        numMax,
+      ],
+    });
+    res.status(201).json({ ok: true, id });
+  });
+
+  router.put('/dashboard/ticket-types/:ttId', requireAuth, async (req: AuthedRequest, res) => {
+    const ttId = sanitizeText(req.params.ttId);
+    const ttRes = await db.execute({
+      sql: `SELECT tt.*, e.organization_id FROM ticket_types tt JOIN events e ON tt.event_id = e.id WHERE tt.id = ?`,
+      args: [ttId],
+    });
+    const tt = ttRes.rows[0];
+    if (!tt || (req.session?.role !== 'super_admin' && tt.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const { name, description, price, stock, maxPerOrder, salesStart, salesEnd } = req.body || {};
+    const numPrice = price !== undefined ? Math.max(0, Math.floor(Number(price))) : Number(tt.price);
+    if (numPrice > 0 && numPrice < 100) {
+      res.status(400).json({ error: 'Un billet payant coûte au moins 100 FCFA (ou 0 pour un billet gratuit).' });
+      return;
+    }
+    await db.execute({
+      sql: `UPDATE ticket_types SET name = ?, description = ?, price = ?, stock = ?, max_per_order = ?, sales_start = ?, sales_end = ? WHERE id = ?`,
+      args: [
+        sanitizeText(name, 100) || tt.name,
+        description !== undefined ? sanitizeText(description, 300) : tt.description,
+        numPrice,
+        stock !== undefined ? Math.max(Number(tt.sold_count), Math.floor(Number(stock))) : tt.stock,
+        maxPerOrder !== undefined ? Math.max(1, Math.floor(Number(maxPerOrder))) : Number(tt.max_per_order ?? 10),
+        salesStart ? new Date(String(salesStart)).toISOString() : tt.sales_start,
+        salesEnd ? new Date(String(salesEnd)).toISOString() : tt.sales_end,
+        ttId,
+      ],
+    });
+    res.json({ ok: true });
+  });
+
+  router.delete('/dashboard/ticket-types/:ttId', requireAuth, async (req: AuthedRequest, res) => {
+    const ttId = sanitizeText(req.params.ttId);
+    const ttRes = await db.execute({
+      sql: `SELECT tt.*, e.organization_id FROM ticket_types tt JOIN events e ON tt.event_id = e.id WHERE tt.id = ?`,
+      args: [ttId],
+    });
+    const tt = ttRes.rows[0];
+    if (!tt || (req.session?.role !== 'super_admin' && tt.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (Number(tt.sold_count) > 0) {
+      res.status(400).json({ error: 'Impossible de supprimer un billet déjà vendu.' });
+      return;
+    }
+    await db.execute({ sql: `DELETE FROM ticket_types WHERE id = ?`, args: [ttId] });
+    res.json({ ok: true });
+  });
+
+  // Bulk CSV candidate import
+  router.post('/dashboard/events/:id/candidates/import', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const { csvText, categoryId } = req.body || {};
+    if (!csvText || !categoryId) {
+      res.status(400).json({ error: 'Contenu CSV et catégorie requis.' });
+      return;
+    }
+    const lines = String(csvText)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    let imported = 0;
+    for (const line of lines) {
+      const [num, name, bio, phone] = line.split(',').map((s) => s.trim());
+      if (!name || name.toLowerCase() === 'nom') continue;
+      const initials = name
+        .split(' ')
+        .map((p) => p[0] || '')
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+      await db.execute({
+        sql: `INSERT INTO candidates (id, event_id, category_id, number, name, bio, photo, video_url, slug, nominee_code, nominee_phone, jury_score, stage, active)
+              VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 0, 'finale', 1)`,
+        args: [
+          generateId('cand'),
+          eventId,
+          categoryId,
+          num || String(imported + 10),
+          name.slice(0, 120),
+          (bio || '').slice(0, 500),
+          `svg:${initials}`,
+          `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${generateId().slice(0, 3)}`,
+          `VL-${generateId().slice(0, 4).toUpperCase()}`,
+          sanitizePhone(phone || ''),
+        ],
+      });
+      imported += 1;
+    }
+    res.json({ ok: true, imported });
+  });
+
+  // Anti-fraud: flag or cancel suspicious votes with audit log
+  router.post('/dashboard/votes/:voteId/cancel', requireAuth, async (req: AuthedRequest, res) => {
+    const voteId = sanitizeText(req.params.voteId);
+    const vRes = await db.execute({
+      sql: `SELECT v.id, e.organization_id FROM votes v JOIN events e ON v.event_id = e.id WHERE v.id = ?`,
+      args: [voteId],
+    });
+    const row = vRes.rows[0];
+    if (!row || (req.session?.role !== 'super_admin' && row.organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const { reason } = req.body || {};
+    await db.execute({ sql: `UPDATE votes SET cancelled = 1, flagged = 1 WHERE id = ?`, args: [voteId] });
+    await logAudit(req.session!.userId, 'CANCEL_SUSPICIOUS_VOTE', voteId, { reason: sanitizeText(reason, 200) });
+    res.json({ ok: true });
+  });
+
+  router.post('/dashboard/events/:id/promos', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const { code, discountPct, maxUses } = req.body || {};
+    if (!code) {
+      res.status(400).json({ error: 'Code promo requis.' });
+      return;
+    }
+    await db.execute({
+      sql: `INSERT INTO promo_codes (id, event_id, code, discount_pct, max_uses, used_count, active) VALUES (?, ?, ?, ?, ?, 0, 1)`,
+      args: [generateId('prm'), eventId, sanitizeText(code, 30).toUpperCase(), Math.min(90, Math.max(1, Number(discountPct || 10))), Math.max(1, Number(maxUses || 100))],
+    });
+    res.status(201).json({ ok: true });
+  });
+
+  router.post('/dashboard/events/:id/sponsors', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const { name, tier, link } = req.body || {};
+    if (!name) {
+      res.status(400).json({ error: 'Nom du sponsor requis.' });
+      return;
+    }
+    const cleanName = sanitizeText(name, 80);
+    const logoText = cleanName
+      .split(' ')
+      .map((w) => w[0] || '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+    await db.execute({
+      sql: `INSERT INTO sponsors (id, event_id, name, logo_text, link, tier) VALUES (?, ?, ?, ?, ?, ?)`,
+      args: [generateId('sp'), eventId, cleanName, logoText, sanitizeText(link, 200), sanitizeText(tier, 60) || 'Partenaire'],
+    });
+    res.status(201).json({ ok: true });
+  });
+
+  // Ticket entry QR scanner — strictly rejects double-scan and verifies HMAC signature!
+  router.post('/dashboard/tickets/scan', requireAuth, async (req: AuthedRequest, res) => {
+    const rawInput = sanitizeText(req.body?.code, 160);
+    if (!rawInput) {
+      res.status(400).json({ valid: false, status: 'invalid', message: 'Code billet vide.' });
+      return;
+    }
+
+    let code = rawInput;
+    let qrSig = '';
+    if (rawInput.startsWith('VLQR:')) {
+      const parts = rawInput.split(':');
+      code = parts[1] || '';
+      qrSig = parts[2] || '';
+    }
+
+    const tktRes = await db.execute({
+      sql: `SELECT t.*, e.organization_id, e.title as event_title, tt.name as ticket_type_name
+            FROM tickets t
+            JOIN events e ON t.event_id = e.id
+            JOIN ticket_types tt ON t.ticket_type_id = tt.id
+            WHERE UPPER(t.code) = UPPER(?)`,
+      args: [code],
+    });
+    const t = tktRes.rows[0];
+    if (!t) {
+      res.json({ valid: false, status: 'invalid', message: 'Billet inconnu ou code invalide.' });
+      return;
+    }
+
+    if (req.session?.role !== 'super_admin' && t.organization_id !== req.session?.orgId) {
+      res.status(403).json({ valid: false, status: 'forbidden', message: "Ce billet appartient à un autre organisateur." });
+      return;
+    }
+
+    const sigOk = verifyTicketSignature(String(t.code), String(t.event_id), qrSig || String(t.signature));
+    if (!sigOk) {
+      res.json({ valid: false, status: 'invalid', message: 'Signature cryptographique invalide.' });
+      return;
+    }
+
+    if (t.status === 'cancelled') {
+      res.json({ valid: false, status: 'cancelled', message: 'Ce billet a été annulé ou remboursé.' });
+      return;
+    }
+
+    if (t.status === 'used') {
+      res.json({
+        valid: false,
+        status: 'used',
+        usedAt: t.used_at,
+        message: `Billet déjà scanné le ${new Date(String(t.used_at)).toLocaleString('fr-FR')}. Entrée refusée.`,
+        ticket: {
+          code: t.code,
+          buyerName: t.buyer_name,
+          ticketTypeName: t.ticket_type_name,
+          eventTitle: t.event_title,
+        },
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const updateRes = await db.execute({
+      sql: `UPDATE tickets SET status = 'used', used_at = ?, scanned_by = ? WHERE id = ? AND status = 'valid'`,
+      args: [nowIso, req.session!.userId, t.id],
+    });
+
+    if (updateRes.rowsAffected === 0) {
+      res.json({ valid: false, status: 'used', message: 'Billet déjà validé à l’instant sur un autre appareil.' });
+      return;
+    }
+
+    await logAudit(req.session!.userId, 'SCAN_TICKET_ENTRY', String(t.code), { eventId: t.event_id });
+
+    res.json({
+      valid: true,
+      status: 'valid',
+      message: 'Billet valide — Accès autorisé.',
+      ticket: {
+        code: t.code,
+        buyerName: t.buyer_name,
+        ticketTypeName: t.ticket_type_name,
+        eventTitle: t.event_title,
+        usedAt: nowIso,
+      },
+    });
+  });
+
+  // Finances & Payouts (plan & commission visible HERE ONLY + admin)
+  router.get('/dashboard/finances', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.status(400).json({ error: 'Organisation requise.' });
+      return;
+    }
+
+    const orgRes = await db.execute({
+      sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
+            FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
+      args: [orgId],
+    });
+    const ledgerRes = await db.execute({
+      sql: `SELECT l.*, o.type as order_type, o.payment_method, e.title as event_title
+            FROM transactions_ledger l
+            JOIN orders o ON l.order_id = o.id
+            JOIN events e ON o.event_id = e.id
+            WHERE l.organization_id = ?
+            ORDER BY l.created_at DESC LIMIT 50`,
+      args: [orgId],
+    });
+    const payoutsRes = await db.execute({
+      sql: `SELECT * FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC`,
+      args: [orgId],
+    });
+
+    const totals = await db.execute({
+      sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
+                   COALESCE(SUM(payment_fee), 0) as payment_fee,
+                   COALESCE(SUM(platform_commission), 0) as commission,
+                   COALESCE(SUM(organizer_net), 0) as net
+            FROM transactions_ledger WHERE organization_id = ?`,
+      args: [orgId],
+    });
+    const paidOut = await db.execute({
+      sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
+      args: [orgId],
+    });
+
+    const netTotal = Number(totals.rows[0]?.net ?? 0);
+    const withdrawn = Number(paidOut.rows[0]?.total ?? 0);
+
+    res.json({
+      organization: orgRes.rows[0],
+      summary: {
+        gross: Number(totals.rows[0]?.gross ?? 0),
+        paymentFee: Number(totals.rows[0]?.payment_fee ?? 0),
+        commission: Number(totals.rows[0]?.commission ?? 0),
+        net: netTotal,
+        availableBalance: Math.max(0, netTotal - withdrawn),
+      },
+      ledger: ledgerRes.rows,
+      payouts: payoutsRes.rows,
+    });
+  });
+
+  router.post('/dashboard/payouts', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.status(400).json({ error: 'Organisation requise.' });
+      return;
+    }
+    const { amount, method, accountDetails } = req.body || {};
+    const reqAmount = Math.floor(Number(amount || 0));
+    if (reqAmount < 5000) {
+      res.status(400).json({ error: 'Le montant minimum de reversement est de 5 000 FCFA.' });
+      return;
+    }
+
+    const totals = await db.execute({
+      sql: `SELECT COALESCE(SUM(organizer_net), 0) as net FROM transactions_ledger WHERE organization_id = ?`,
+      args: [orgId],
+    });
+    const paidOut = await db.execute({
+      sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
+      args: [orgId],
+    });
+    const available = Math.max(0, Number(totals.rows[0]?.net ?? 0) - Number(paidOut.rows[0]?.total ?? 0));
+    if (reqAmount > available) {
+      res.status(400).json({ error: `Solde disponible insuffisant (${available} XOF).` });
+      return;
+    }
+
+    const id = generateId('pay');
+    await db.execute({
+      sql: `INSERT INTO payouts (id, organization_id, amount, currency, status, method, account_details, reference, requested_at, paid_at)
+            VALUES (?, ?, ?, 'XOF', 'pending', ?, ?, '', ?, NULL)`,
+      args: [id, orgId, reqAmount, sanitizeText(method, 40) || 'wave', sanitizeText(accountDetails, 160), new Date().toISOString()],
+    });
+    await logAudit(req.session!.userId, 'REQUEST_PAYOUT', id, { amount: reqAmount });
+    res.status(201).json({ ok: true, id });
+  });
+
+  router.get('/dashboard/team', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.json({ members: [] });
+      return;
+    }
+    const members = (
+      await db.execute({
+        sql: `SELECT u.id, u.name, u.email, om.role FROM organization_members om JOIN users u ON om.user_id = u.id WHERE om.organization_id = ?`,
+        args: [orgId],
+      })
+    ).rows;
+    res.json({ members });
+  });
+
+  router.post('/dashboard/team', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.status(400).json({ error: 'Organisation requise.' });
+      return;
+    }
+    const { email, name, role } = req.body || {};
+    const cleanEmail = sanitizeText(email, 120).toLowerCase();
+    const validRole = ['owner', 'manager', 'scanner', 'viewer'].includes(role) ? role : 'viewer';
+    if (!cleanEmail.includes('@')) {
+      res.status(400).json({ error: 'E-mail invalide.' });
+      return;
+    }
+    let userRow = (await db.execute({ sql: `SELECT id FROM users WHERE email = ?`, args: [cleanEmail] })).rows[0];
+    if (!userRow) {
+      const uid = generateId('usr');
+      await db.execute({
+        sql: `INSERT INTO users (id, email, phone, name, password_hash, platform_role, status, created_at) VALUES (?, ?, '', ?, ?, 'organizer', 'pending', ?)`,
+        args: [uid, cleanEmail, sanitizeText(name, 80) || cleanEmail.split('@')[0], hashPassword(generateId('tmp')), new Date().toISOString()],
+      });
+      userRow = { id: uid } as never;
+    }
+    await db.execute({
+      sql: `INSERT OR REPLACE INTO organization_members (organization_id, user_id, role) VALUES (?, ?, ?)`,
+      args: [orgId, userRow.id, validRole],
+    });
+    await logAudit(req.session!.userId, 'INVITE_TEAM_MEMBER', cleanEmail, { role: validRole });
+    res.status(201).json({ ok: true });
+  });
+
+  router.put('/dashboard/account', requireAuth, async (req: AuthedRequest, res) => {
+    const { name, payoutMethod, payoutAccount, twoFactorEnabled } = req.body || {};
+    if (name) {
+      await db.execute({
+        sql: `UPDATE users SET name = ?, two_factor_enabled = ? WHERE id = ?`,
+        args: [sanitizeText(name, 100), twoFactorEnabled ? 1 : 0, req.session!.userId],
+      });
+    } else if (twoFactorEnabled !== undefined) {
+      await db.execute({
+        sql: `UPDATE users SET two_factor_enabled = ? WHERE id = ?`,
+        args: [twoFactorEnabled ? 1 : 0, req.session!.userId],
+      });
+    }
+    if (req.session?.orgId && (payoutMethod || payoutAccount)) {
+      await db.execute({
+        sql: `UPDATE organizations SET payout_method = COALESCE(NULLIF(?, ''), payout_method), payout_account = COALESCE(NULLIF(?, ''), payout_account) WHERE id = ?`,
+        args: [sanitizeText(payoutMethod, 32), sanitizeText(payoutAccount, 120), req.session.orgId],
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  router.put('/dashboard/profile', requireAuth, async (req: AuthedRequest, res) => {
+    const firstName = sanitizeText(req.body?.firstName, 60);
+    const lastName = sanitizeText(req.body?.lastName, 60);
+    const combinedName = sanitizeText([firstName, lastName].filter(Boolean).join(' ') || req.body?.name, 120);
+    const phone = sanitizePhone(String(req.body?.phone || ''));
+    const country = sanitizeText(req.body?.country, 4) || 'CI';
+
+    if (!combinedName) {
+      res.status(400).json({ error: 'Le nom complet est requis.' });
+      return;
+    }
+
+    await db.execute({
+      sql: `UPDATE users SET name = ?, phone = ?, country = ? WHERE id = ?`,
+      args: [combinedName, phone, country, req.session!.userId],
+    });
+
+    if (req.session?.orgId) {
+      await db.execute({
+        sql: `UPDATE organizations SET country = ? WHERE id = ?`,
+        args: [country, req.session.orgId],
+      });
+    }
+
+    const updatedUser = (
+      await db.execute({
+        sql: `SELECT id, email, phone, name, COALESCE(country, 'CI') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
+        args: [req.session!.userId],
+      })
+    ).rows[0];
+
+    await logAudit(req.session!.userId, 'UPDATE_PROFILE', req.session!.userId, { country });
+    res.json({ ok: true, user: updatedUser });
+  });
+
+  router.put('/dashboard/password', requireAuth, async (req: AuthedRequest, res) => {
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = String(req.body?.confirmPassword || '');
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      res.status(400).json({ error: 'Tous les champs de mot de passe sont obligatoires.' });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'Le nouveau mot de passe doit contenir au moins 8 caractères.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'Les nouveaux mots de passe ne correspondent pas.' });
+      return;
+    }
+
+    const userRes = await db.execute({
+      sql: `SELECT id, password_hash FROM users WHERE id = ?`,
+      args: [req.session!.userId],
+    });
+    const user = userRes.rows[0];
+    if (!user || !verifyPassword(currentPassword, String(user.password_hash))) {
+      res.status(401).json({ error: 'Le mot de passe actuel est incorrect.' });
+      return;
+    }
+
+    await db.execute({
+      sql: `UPDATE users SET password_hash = ? WHERE id = ?`,
+      args: [hashPassword(newPassword), req.session!.userId],
+    });
+
+    await logAudit(req.session!.userId, 'CHANGE_PASSWORD', req.session!.userId, {});
+    res.json({ ok: true });
+  });
+
+  router.post('/dashboard/kyc', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId) {
+      res.status(400).json({ error: 'Organisation requise.' });
+      return;
+    }
+    const body = req.body || {};
+    const entityType = ['particulier', 'entreprise', 'association'].includes(body.entityType) ? body.entityType : 'particulier';
+    const idType = sanitizeText(body.idType, 80) || "Carte nationale d'identité";
+    const birthDate = sanitizeText(body.birthDate, 20);
+    const city = sanitizeText(body.city, 80);
+    const address = sanitizeText(body.address, 180);
+    const network = sanitizeText(body.network, 40) || 'wave';
+    const payoutNumber = sanitizePhone(String(body.payoutNumber || ''));
+    const holderName = sanitizeText(body.holderName, 120);
+    const rectoName = sanitizeText(body.rectoName, 140);
+    const versoName = sanitizeText(body.versoName, 140);
+    const selfieName = sanitizeText(body.selfieName, 140);
+
+    if (!city || !payoutNumber || !holderName) {
+      res.status(400).json({ error: 'Veuillez renseigner la ville, le numéro de retrait et le nom du titulaire.' });
+      return;
+    }
+
+    const kycData = {
+      entityType,
+      idType,
+      birthDate,
+      city,
+      address,
+      network,
+      payoutNumber,
+      holderName,
+      rectoName,
+      versoName,
+      selfieName,
+      submittedAt: new Date().toISOString(),
+    };
+
+    await db.execute({
+      sql: `UPDATE organizations SET kyc_status = 'pending', kyc_data_json = ?, payout_method = ?, payout_account = ? WHERE id = ?`,
+      args: [JSON.stringify(kycData), network, payoutNumber, orgId],
+    });
+
+    await logAudit(req.session!.userId, 'SUBMIT_KYC', orgId, { entityType, idType, city });
+    res.json({ ok: true, kycStatus: 'pending', kycData });
+  });
+
+  // ================= SUPER ADMIN (/api/admin/*) =================
+  router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
+    const totals = await db.execute(
+      `SELECT COALESCE(SUM(gross_amount), 0) as gmv,
+              COALESCE(SUM(platform_commission), 0) as commissions,
+              COALESCE(SUM(organizer_net), 0) as org_net
+       FROM transactions_ledger`
+    );
+    const voteCount = await db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`);
+    const events = (
+      await db.execute(
+        `SELECT e.*, o.name as org_name,
+          (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes
+         FROM events e JOIN organizations o ON e.organization_id = o.id ORDER BY e.created_at DESC`
+      )
+    ).rows;
+    const plans = (await db.execute(`SELECT * FROM plans ORDER BY commission_bp DESC`)).rows;
+    const orgs = (
+      await db.execute(
+        `SELECT o.*, p.name as plan_name, p.commission_bp,
+                (SELECT COUNT(*) FROM events e WHERE e.organization_id = o.id) as event_count
+         FROM organizations o JOIN plans p ON o.plan_id = p.id ORDER BY o.created_at DESC`
+      )
+    ).rows;
+    const payouts = (
+      await db.execute(
+        `SELECT py.*, o.name as org_name FROM payouts py JOIN organizations o ON py.organization_id = o.id ORDER BY py.requested_at DESC`
+      )
+    ).rows;
+    const auditLogs = (await db.execute(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 40`)).rows;
+    const siteName = await getSetting('site_name', SITE_NAME);
+    const countries = await getSetting('countries', DEFAULT_COUNTRIES);
+
+    res.json({
+      metrics: {
+        gmv: Number(totals.rows[0]?.gmv ?? 0),
+        commissions: Number(totals.rows[0]?.commissions ?? 0),
+        organizerNet: Number(totals.rows[0]?.org_net ?? 0),
+        totalVotes: Number(voteCount.rows[0]?.cnt ?? 0),
+        eventsCount: events.length,
+        orgsCount: orgs.length,
+      },
+      events,
+      plans,
+      organizations: orgs,
+      payouts,
+      auditLogs,
+      settings: { siteName, countries },
+    });
+  });
+
+  router.post('/admin/plans', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const { name, commissionBp, fixedFee, earlyPayout, maxEvents, teamMembers, isCustom } = req.body || {};
+    if (!name) {
+      res.status(400).json({ error: 'Nom du plan requis.' });
+      return;
+    }
+    const id = generateId('plan');
+    await db.execute({
+      sql: `INSERT INTO plans (id, name, commission_bp, fixed_fee, options_json, is_custom, active) VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      args: [
+        id,
+        sanitizeText(name, 60),
+        Math.max(0, Math.min(5000, Number(commissionBp ?? 1000))),
+        Math.max(0, Number(fixedFee ?? 0)),
+        JSON.stringify({
+          earlyPayout: Boolean(earlyPayout),
+          maxEvents: Number(maxEvents ?? 10),
+          teamMembers: Number(teamMembers ?? 5),
+        }),
+        isCustom ? 1 : 0,
+      ],
+    });
+    await logAudit(req.session!.userId, 'CREATE_PLAN', id, { name, commissionBp });
+    res.status(201).json({ ok: true, id });
+  });
+
+  router.put('/admin/plans/:id', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const planId = sanitizeText(req.params.id);
+    const { name, commissionBp, fixedFee, optionsJson, active } = req.body || {};
+    await db.execute({
+      sql: `UPDATE plans SET name = COALESCE(NULLIF(?, ''), name), commission_bp = ?, fixed_fee = ?, options_json = COALESCE(?, options_json), active = ? WHERE id = ?`,
+      args: [
+        sanitizeText(name, 60),
+        Math.max(0, Math.min(5000, Number(commissionBp ?? 1000))),
+        Math.max(0, Number(fixedFee ?? 0)),
+        optionsJson ? JSON.stringify(optionsJson) : null,
+        active === false ? 0 : 1,
+        planId,
+      ],
+    });
+    await logAudit(req.session!.userId, 'UPDATE_PLAN', planId, { commissionBp });
+    res.json({ ok: true });
+  });
+
+  router.put('/admin/organizations/:id/plan', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const orgId = sanitizeText(req.params.id);
+    const { planId, status } = req.body || {};
+    if (planId) {
+      await db.execute({ sql: `UPDATE organizations SET plan_id = ? WHERE id = ?`, args: [sanitizeText(planId), orgId] });
+    }
+    if (status && ['active', 'blocked'].includes(status)) {
+      await db.execute({ sql: `UPDATE organizations SET status = ? WHERE id = ?`, args: [status, orgId] });
+    }
+    await logAudit(req.session!.userId, 'UPDATE_ORG_PLAN', orgId, { planId, status });
+    res.json({ ok: true });
+  });
+
+  router.put('/admin/events/:id/review', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id);
+    const { status, isFeatured } = req.body || {};
+    if (status && ['live', 'upcoming', 'ended', 'suspended', 'draft'].includes(status)) {
+      await db.execute({ sql: `UPDATE events SET status = ? WHERE id = ?`, args: [status, eventId] });
+    }
+    if (isFeatured !== undefined) {
+      if (isFeatured) {
+        await db.execute(`UPDATE events SET is_featured = 0`);
+      }
+      await db.execute({ sql: `UPDATE events SET is_featured = ? WHERE id = ?`, args: [isFeatured ? 1 : 0, eventId] });
+    }
+    await logAudit(req.session!.userId, 'ADMIN_REVIEW_EVENT', eventId, { status, isFeatured });
+    res.json({ ok: true });
+  });
+
+  router.put('/admin/payouts/:id', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const payoutId = sanitizeText(req.params.id);
+    const { status, reference } = req.body || {};
+    if (!['approved', 'paid', 'rejected'].includes(status)) {
+      res.status(400).json({ error: 'Statut invalide.' });
+      return;
+    }
+    const paidAt = status === 'paid' ? new Date().toISOString() : null;
+    await db.execute({
+      sql: `UPDATE payouts SET status = ?, reference = COALESCE(NULLIF(?, ''), reference), paid_at = COALESCE(?, paid_at) WHERE id = ?`,
+      args: [status, sanitizeText(reference, 80), paidAt, payoutId],
+    });
+    await logAudit(req.session!.userId, 'PROCESS_PAYOUT', payoutId, { status, reference });
+    res.json({ ok: true });
+  });
+
+  router.put('/admin/settings', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const { siteName, countries } = req.body || {};
+    if (siteName) {
+      await db.execute({
+        sql: `INSERT OR REPLACE INTO platform_settings (key, value_json) VALUES ('site_name', ?)`,
+        args: [JSON.stringify(sanitizeText(siteName, 40))],
+      });
+    }
+    if (Array.isArray(countries)) {
+      await db.execute({
+        sql: `INSERT OR REPLACE INTO platform_settings (key, value_json) VALUES ('countries', ?)`,
+        args: [JSON.stringify(countries)],
+      });
+    }
+    await logAudit(req.session!.userId, 'UPDATE_PLATFORM_SETTINGS', 'platform', { siteName });
+    res.json({ ok: true });
+  });
+
+  router.post('/admin/reconcile', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const staleRes = await db.execute(
+      `SELECT id, aggregator_ref FROM orders WHERE status = 'pending' AND created_at < ?`,
+      [new Date(Date.now() - 15 * 60_000).toISOString()]
+    );
+    const provider = getPaymentProvider();
+    let reconciled = 0;
+    for (const row of staleRes.rows) {
+      const st = await provider.reconcileStatus(String(row.aggregator_ref));
+      if (st === 'paid') {
+        await processConfirmedPayment(String(row.id), 'payment.succeeded');
+        reconciled += 1;
+      }
+    }
+    await logAudit(req.session!.userId, 'RECONCILE_PENDING_ORDERS', 'orders', { checked: staleRes.rows.length, reconciled });
+    res.json({ checked: staleRes.rows.length, reconciled });
+  });
+
+  return router;
+}

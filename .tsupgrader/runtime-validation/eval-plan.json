@@ -1,0 +1,136 @@
+{
+  "generatedAt": "2026-12-16T19:58:00+01:00",
+  "generatedOnPlatform": "win32",
+  "projectType": "webapp",
+  "setup": [
+    {
+      "command": "npm",
+      "args": [
+        "ci"
+      ],
+      "timeoutSeconds": 600
+    }
+  ],
+  "assertions": [
+    {
+      "name": "typescript-typecheck",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "run",
+        "lint"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "test"
+      ],
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 180
+    },
+    {
+      "name": "next-production-build",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "run",
+        "build"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 360
+    },
+    {
+      "name": "public-home-route",
+      "kind": "http-probe",
+      "startCommand": "npm",
+      "startArgs": [
+        "run",
+        "dev"
+      ],
+      "env": {
+        "PORT": "3178",
+        "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+      },
+      "url": "http://localhost:3178/",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "organizer-dashboard-route",
+      "kind": "http-probe",
+      "startCommand": "npm",
+      "startArgs": [
+        "run",
+        "dev"
+      ],
+      "env": {
+        "PORT": "3178",
+        "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+      },
+      "url": "http://localhost:3178/dashboard",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "super-admin-dashboard-route",
+      "kind": "http-probe",
+      "startCommand": "npm",
+      "startArgs": [
+        "run",
+        "dev"
+      ],
+      "env": {
+        "PORT": "3178",
+        "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+      },
+      "url": "http://localhost:3178/admin",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "event-ticket-route",
+      "kind": "http-probe",
+      "startCommand": "npm",
+      "startArgs": [
+        "run",
+        "dev"
+      ],
+      "env": {
+        "PORT": "3178",
+        "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+      },
+      "url": "http://localhost:3178/e/abidjan-music-awards-2026/billets",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "public-config-api",
+      "kind": "http-probe",
+      "startCommand": "npm",
+      "startArgs": [
+        "run",
+        "dev"
+      ],
+      "env": {
+        "PORT": "3178",
+        "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+      },
+      "url": "http://localhost:3178/api/config",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    }
+  ]
+}

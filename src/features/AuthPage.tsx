@@ -1,0 +1,450 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { apiFetch } from '../lib/api';
+import { CountryFlag, getCountryMeta } from '../components/CountryFlag';
+import { Icon } from '../components/Icons';
+import type { AppConfig } from '../components/PublicLayout';
+
+interface AuthMeResponse {
+  user: { id: string; email: string; name: string; platform_role: string } | null;
+  needsAdminBootstrap: boolean;
+}
+
+export const AuthPage: React.FC<{
+  config: AppConfig;
+  navigate: (path: string) => void;
+  onAuthed: () => void;
+  initialMode?: 'login' | 'register';
+}> = ({ config, navigate, onAuthed, initialMode = 'login' }) => {
+  const [mode, setMode] = useState<'login' | 'register' | 'bootstrap'>(initialMode);
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [name, setName] = useState('');
+  const [orgName, setOrgName] = useState('');
+  const [country, setCountry] = useState('CI');
+  const [currency, setCurrency] = useState('XOF');
+  const [phone, setPhone] = useState('');
+  const [countryMenuOpen, setCountryMenuOpen] = useState(false);
+  const countryWrapRef = useRef<HTMLDivElement>(null);
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    const matched = config.countries.find((c) => c.code === country);
+    if (matched) {
+      setCurrency(matched.currency);
+    }
+  }, [config.countries, country]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (countryWrapRef.current && !countryWrapRef.current.contains(e.target as Node)) {
+        setCountryMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCountryMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, []);
+
+  useEffect(() => {
+    apiFetch<AuthMeResponse>('/api/auth/me')
+      .then((res) => {
+        if (res.user) {
+          onAuthed();
+          navigate(res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard');
+          return;
+        }
+        setNeedsBootstrap(res.needsAdminBootstrap);
+        if (res.needsAdminBootstrap) setMode('bootstrap');
+      })
+      .catch(() => {});
+  }, [navigate, onAuthed]);
+
+  const selectedCountry =
+    config.countries.find((c) => c.code === country) ||
+    config.countries[0] || {
+      code: 'CI',
+      name: "Côte d'Ivoire",
+      currency: 'XOF',
+      operators: [],
+    };
+  const countryMeta = getCountryMeta(selectedCountry.code);
+
+  const handleSelectCountry = (code: string) => {
+    setCountry(code);
+    const found = config.countries.find((c) => c.code === code);
+    if (found) setCurrency(found.currency);
+    setCountryMenuOpen(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      if (mode === 'bootstrap') {
+        await apiFetch('/api/auth/bootstrap-admin', {
+          method: 'POST',
+          body: JSON.stringify({ email, password, name }),
+        });
+        onAuthed();
+        navigate('/admin');
+      } else if (mode === 'register') {
+        await apiFetch('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            email,
+            password,
+            name,
+            organizationName: orgName,
+            country,
+            currency,
+            phone: phone.trim(),
+          }),
+        });
+        onAuthed();
+        navigate('/dashboard');
+      } else {
+        const res = await apiFetch<{ role: string }>('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        });
+        onAuthed();
+        navigate(res.role === 'super_admin' ? '/admin' : '/dashboard');
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const switchMode = (next: 'login' | 'register' | 'bootstrap') => {
+    setMode(next);
+    setError('');
+  };
+
+  return (
+    <section className="vl-auth-page">
+      <div className="vl-auth-curve-left" aria-hidden="true" />
+      <div className="vl-auth-curve-bottom" aria-hidden="true" />
+
+      <div className="vl-auth-card">
+        <div style={{ textAlign: 'center', marginBottom: 26 }}>
+          <div
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: '50%',
+              backgroundColor: 'var(--ink)',
+              color: 'var(--paper)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontFamily: 'var(--font-display)',
+              fontWeight: 800,
+              fontSize: '1.35rem',
+              marginBottom: 14,
+              boxShadow: '0 8px 20px rgba(10, 12, 16, 0.14)',
+            }}
+          >
+            V
+          </div>
+
+          <h1 style={{ fontSize: '2rem', marginBottom: 8 }}>
+            {mode === 'bootstrap'
+              ? `Admin ${config.siteName}`
+              : mode === 'register'
+                ? 'Commencer'
+                : 'Connexion'}
+          </h1>
+
+          <p className="text-soft" style={{ fontSize: '0.96rem' }}>
+            {mode === 'bootstrap'
+              ? 'Activez le compte super administrateur de la plateforme.'
+              : mode === 'register'
+                ? 'Créez votre compte organisateur pour lancer vos votes et billetteries.'
+                : 'Bienvenue ! Veuillez saisir vos informations.'}
+          </p>
+        </div>
+
+        {error && (
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: 14,
+              backgroundColor: 'var(--danger-tint)',
+              color: 'var(--danger)',
+              marginBottom: 16,
+              fontSize: '0.88rem',
+              textAlign: 'center',
+              fontWeight: 600,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {(mode === 'register' || mode === 'bootstrap') && (
+            <div className="vl-field">
+              <label className="vl-label">Nom complet</label>
+              <input
+                type="text"
+                required
+                className="vl-input"
+                placeholder="Entrez votre nom"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+          )}
+
+          {mode === 'register' && (
+            <>
+              <div className="vl-field">
+                <label className="vl-label">Organisation</label>
+                <input
+                  type="text"
+                  required
+                  className="vl-input"
+                  placeholder="Nom de votre structure"
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                />
+              </div>
+
+              <div className="vl-field" ref={countryWrapRef}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <label className="vl-label">Pays</label>
+                  <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--accent)' }}>
+                    Devise : {currency === 'XOF' || currency === 'XAF' ? `${currency} (FCFA)` : currency}
+                  </span>
+                </div>
+
+                <div className="vl-country-wrap">
+                  <button
+                    type="button"
+                    className={`vl-country-trigger ${countryMenuOpen ? 'is-open' : ''}`}
+                    aria-haspopup="listbox"
+                    aria-expanded={countryMenuOpen}
+                    onClick={() => setCountryMenuOpen((o) => !o)}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <CountryFlag code={selectedCountry.code} size={22} />
+                      <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {selectedCountry.name}
+                      </span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <span className="vl-country-currency-pill">{currency}</span>
+                      <Icon name="chevronDown" size={16} />
+                    </span>
+                  </button>
+
+                  {countryMenuOpen && (
+                    <div className="vl-country-menu" role="listbox" aria-label="Sélectionner un pays">
+                      {config.countries.map((c) => {
+                        const meta = getCountryMeta(c.code);
+                        const isSelected = c.code === country;
+                        return (
+                          <button
+                            key={c.code}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            className={`vl-country-option ${isSelected ? 'is-selected' : ''}`}
+                            onClick={() => handleSelectCountry(c.code)}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                              <CountryFlag code={c.code} size={20} />
+                              <span>{c.name}</span>
+                            </span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <span style={{ fontSize: '0.78rem', color: 'var(--text-soft)', fontWeight: 600 }} className="tabular-nums">
+                                {meta.dialCode}
+                              </span>
+                              <span className="vl-country-currency-pill">{c.currency}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="vl-field">
+                <label className="vl-label">Téléphone</label>
+                <div className="vl-phone-wrap">
+                  <span className="vl-phone-prefix" title={`${selectedCountry.name} (${countryMeta.dialCode})`}>
+                    <CountryFlag code={selectedCountry.code} size={18} />
+                    <span className="tabular-nums">{countryMeta.dialCode}</span>
+                  </span>
+                  <input
+                    type="tel"
+                    className="vl-phone-input tabular-nums"
+                    placeholder={countryMeta.phonePlaceholder}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="vl-field">
+            <label className="vl-label">Courriel</label>
+            <input
+              type="email"
+              required
+              className="vl-input"
+              placeholder="nom@exemple.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+
+          <div className="vl-field">
+            <label className="vl-label">Mot de passe</label>
+            <div className="vl-password-wrap">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                className="vl-input"
+                style={{ paddingRight: 48 }}
+                placeholder="Votre mot de passe"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="vl-password-toggle"
+                aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn-dark"
+            style={{ marginTop: 8, width: '100%' }}
+            disabled={loading}
+          >
+            {loading && <span className="btn-spinner" />}
+            {mode === 'bootstrap'
+              ? 'Activer'
+              : mode === 'register'
+                ? "S'inscrire"
+                : 'Connexion'}
+          </button>
+        </form>
+
+        <div style={{ textAlign: 'center', marginTop: 20, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.9rem' }}>
+          {mode === 'register' && (
+            <p className="text-soft" style={{ fontSize: '0.82rem', lineHeight: 1.5 }}>
+              En vous inscrivant, vous acceptez nos{' '}
+              <a
+                href="/conditions"
+                style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'underline' }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/conditions');
+                }}
+              >
+                conditions d&apos;utilisation
+              </a>{' '}
+              et notre{' '}
+              <a
+                href="/confidentialite"
+                style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'underline' }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/confidentialite');
+                }}
+              >
+                politique de confidentialité
+              </a>
+              .
+            </p>
+          )}
+
+          {mode === 'login' ? (
+            <p className="text-soft">
+              Vous n&apos;avez pas encore de compte ?{' '}
+              <button
+                type="button"
+                onClick={() => switchMode('register')}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--accent)',
+                  fontWeight: 700,
+                  textDecoration: 'underline',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                Inscrivez-vous
+              </button>
+            </p>
+          ) : (
+            <p className="text-soft">
+              Vous avez déjà un compte ?{' '}
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--accent)',
+                  fontWeight: 700,
+                  textDecoration: 'underline',
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                Se connecter
+              </button>
+            </p>
+          )}
+
+          {needsBootstrap && mode !== 'bootstrap' && (
+            <button
+              type="button"
+              onClick={() => switchMode('bootstrap')}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-soft)',
+                fontSize: '0.82rem',
+                textDecoration: 'underline',
+                cursor: 'pointer',
+              }}
+            >
+              Activer le premier compte Super Admin
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+};

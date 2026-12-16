@@ -1,0 +1,10 @@
+{
+  "name": "Remix VotesLab",
+  "description": "Plateforme de vote en ligne et de billetterie pour événements africains — paiements Mobile Money fiables, résultats transparents et billets numériques sécurisés.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

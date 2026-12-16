@@ -5,7 +5,7 @@ import { Icon } from '../components/Icons';
 import { PegtopLoader } from '../components/PegtopLoader';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
-import { OrgAvatar } from '../components/UiHelpers';
+import { OrgAvatar, Reveal } from '../components/UiHelpers';
 import { EventCard, type EventSummary } from './HomePage';
 
 interface OrganizerPayload {
@@ -85,6 +85,7 @@ export const OrganizerProfilePage: React.FC<{
     : '';
 
   return (
+    <Reveal>
     <section className="section section-paper" style={{ paddingTop: 24, minHeight: '72vh' }}>
       <div className="container">
         <div style={{ marginBottom: 16 }}>
@@ -220,5 +221,6 @@ export const OrganizerProfilePage: React.FC<{
         />
       )}
     </section>
+    </Reveal>
   );
 };

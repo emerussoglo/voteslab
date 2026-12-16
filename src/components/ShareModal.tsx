@@ -64,12 +64,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
     // Site header
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '700 26px "Bricolage Grotesque", sans-serif';
     ctx.fillText(siteName, 48, 96);
 
     // Event title
     ctx.fillStyle = 'rgba(255,255,255,0.72)';
-    ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '600 22px "Bricolage Grotesque", sans-serif';
     ctx.fillText(candidateInfo.eventTitle.slice(0, 40), 48, 134);
 
     // Card surface
@@ -84,7 +84,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     ctx.roundRect(80, 206, 150, 44, 22);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '700 20px "Bricolage Grotesque", sans-serif';
     ctx.fillText(`Candidat ${candidateInfo.number}`, 100, 235);
 
     // Candidate name
@@ -93,7 +93,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     ctx.fillText(candidateInfo.name.slice(0, 26), 80, 320);
 
     ctx.fillStyle = 'rgba(255,255,255,0.72)';
-    ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 24px "Bricolage Grotesque", sans-serif';
     ctx.fillText(candidateInfo.category.slice(0, 36), 80, 364);
 
     // Call to action
@@ -102,7 +102,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     ctx.fillText('VOTEZ POUR MOI', 80, 460);
 
     ctx.fillStyle = 'rgba(255,255,255,0.72)';
-    ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 20px "Bricolage Grotesque", sans-serif';
     ctx.fillText('Scannez le QR code ou ouvrez le lien ci-dessous', 80, 504);
 
     // Draw QR code inside white box
@@ -117,10 +117,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       .catch(() => {});
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '600 18px "Bricolage Grotesque", sans-serif';
     ctx.fillText(fullUrl.replace(/^https?:\/\//, '').slice(0, 44), 48, 760);
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 16px "Bricolage Grotesque", sans-serif';
     ctx.fillText('Paiement Mobile Money sécurisé & résultats transparents', 48, 795);
   }, [candidateInfo, fullUrl, siteName]);
 

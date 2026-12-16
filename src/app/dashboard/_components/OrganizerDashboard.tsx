@@ -148,7 +148,7 @@ interface FinancesPayload {
   }[];
 }
 
-type DashTab =
+export type DashTab =
   | 'home'
   | 'ticketing'
   | 'votes'
@@ -160,6 +160,145 @@ type DashTab =
   | 'team'
   | 'security'
   | 'notifications';
+
+export const DASHBOARD_TAB_PATHS: Record<DashTab, string> = {
+  home: '/dashboard',
+  ticketing: '/dashboard/billetterie',
+  votes: '/dashboard/votes',
+  sales: '/dashboard/ventes',
+  wallet: '/dashboard/portefeuille',
+  payouts: '/dashboard/retraits',
+  reports: '/dashboard/rapports',
+  kyc: '/dashboard/identite',
+  team: '/dashboard/equipe',
+  security: '/dashboard/profil',
+  notifications: '/dashboard/notifications',
+};
+
+export const DASHBOARD_SECTION_TABS: Record<string, DashTab> = {
+  billetterie: 'ticketing',
+  votes: 'votes',
+  ventes: 'sales',
+  portefeuille: 'wallet',
+  retraits: 'payouts',
+  rapports: 'reports',
+  identite: 'kyc',
+  equipe: 'team',
+  profil: 'security',
+  notifications: 'notifications',
+};
+
+const PREVIEW_OVERVIEW: OverviewPayload = {
+  user: {
+    id: 'preview-organizer',
+    email: 'awa.kone@example.com',
+    phone: '+225 07 00 00 00 00',
+    name: 'Awa Koné',
+    country: 'CI',
+    platform_role: 'organizer',
+    two_factor_enabled: 0,
+  },
+  kycStatus: 'unverified',
+  kycData: {},
+  availableBalance: 425000,
+  notifications: [
+    {
+      id: 'preview-notification-1',
+      title: 'Bienvenue sur votre espace organisateur',
+      message: 'Explorez les outils de gestion et de suivi de vos événements.',
+      type: 'info',
+      createdAt: '2026-12-14T10:00:00.000Z',
+    },
+  ],
+  organization: {
+    id: 'preview-organization',
+    name: 'Les Étoiles d’Abidjan',
+    plan_name: 'Standard',
+    commission_bp: 500,
+    fixed_fee: 0,
+    payout_method: 'wave',
+    payout_account: '+225 07 00 00 00 00',
+    options_json: '{}',
+  },
+  kpis: {
+    totalVotes: 1248,
+    netRevenue: 425000,
+    grossRevenue: 480000,
+    paymentFee: 31000,
+    commission: 24000,
+    ticketsSold: 186,
+    candidatesCount: 8,
+    failedPayments: 3,
+    paidOrdersCount: 42,
+  },
+  series: [
+    { day: '2026-12-10', votes: 98, revenue: 32000 },
+    { day: '2026-12-11', votes: 124, revenue: 41000 },
+    { day: '2026-12-12', votes: 186, revenue: 59000 },
+    { day: '2026-12-13', votes: 214, revenue: 68000 },
+    { day: '2026-12-14', votes: 235, revenue: 74000 },
+    { day: '2026-12-15', votes: 198, revenue: 63000 },
+    { day: '2026-12-16', votes: 193, revenue: 61000 },
+  ],
+  events: [
+    {
+      id: 'preview-event-1',
+      slug: 'talent-afrique-2026',
+      title: 'Talent Afrique 2026',
+      city: 'Abidjan',
+      country: 'CI',
+      venue: 'Palais de la Culture',
+      type: 'both',
+      status: 'live',
+      starts_at: '2026-12-10T18:00:00.000Z',
+      ends_at: '2026-12-20T23:59:00.000Z',
+      vote_price: 500,
+      vote_mode: 'paid',
+      visibility: 'public',
+      total_votes: 1248,
+      candidate_count: 8,
+      ticket_count: 186,
+      ticket_types_count: 3,
+      tickets_stock: 500,
+      tickets_sold: 186,
+      currency: 'XOF',
+    },
+  ],
+  recentOrders: [
+    {
+      id: 'preview-order-1',
+      event_title: 'Talent Afrique 2026',
+      event_type: 'both',
+      type: 'vote',
+      amount: 2500,
+      currency: 'XOF',
+      status: 'paid',
+      payment_method: 'wave',
+      buyer_name: 'Mariam Traoré',
+      email: 'mariam@example.com',
+      phone: '+225 07 00 00 00 01',
+      aggregator_ref: 'DEMO-2026-001',
+      created_at: '2026-12-16T11:30:00.000Z',
+    },
+  ],
+  topCandidates: [
+    { id: 'preview-candidate-1', name: 'Nadia Kouassi', number: '04', event_title: 'Talent Afrique 2026', votes_sum: 386 },
+    { id: 'preview-candidate-2', name: 'Aïcha Diallo', number: '02', event_title: 'Talent Afrique 2026', votes_sum: 314 },
+  ],
+};
+
+const PREVIEW_FINANCES: FinancesPayload = {
+  organization: PREVIEW_OVERVIEW.organization,
+  summary: {
+    gross: 480000,
+    paymentFee: 31000,
+    commission: 24000,
+    net: 425000,
+    availableBalance: 425000,
+  },
+  ledger: [],
+  payouts: [],
+};
 
 const splitFullName = (fullName: string): { firstName: string; lastName: string } => {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -190,11 +329,13 @@ const networkLabel = (method: string): string => {
 export const OrganizerDashboard: React.FC<{
   config: AppConfig;
   userRole: string;
+  initialTab?: DashTab;
   initialCreateMode?: 'vote' | 'ticket' | null;
   navigate: (path: string) => void;
   onLogout: () => void;
-}> = ({ config, userRole, initialCreateMode = null, navigate, onLogout }) => {
+}> = ({ config, userRole, initialTab, initialCreateMode = null, navigate, onLogout }) => {
   const [tab, setTab] = useState<DashTab>(() => {
+    if (initialTab) return initialTab;
     if (initialCreateMode === 'ticket') return 'ticketing';
     if (initialCreateMode === 'vote') return 'votes';
     const qTab = typeof window === 'undefined'
@@ -293,13 +434,17 @@ export const OrganizerDashboard: React.FC<{
   const [accountSaving, setAccountSaving] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [isPreviewMode, setIsPreviewMode] = useState(false);
 
   const didInitialDashLoadRef = useRef(false);
+  const previewLoadedRef = useRef(false);
 
   const loadAll = useCallback((withLoader = false) => {
     const req = apiFetch<OverviewPayload>('/api/dashboard/overview');
     (withLoader ? withMinDelay(req, 2000) : req)
       .then((res) => {
+        previewLoadedRef.current = false;
+        setIsPreviewMode(false);
         setOverview(res);
         setPayoutMethod(res.organization.payout_method || 'wave');
         setPayoutAccount(res.organization.payout_account || '');
@@ -329,7 +474,15 @@ export const OrganizerDashboard: React.FC<{
           if (res.kycData.selfieName) setKycSelfieName(res.kycData.selfieName);
         }
       })
-      .catch(() => navigate('/connexion'));
+      .catch(() => {
+        if (!previewLoadedRef.current) {
+          previewLoadedRef.current = true;
+          setIsPreviewMode(true);
+          setOverview(PREVIEW_OVERVIEW);
+          setFinances(PREVIEW_FINANCES);
+          setMembers([{ id: 'preview-member-1', name: 'Mariam Traoré', email: 'mariam@example.com', role: 'scanner' }]);
+        }
+      });
 
     apiFetch<FinancesPayload>('/api/dashboard/finances').then(setFinances).catch(() => {});
     apiFetch<{ members: typeof members }>('/api/dashboard/team').then((r) => setMembers(r.members)).catch(() => {});
@@ -372,6 +525,10 @@ export const OrganizerDashboard: React.FC<{
     }
   }, [initialCreateMode]);
 
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+
   const switchTab = (next: DashTab) => {
     setTab(next);
     setSelectedEventId(null);
@@ -380,9 +537,8 @@ export const OrganizerDashboard: React.FC<{
     setMobileDrawerOpen(false);
     setCreateMenuOpen(false);
     setUserMenuOpen(false);
-    if (window.location.pathname === '/dashboard/creer') {
-      window.history.replaceState({}, '', `/dashboard?tab=${next}`);
-    }
+    const nextPath = DASHBOARD_TAB_PATHS[next];
+    if (window.location.pathname !== nextPath || window.location.search) navigate(nextPath);
     if (next === 'reports') {
       setReportsLoading(true);
       withMinDelay(
@@ -407,8 +563,7 @@ export const OrganizerDashboard: React.FC<{
     setCreateMenuOpen(false);
     setMobileDrawerOpen(false);
     setSelectedEventId(null);
-    setTab(kind === 'ticket' ? 'ticketing' : 'votes');
-    setCreateMode(kind);
+    navigate(`/dashboard/creer?type=${kind}`);
   };
 
   const filteredSales = useMemo(() => {
@@ -971,6 +1126,7 @@ export const OrganizerDashboard: React.FC<{
           {!selectedEventId && !createMode && (
             <div className="dash-page-head no-print">
               <div>
+                {isPreviewMode && <div className="dash-preview-badge">Aperçu démo · les modifications ne sont pas enregistrées</div>}
                 <div className="dash-eyebrow">{pageMeta[tab].eyebrow}</div>
                 <h1>{pageMeta[tab].title}</h1>
               </div>

@@ -618,6 +618,18 @@
   margin-bottom: 2px;
 }
 
+.dash-preview-badge {
+  display: inline-flex;
+  margin-bottom: 8px;
+  padding: 5px 10px;
+  border: 1px solid #D8C3FC;
+  border-radius: 999px;
+  background-color: #F3ECFE;
+  color: #6D2EDB;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
 .dash-shell h1 {
   font-size: 1.55rem;
   font-weight: 800;

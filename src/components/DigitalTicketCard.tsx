@@ -56,7 +56,7 @@ export const DigitalTicketCard: React.FC<{
     ctx.roundRect(48, 44, 150, 38, 19);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '700 18px "Bricolage Grotesque", sans-serif';
     ctx.fillText(siteName, 68, 69);
 
     ctx.fillStyle = '#FFFFFF';
@@ -64,7 +64,7 @@ export const DigitalTicketCard: React.FC<{
     ctx.fillText(ticket.eventTitle.slice(0, 34), 48, 148);
 
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 22px "Bricolage Grotesque", sans-serif';
     ctx.fillText(`${ticket.city}, ${countryName(ticket.country)} · ${formatDateShort(ticket.startsAt)}`, 48, 198);
 
     // Category
@@ -73,7 +73,7 @@ export const DigitalTicketCard: React.FC<{
     ctx.fillText(ticket.ticketTypeName, 48, 348);
 
     ctx.fillStyle = '#5B6272';
-    ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 20px "Bricolage Grotesque", sans-serif';
     ctx.fillText(`Détenteur : ${ticket.buyerName}`, 48, 392);
     ctx.fillText(`Téléphone : ${ticket.buyerPhone}`, 48, 428);
 
@@ -101,7 +101,7 @@ export const DigitalTicketCard: React.FC<{
     ctx.fillText(ticket.code, 380, 945);
 
     ctx.fillStyle = '#5B6272';
-    ctx.font = '500 18px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '500 18px "Bricolage Grotesque", sans-serif';
     ctx.fillText('Présentez ce QR code à l’entrée · Billet unique signé', 380, 995);
 
     const link = document.createElement('a');

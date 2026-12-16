@@ -294,7 +294,7 @@ export const HomePage: React.FC<{
   ];
 
   return (
-    <div>
+    <div className="home-page">
       {/* 1. HERO CENTRÉ AVEC GLOBE QUI TOURNE (--ink) */}
       <section className="vl-hero">
         <div className="vl-hero-grid-bg" aria-hidden="true" />

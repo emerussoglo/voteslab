@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { CountryFlag, getCountryMeta } from '../components/CountryFlag';
 import { Icon } from '../components/Icons';
+import { Reveal } from '../components/UiHelpers';
 import type { AppConfig } from '../components/PublicLayout';
 
 interface AuthMeResponse {
@@ -143,6 +144,7 @@ export const AuthPage: React.FC<{
       <div className="vl-auth-curve-left" aria-hidden="true" />
       <div className="vl-auth-curve-bottom" aria-hidden="true" />
 
+      <Reveal>
       <div className="vl-auth-card">
         <div style={{ textAlign: 'center', marginBottom: 26 }}>
           <div
@@ -445,6 +447,7 @@ export const AuthPage: React.FC<{
           )}
         </div>
       </div>
+      </Reveal>
     </section>
   );
 };

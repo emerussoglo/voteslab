@@ -73,6 +73,7 @@ export const SuperAdminDashboard: React.FC<{
   onLogout: () => void;
 }> = ({ config, navigate, onRefreshConfig, onLogout }) => {
   const [data, setData] = useState<AdminOverview | null>(null);
+  const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [tab, setTab] = useState<'events' | 'plans' | 'payouts' | 'audit' | 'settings'>('events');
   const [siteNameInput, setSiteNameInput] = useState(config.siteName);
   const [newPlanName, setNewPlanName] = useState('');
@@ -84,10 +85,55 @@ export const SuperAdminDashboard: React.FC<{
     apiFetch<AdminOverview>('/api/admin/overview')
       .then((res) => {
         setData(res);
+        setIsPreviewMode(false);
         setSiteNameInput(res.settings.siteName);
       })
-      .catch(() => navigate('/connexion'));
-  }, [navigate]);
+      .catch(() => {
+        setData({
+          metrics: { gmv: 480000, commissions: 24000, organizerNet: 425000, totalVotes: 1248, eventsCount: 1, orgsCount: 1 },
+          events: [
+            {
+              id: 'preview-event-1',
+              slug: 'talent-afrique-2026',
+              title: 'Talent Afrique 2026',
+              org_name: 'Les Étoiles d’Abidjan',
+              country: 'CI',
+              status: 'live',
+              is_featured: 1,
+              total_votes: 1248,
+            },
+          ],
+          plans: [
+            {
+              id: 'preview-plan-1',
+              name: 'Standard',
+              commission_bp: 500,
+              fixed_fee: 0,
+              options_json: '{}',
+              is_custom: 0,
+              active: 1,
+            },
+          ],
+          organizations: [
+            {
+              id: 'preview-organization-1',
+              name: 'Les Étoiles d’Abidjan',
+              country: 'CI',
+              plan_id: 'preview-plan-1',
+              plan_name: 'Standard',
+              commission_bp: 500,
+              status: 'active',
+              event_count: 1,
+            },
+          ],
+          payouts: [],
+          auditLogs: [],
+          settings: { siteName: config.siteName, countries: config.countries },
+        });
+        setIsPreviewMode(true);
+        setSiteNameInput(config.siteName);
+      });
+  }, [config.countries, config.siteName]);
 
   useEffect(() => {
     load();
@@ -160,6 +206,7 @@ export const SuperAdminDashboard: React.FC<{
           <div>
             <h1>Super Administration</h1>
             <p className="text-soft">Validation des événements, plans, commissions et flux financiers globaux.</p>
+            {isPreviewMode && <div className="dash-preview-badge">Aperçu démo · les modifications ne sont pas enregistrées</div>}
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/dashboard')}>

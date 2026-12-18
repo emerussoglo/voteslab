@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { countryName, formatCountdown, formatDateShort, formatMoney, formatNumber, statusLabel, typeLabel } from '../lib/format';
 import { Icon } from '../components/Icons';
@@ -234,9 +234,6 @@ export const HomePage: React.FC<{
   const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
   const [page, setPage] = useState(1);
-  const [testimonialIdx, setTestimonialIdx] = useState(0);
-  const [expandedQuotes, setExpandedQuotes] = useState<Record<string, boolean>>({});
-  const testimonialsTrackRef = useRef<HTMLDivElement | null>(null);
   const pageSize = 3;
 
   useEffect(() => {
@@ -254,29 +251,6 @@ export const HomePage: React.FC<{
       })
       .catch(() => {});
   }, []);
-
-  const scrollToTestimonial = (nextIdx: number) => {
-    const wrapped = (nextIdx + TESTIMONIALS.length) % TESTIMONIALS.length;
-    setTestimonialIdx(wrapped);
-    const track = testimonialsTrackRef.current;
-    if (!track) return;
-    const card = track.children[wrapped] as HTMLElement | undefined;
-    if (card) {
-      track.scrollTo({ left: card.offsetLeft, behavior: 'smooth' });
-    }
-  };
-
-  const handleTestimonialsScroll = () => {
-    const track = testimonialsTrackRef.current;
-    if (!track) return;
-    const firstCard = track.children[0] as HTMLElement | undefined;
-    if (!firstCard) return;
-    const step = firstCard.offsetWidth + 18;
-    if (step <= 0) return;
-    const nearest = Math.round(track.scrollLeft / step);
-    const clamped = Math.max(0, Math.min(TESTIMONIALS.length - 1, nearest));
-    if (clamped !== testimonialIdx) setTestimonialIdx(clamped);
-  };
 
   const liveEventsCount = data?.events.filter((e) => e.status === 'live').length || 0;
 
@@ -296,13 +270,71 @@ export const HomePage: React.FC<{
   const headlineWords = ['Votez', 'et', 'réservez', 'vos', 'billets', 'en', 'Afrique.'];
 
   const partners = [
-    { initials: 'IT', name: 'Ivoire Telecom' },
-    { initials: 'BA', name: 'Banque Atlantique' },
-    { initials: 'SL', name: 'Studio Lagune' },
-    { initials: 'AT', name: 'Atelier Teranga' },
-    { initials: 'CH', name: 'Cotonou Hub' },
-    { initials: 'WB', name: 'Wave Business' },
+    { symbol: 'telecom', name: 'Ivoire Telecom', color: '#155EEF', tint: '#EAF1FF' },
+    { symbol: 'bank', name: 'Banque Atlantique', color: '#0B7A58', tint: '#E8F7F1' },
+    { symbol: 'studio', name: 'Studio Lagune', color: '#A64D79', tint: '#FCECF4' },
+    { symbol: 'atelier', name: 'Atelier Teranga', color: '#C77700', tint: '#FFF4DF' },
+    { symbol: 'hub', name: 'Cotonou Hub', color: '#6841C6', tint: '#F1ECFF' },
+    { symbol: 'wave', name: 'Wave Business', color: '#147D9B', tint: '#E6F7FB' },
   ];
+
+  const renderPartner = (partner: (typeof partners)[number]) => (
+    <div key={partner.name} className="partner-tile">
+      <svg
+        className="partner-logo"
+        viewBox="0 0 48 48"
+        role="img"
+        aria-label={`Logo ${partner.name}`}
+      >
+        <rect x="1" y="1" width="46" height="46" rx="15" fill={partner.tint} />
+        <g
+          fill="none"
+          stroke={partner.color}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {partner.symbol === 'telecom' && (
+            <>
+              <path d="M24 17v21M19 38h10M21 25l3-8 3 8M18 29a8 8 0 0 1 0-11M30 18a8 8 0 0 1 0 11M14 14a14 14 0 0 0 0 19M34 14a14 14 0 0 1 0 19" />
+            </>
+          )}
+          {partner.symbol === 'bank' && (
+            <>
+              <path d="m9 19 15-9 15 9H9ZM12 37h24M15 21v13M22 21v13M29 21v13M36 21v13M10 39h28" />
+            </>
+          )}
+          {partner.symbol === 'studio' && (
+            <>
+              <path d="M8 27c4-8 8 8 12 0s8-8 12 0 6 8 8 0M9 34c4-5 7 5 11 0s7-5 11 0 6 5 8 0M13 20c4-5 6 5 10 0s6-5 10 0" />
+            </>
+          )}
+          {partner.symbol === 'atelier' && (
+            <>
+              <path d="M24 24c-7-2-8-10-3-12 5-2 7 4 3 12ZM24 24c2-7 10-8 12-3 2 5-4 7-12 3ZM24 24c7 2 8 10 3 12-5 2-7-4-3-12ZM24 24c-2 7-10 8-12 3-2-5 4-7 12-3Z" />
+              <circle cx="24" cy="24" r="3" />
+            </>
+          )}
+          {partner.symbol === 'hub' && (
+            <>
+              <circle cx="24" cy="24" r="5" />
+              <circle cx="12" cy="13" r="3" />
+              <circle cx="36" cy="13" r="3" />
+              <circle cx="12" cy="35" r="3" />
+              <circle cx="36" cy="35" r="3" />
+              <path d="m20 21-6-6m14 6 6-6m-14 8-6 10m14-10 6 10" />
+            </>
+          )}
+          {partner.symbol === 'wave' && (
+            <>
+              <path d="M9 18c5-5 9-5 15 0s10 5 15 0M9 25c5-5 9-5 15 0s10 5 15 0M9 32c5-5 9-5 15 0s10 5 15 0" />
+            </>
+          )}
+        </g>
+      </svg>
+      <span>{partner.name}</span>
+    </div>
+  );
 
   return (
     <div className="home-page">
@@ -631,28 +663,10 @@ export const HomePage: React.FC<{
 
         <div className="partners-marquee-wrapper" aria-label="Partenaires de confiance">
           <div className="partners-marquee-track">
-            {[...partners, ...partners, ...partners].map((p, idx) => (
-              <div key={`${p.name}-${idx}`} className="partner-tile">
-                <div
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 12,
-                    backgroundColor: 'var(--ink)',
-                    color: 'var(--paper)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontFamily: 'var(--font-display)',
-                    fontWeight: 800,
-                    fontSize: '0.95rem',
-                  }}
-                >
-                  {p.initials}
-                </div>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem', whiteSpace: 'nowrap' }}>{p.name}</div>
-              </div>
-            ))}
+            <div className="partners-marquee-group">{partners.map(renderPartner)}</div>
+            <div className="partners-marquee-group partners-marquee-group--duplicate" aria-hidden="true">
+              {partners.map(renderPartner)}
+            </div>
           </div>
         </div>
       </section>
@@ -750,79 +764,64 @@ export const HomePage: React.FC<{
             <div className="vl-testimonials-header">
               <span className="vl-eyebrow">TÉMOIGNAGES</span>
               <h2>Ils organisent avec {config.siteName}</h2>
-              <div className="vl-carousel-nav">
-                <button
-                  type="button"
-                  className="vl-carousel-circle"
-                  aria-label="Témoignage précédent"
-                  onClick={() => scrollToTestimonial(testimonialIdx - 1)}
-                >
-                  <Icon name="arrowLeft" size={17} />
-                </button>
-                <button
-                  type="button"
-                  className="vl-carousel-circle"
-                  aria-label="Témoignage suivant"
-                  onClick={() => scrollToTestimonial(testimonialIdx + 1)}
-                >
-                  <Icon name="arrowRight" size={17} />
-                </button>
-              </div>
             </div>
 
             <div
-              ref={testimonialsTrackRef}
-              className="vl-testimonials-track"
-              onScroll={handleTestimonialsScroll}
+              className="vl-testimonials-marquee"
+              role="region"
+              aria-label="Témoignages des organisateurs, défilement automatique"
+              tabIndex={0}
             >
-              {TESTIMONIALS.map((t) => {
-                const isExpanded = Boolean(expandedQuotes[t.id]);
-                const shouldTruncate = t.quote.length > 145;
-                const shownText = !shouldTruncate || isExpanded ? t.quote : `${t.quote.slice(0, 142).trim()}...`;
-                return (
-                  <article key={t.id} className="vl-testimonial-card">
-                    <div>
-                      <div className="vl-testimonial-quote-mark" aria-hidden="true">&ldquo;</div>
-                      <p className="vl-testimonial-text">{shownText}</p>
-                      {shouldTruncate && (
-                        <button
-                          type="button"
-                          className="vl-testimonial-more"
-                          onClick={() => setExpandedQuotes((prev) => ({ ...prev, [t.id]: !prev[t.id] }))}
-                        >
-                          {isExpanded ? 'Réduire' : 'Lire plus'}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="vl-testimonial-author">
-                      <img
-                        src={t.avatar}
-                        alt={t.name}
-                        className="vl-testimonial-avatar"
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                      />
+              <div className="vl-testimonials-track">
+                <div className="vl-testimonials-group">
+                  {TESTIMONIALS.map((t) => (
+                    <article key={t.id} className="vl-testimonial-card">
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--ink)' }}>{t.name}</div>
-                        <div className="text-soft" style={{ fontSize: '0.8rem' }}>{t.role}</div>
+                        <div className="vl-testimonial-quote-mark" aria-hidden="true">&ldquo;</div>
+                        <p className="vl-testimonial-text">{t.quote}</p>
                       </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
 
-            <div className="vl-testimonials-dots" aria-label="Sélectionner un témoignage">
-              {TESTIMONIALS.map((t, idx) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-label={`Témoignage ${idx + 1}`}
-                  className={`vl-testimonial-dot ${testimonialIdx === idx ? 'is-active' : ''}`}
-                  onClick={() => scrollToTestimonial(idx)}
-                />
-              ))}
+                      <div className="vl-testimonial-author">
+                        <img
+                          src={t.avatar}
+                          alt={t.name}
+                          className="vl-testimonial-avatar"
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--ink)' }}>{t.name}</div>
+                          <div className="text-soft" style={{ fontSize: '0.8rem' }}>{t.role}</div>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+                <div className="vl-testimonials-group vl-testimonials-group--duplicate" aria-hidden="true">
+                  {TESTIMONIALS.map((t) => (
+                    <article key={t.id} className="vl-testimonial-card">
+                      <div>
+                        <div className="vl-testimonial-quote-mark" aria-hidden="true">&ldquo;</div>
+                        <p className="vl-testimonial-text">{t.quote}</p>
+                      </div>
+
+                      <div className="vl-testimonial-author">
+                        <img
+                          src={t.avatar}
+                          alt=""
+                          className="vl-testimonial-avatar"
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--ink)' }}>{t.name}</div>
+                          <div className="text-soft" style={{ fontSize: '0.8rem' }}>{t.role}</div>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </div>
             </div>
           </Reveal>
         </div>

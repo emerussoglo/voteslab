@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch, withMinDelay } from '../lib/api';
 import { PegtopLoader } from '../components/PegtopLoader';
+import { RotatingGlobe } from '../components/RotatingGlobe';
 import type { AppConfig } from '../components/PublicLayout';
 
 export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) => void }> = ({
@@ -241,15 +242,24 @@ export const LegalPage: React.FC<{
 };
 
 export const NotFoundPage: React.FC<{ navigate: (path: string) => void }> = ({ navigate }) => (
-  <section className="section section-mist" style={{ minHeight: '72vh', display: 'flex', alignItems: 'center' }}>
-    <div className="container" style={{ textAlign: 'center', maxWidth: 540 }}>
-      <span className="pill-badge pill-neutral" style={{ marginBottom: 14 }}>Erreur 404</span>
-      <h1>Page introuvable</h1>
-      <p className="text-soft" style={{ marginTop: 12, marginBottom: 24 }}>
-        L’adresse demandée n’existe pas ou l’événement a été déplacé.
+  <section className="vl-not-found-page">
+    <div className="vl-404-stars" aria-hidden="true" />
+    <div className="vl-404-horizon" aria-hidden="true" />
+    <div className="vl-404-content">
+      <span className="vl-404-eyebrow">Oups ! Cette page est introuvable</span>
+      <div className="vl-404-code" role="img" aria-label="Erreur 404 avec le globe au centre">
+        <span aria-hidden="true">4</span>
+        <div className="vl-404-globe" aria-hidden="true">
+          <RotatingGlobe />
+        </div>
+        <span aria-hidden="true">4</span>
+      </div>
+      <p className="vl-404-message">
+        L’adresse demandée n’existe pas ou a été déplacée. Revenons ensemble vers la bonne direction.
       </p>
-      <button type="button" className="btn btn-primary" onClick={() => navigate('/')}>
+      <button type="button" className="vl-404-home-button" onClick={() => navigate('/')}>
         Retour à l’accueil
+        <span aria-hidden="true">→</span>
       </button>
     </div>
   </section>

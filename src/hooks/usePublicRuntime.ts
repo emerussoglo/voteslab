@@ -11,8 +11,8 @@ const INITIAL_CONFIG: AppConfig = {
   legal: {
     company: `${DEFAULT_SITE_NAME} Afrique SAS`,
     email: 'support@voteslab.africa',
-    phone: '+225 07 00 00 00 00',
-    address: "Plateau, Rue du Commerce, Abidjan, Côte d'Ivoire",
+    phone: '+229 01 00 00 00 00',
+    address: 'Cotonou, Bénin',
   },
 };
 

@@ -2,13 +2,15 @@ import crypto from 'node:crypto';
 
 export const SITE_NAME = process.env.SITE_NAME || 'VotesLab';
 
-// Ephemeral secure fallbacks for local/sandbox runtimes when env vars are unset.
-// In production, set SESSION_SECRET, TICKET_SIGNING_SECRET, and WEBHOOK_SECRET in environment variables.
+// In production, set SESSION_SECRET and use explicit service keys when external integrations require them.
 const ephemeralSecret = crypto.randomBytes(32).toString('hex');
 
 export const SESSION_SECRET = process.env.SESSION_SECRET || ephemeralSecret;
-export const TICKET_SIGNING_SECRET = process.env.TICKET_SIGNING_SECRET || ephemeralSecret;
-export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || ephemeralSecret;
+const deriveServiceSecret = (purpose: string) =>
+  crypto.createHmac('sha256', SESSION_SECRET).update(`voteslab:${purpose}:v1`).digest('hex');
+
+export const TICKET_SIGNING_SECRET = process.env.TICKET_SIGNING_SECRET || deriveServiceSecret('tickets');
+export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || deriveServiceSecret('webhooks');
 export const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || '';
 
 export interface CountryConfig {
@@ -83,3 +85,5 @@ export const DEFAULT_COUNTRIES: CountryConfig[] = [
     active: true,
   },
 ];
+
+DEFAULT_COUNTRIES.sort((a, b) => Number(b.code === 'BJ') - Number(a.code === 'BJ'));

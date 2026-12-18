@@ -1,6 +1,13 @@
 export const DEFAULT_SITE_NAME =
   process.env.NEXT_PUBLIC_SITE_NAME || 'VotesLab';
 
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 export function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -32,7 +39,7 @@ export async function apiFetch<T = unknown>(url: string, options: RequestInit = 
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erreur serveur (${res.status})`);
+    throw new ApiError((data as { error?: string }).error || `Erreur serveur (${res.status})`, res.status);
   }
   return data as T;
 }

@@ -100,7 +100,7 @@ export const VerifyTicketPage: React.FC<{
           </span>
           <h1 style={{ fontSize: 'clamp(1.9rem, 4vw, 3rem)' }}>Vérifier un billet</h1>
           <p className="text-soft" style={{ marginTop: 10 }}>
-            Saisissez le code du billet (ex : <strong>VL-DEMO-2026</strong>) ou scannez le QR code avec votre caméra.
+            Saisissez le code indiqué sur le billet ou scannez son QR code avec votre caméra.
           </p>
         </div>
 
@@ -136,16 +136,6 @@ export const VerifyTicketPage: React.FC<{
               >
                 <Icon name="camera" size={18} />
                 {cameraOn ? 'Arrêter caméra' : 'Scanner QR'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setCode('VL-DEMO-2026');
-                  checkCode('VL-DEMO-2026');
-                }}
-              >
-                Tester VL-DEMO-2026
               </button>
             </div>
           </form>

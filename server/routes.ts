@@ -217,7 +217,7 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
         quantity,
         hashFingerprint(String(meta.fingerprint || order.phone)),
         hashFingerprint(String(order.phone)),
-        String(event.country || 'CI'),
+        String(event.country || 'BJ'),
         quantity >= 100 ? 1 : 0,
         nowIso,
       ],
@@ -280,8 +280,8 @@ export function createApiRouter(): express.Router {
     const legal = await getSetting('legal_texts', {
       company: `${siteName} Afrique SAS`,
       email: 'support@voteslab.africa',
-      phone: '+225 07 00 00 00 00',
-      address: "Plateau, Rue du Commerce, Abidjan, Côte d'Ivoire",
+      phone: '+229 01 00 00 00 00',
+      address: 'Cotonou, Bénin',
     });
     // NEVER expose plans or commissions here
     res.json({ siteName, countries: countries.filter((c) => c.active), legal });
@@ -415,8 +415,8 @@ export function createApiRouter(): express.Router {
       stats: {
         totalVotes: Number(totalVotesRes.rows[0]?.cnt ?? 0),
         totalEvents: events.length,
-        totalCountries: Number(countriesRes.rows[0]?.cnt ?? 6),
-        totalTickets: Number(totalTicketsRes.rows[0]?.cnt ?? 0) + 691,
+        totalCountries: Number(countriesRes.rows[0]?.cnt ?? 0),
+        totalTickets: Number(totalTicketsRes.rows[0]?.cnt ?? 0),
       },
       blogPosts: blogRes.rows,
     });
@@ -514,7 +514,7 @@ export function createApiRouter(): express.Router {
           ev.id,
           hashFingerprint(`${req.ip || '0.0.0.0'}:${ua.slice(0, 60)}`),
           source,
-          String(ev.country || 'CI'),
+          String(ev.country || 'BJ'),
           device,
           new Date().toISOString(),
         ],
@@ -715,7 +715,7 @@ export function createApiRouter(): express.Router {
         id: String(org.id),
         name: String(org.name || ''),
         logo: String(org.logo || ''),
-        country: String(org.country || 'CI'),
+        country: String(org.country || 'BJ'),
         created_at: String(org.created_at || ''),
       },
       events,
@@ -877,7 +877,7 @@ export function createApiRouter(): express.Router {
     await db.execute({
       sql: `INSERT INTO votes (id, order_id, event_id, candidate_id, quantity, source, anonymized_fingerprint, phone_hash, country, flagged, cancelled, created_at)
             VALUES (?, 'FREE', ?, ?, 1, 'free', ?, ?, ?, 0, 0, ?)`,
-      args: [generateId('vote'), eventId, candidateId, fp, fp, String(ev.country || 'CI'), nowIso],
+      args: [generateId('vote'), eventId, candidateId, fp, fp, String(ev.country || 'BJ'), nowIso],
     });
 
     res.json({ ok: true, message: 'Votre vote gratuit quotidien a été enregistré avec succès.' });
@@ -1357,7 +1357,7 @@ export function createApiRouter(): express.Router {
     }
 
     const userRes = await db.execute({
-      sql: `SELECT id, email, phone, name, COALESCE(country, 'CI') as country, platform_role, status, two_factor_enabled FROM users WHERE id = ?`,
+      sql: `SELECT id, email, phone, name, COALESCE(country, 'BJ') as country, platform_role, status, two_factor_enabled FROM users WHERE id = ?`,
       args: [session.userId],
     });
     const user = userRes.rows[0];
@@ -1398,28 +1398,34 @@ export function createApiRouter(): express.Router {
       sql: `INSERT INTO users (id, email, phone, name, password_hash, platform_role, status, created_at) VALUES (?, ?, '', ?, ?, 'super_admin', 'active', ?)`,
       args: [userId, email, name, hashPassword(password), new Date().toISOString()],
     });
-    // Grant ownership of seeded demo organization so admin can also preview organizer workflow seamlessly
-    await db.execute({
-      sql: `INSERT OR IGNORE INTO organization_members (organization_id, user_id, role) VALUES ('org_afrostage', ?, 'owner')`,
-      args: [userId],
-    });
-
-    const token = signSessionToken({ userId, role: 'super_admin', orgId: 'org_afrostage' });
+    const token = signSessionToken({ userId, role: 'super_admin', orgId: '' });
     setSessionCookie(req, res, token);
     await logAudit(email, 'BOOTSTRAP_SUPER_ADMIN', 'platform', {});
     res.json({ ok: true, role: 'super_admin' });
   });
 
   router.post('/auth/register', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`register:${ip}`, 5, 60_000)) {
+      res.status(429).json({ error: 'Trop de tentatives de création de compte. Patientez une minute.' });
+      return;
+    }
+
     const email = sanitizeText(req.body?.email, 120).toLowerCase();
     const password = String(req.body?.password || '');
     const name = sanitizeText(req.body?.name, 100);
     const orgName = sanitizeText(req.body?.organizationName, 120);
-    const country = sanitizeText(req.body?.country, 4) || 'CI';
+    const country = sanitizeText(req.body?.country, 4).toUpperCase() || 'BJ';
     const phone = sanitizePhone(String(req.body?.phone || ''));
 
-    if (!email.includes('@') || password.length < 8 || !name || !orgName) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || password.length > 128 || !name || !orgName) {
       res.status(400).json({ error: 'Tous les champs sont requis (mot de passe min. 8 caractères).' });
+      return;
+    }
+
+    const availableCountries = await getSetting('countries', DEFAULT_COUNTRIES);
+    if (!availableCountries.some((entry) => entry.code === country && entry.active)) {
+      res.status(400).json({ error: 'Veuillez sélectionner un pays disponible.' });
       return;
     }
 
@@ -1433,23 +1439,53 @@ export function createApiRouter(): express.Router {
     const orgId = generateId('org');
     const nowIso = new Date().toISOString();
 
-    await db.execute({
-      sql: `INSERT INTO users (id, email, phone, name, country, password_hash, platform_role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'organizer', 'active', ?)`,
-      args: [userId, email, phone, name, country, hashPassword(password), nowIso],
-    });
-    await db.execute({
-      sql: `INSERT INTO organizations (id, name, logo, country, plan_id, payout_method, payout_account, status, created_at)
-            VALUES (?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
-      args: [orgId, orgName, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
-    });
-    await db.execute({
-      sql: `INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')`,
-      args: [orgId, userId],
-    });
+    try {
+      await db.batch(
+        [
+          {
+            sql: `INSERT INTO users (id, email, phone, name, country, password_hash, platform_role, status, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, 'organizer', 'active', ?)`,
+            args: [userId, email, phone, name, country, hashPassword(password), nowIso],
+          },
+          {
+            sql: `INSERT INTO organizations (id, name, logo, country, plan_id, payout_method, payout_account, status, created_at)
+                  VALUES (?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
+            args: [orgId, orgName, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
+          },
+          {
+            sql: `INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')`,
+            args: [orgId, userId],
+          },
+          {
+            sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
+                  VALUES (?, ?, 'REGISTER_ORGANIZER', ?, ?, ?)`,
+            args: [
+              generateId('aud'),
+              email,
+              orgId,
+              JSON.stringify({ orgName }),
+              nowIso,
+            ],
+          },
+        ],
+        'write'
+      );
+    } catch (error) {
+      const duplicate = await db.execute({
+        sql: `SELECT id FROM users WHERE email = ?`,
+        args: [email],
+      });
+      if (duplicate.rows.length > 0) {
+        res.status(409).json({ error: 'Un compte existe déjà avec cet e-mail.' });
+        return;
+      }
+      console.error('Organizer registration transaction failed:', error);
+      res.status(500).json({ error: 'Impossible de créer le compte pour le moment.' });
+      return;
+    }
 
     const token = signSessionToken({ userId, role: 'organizer', orgId });
     setSessionCookie(req, res, token);
-    await logAudit(email, 'REGISTER_ORGANIZER', orgId, { orgName });
     res.status(201).json({ ok: true });
   });
 
@@ -1461,6 +1497,10 @@ export function createApiRouter(): express.Router {
     }
     const email = sanitizeText(req.body?.email, 120).toLowerCase();
     const password = String(req.body?.password || '');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length > 128) {
+      res.status(401).json({ error: 'Identifiants invalides.' });
+      return;
+    }
 
     // Optional env-based admin passcode support
     if (ADMIN_PASSCODE && email === 'admin@voteslab.africa' && password === ADMIN_PASSCODE) {
@@ -1471,13 +1511,9 @@ export function createApiRouter(): express.Router {
           sql: `INSERT INTO users (id, email, phone, name, password_hash, platform_role, status, created_at) VALUES (?, ?, '', 'Super Admin', ?, 'super_admin', 'active', ?)`,
           args: [uid, email, hashPassword(password), new Date().toISOString()],
         });
-        await db.execute({
-          sql: `INSERT OR IGNORE INTO organization_members (organization_id, user_id, role) VALUES ('org_afrostage', ?, 'owner')`,
-          args: [uid],
-        });
         adminRow = (await db.execute({ sql: `SELECT * FROM users WHERE id = ?`, args: [uid] })).rows[0];
       }
-      const token = signSessionToken({ userId: String(adminRow.id), role: 'super_admin', orgId: 'org_afrostage' });
+      const token = signSessionToken({ userId: String(adminRow.id), role: 'super_admin', orgId: '' });
       setSessionCookie(req, res, token);
       res.json({ ok: true, role: 'super_admin' });
       return;
@@ -1588,7 +1624,7 @@ export function createApiRouter(): express.Router {
     });
 
     const userRes = await db.execute({
-      sql: `SELECT id, email, phone, name, COALESCE(country, 'CI') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
+      sql: `SELECT id, email, phone, name, COALESCE(country, 'BJ') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
       args: [req.session!.userId],
     });
 
@@ -1726,7 +1762,7 @@ export function createApiRouter(): express.Router {
         slug,
         title,
         sanitizeText(body.description, 2000),
-        sanitizeText(body.country, 4) || 'CI',
+        sanitizeText(body.country, 4) || 'BJ',
         sanitizeText(body.city, 80),
         sanitizeText(body.categoryTag, 80) || (evType === 'ticket' ? 'Événement' : 'Votes & Awards'),
         evType,
@@ -2706,7 +2742,7 @@ export function createApiRouter(): express.Router {
     const lastName = sanitizeText(req.body?.lastName, 60);
     const combinedName = sanitizeText([firstName, lastName].filter(Boolean).join(' ') || req.body?.name, 120);
     const phone = sanitizePhone(String(req.body?.phone || ''));
-    const country = sanitizeText(req.body?.country, 4) || 'CI';
+    const country = sanitizeText(req.body?.country, 4) || 'BJ';
 
     if (!combinedName) {
       res.status(400).json({ error: 'Le nom complet est requis.' });
@@ -2727,7 +2763,7 @@ export function createApiRouter(): express.Router {
 
     const updatedUser = (
       await db.execute({
-        sql: `SELECT id, email, phone, name, COALESCE(country, 'CI') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
+        sql: `SELECT id, email, phone, name, COALESCE(country, 'BJ') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
         args: [req.session!.userId],
       })
     ).rows[0];

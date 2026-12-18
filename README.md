@@ -6,7 +6,8 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
 
 - **Framework** : Next.js 16 App Router avec TypeScript (`src/app`) sur le port `3000`.
 - **Backend & API** : Routeurs Express compatibles servis par le serveur Next.js personnalisé pendant la migration complète des 56 opérations API.
-- **Base de données** : Turso / libSQL via `@libsql/client` (`server/db.ts`). Sans configuration distante, l'application démarre automatiquement avec une base locale `file:voteslab.db` et injecte 6 événements africains réalistes, leurs catégories, candidats, packs de votes, billets et journaux financiers.
+- **Base de données** : Turso / libSQL via `@libsql/client` pour les requêtes (`server/db.ts`) et Drizzle pour le schéma (`server/db/schema.ts`). Les plans requis sont initialisés sans créer de comptes ni d'événements de démonstration.
+- **Médias** : Cloudflare R2 est réservé au stockage des images et fichiers. Le flux d’envoi R2 n’est pas encore activé.
 - **Design System (CSS brut pur)** : Aucun Tailwind CSS. Les styles publics sont dans `src/app/global.css`; ceux des espaces Dashboard sont dans `src/app/layout.css`. Polices **Bricolage Grotesque** et **Plus Jakarta Sans**, palette (`#0A0C10`, `#FFFFFF`, `#F5F6F8`, `#2F5BFF`), boutons pilules et responsive mobile-first.
 - **Nom configurable (`SITE_NAME`)** : Modifiable via `.env` (`SITE_NAME` / `NEXT_PUBLIC_SITE_NAME`) ou depuis les Réglages généraux du Super Admin.
 
@@ -16,13 +17,18 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
    ```bash
    npm ci
    ```
-2. (Optionnel) Copier `.env.example` vers `.env` et renseigner `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` et vos clés secrètes.
-3. Lancer la plateforme avec une seule commande :
+2. Renseigner `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` et `SESSION_SECRET` (au moins 32 caractères) dans `.env` ou `.env.local`. Le secret de session doit rester identique entre redémarrages.
+3. Pousser le schéma Drizzle complet et créer les plans requis :
+   ```bash
+   npm run db:migrate
+   ```
+   Les migrations préservent les lignes déjà présentes dans la base.
+4. Lancer la plateforme. Sans ces variables, le serveur s’arrête avec une erreur explicite :
    ```bash
    npm run dev
    ```
-4. Ouvrir `http://localhost:3000`. Lors du premier lancement sans compte super administrateur, ouvrir `/connexion` pour activer le compte initial. Le super administrateur accède à `/admin`; les organisateurs peuvent s'inscrire à `/inscription`, puis ouvrir `/dashboard`.
-5. Vérifier/compiler :
+5. Ouvrir `http://localhost:3000`. Lors du premier lancement sans compte super administrateur, ouvrir `/connexion` pour activer le compte initial. Les organisateurs peuvent s'inscrire à `/inscription`; la session est ouverte après création et le dashboard protégé est accessible à `/dashboard`. Le super administrateur accède à `/dashboard/admin`.
+6. Vérifier/compiler :
    ```bash
    npm test
    npm run lint

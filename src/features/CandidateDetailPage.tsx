@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, ApiError } from '../lib/api';
 import { formatDateShort, formatMoney, formatNumber } from '../lib/format';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { CandidateAvatar } from '../components/UiHelpers';
-import { DEMO_CANDIDATE_DETAILS } from '../lib/demoEvents';
+import { NotFoundPage } from './StaticPages';
 
 export interface CandidatePayload {
   event: {
@@ -55,12 +55,8 @@ export const CandidateDetailPage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
 }> = ({ eventSlug, candidateSlug, config, navigate }) => {
-  const [data, setData] = useState<CandidatePayload | null>(
-    () => DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`] || null,
-  );
-  const [isDemoData, setIsDemoData] = useState(
-    () => Boolean(DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`]),
-  );
+  const [data, setData] = useState<CandidatePayload | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -88,30 +84,27 @@ export const CandidateDetailPage: React.FC<{
   const [freeSuccessMsg, setFreeSuccessMsg] = useState('');
 
   const load = useCallback(() => {
-    const demo = DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`];
-    if (demo) {
-      setData(demo);
-      setIsDemoData(true);
-      setError('');
-      document.title = `${demo.candidate.name} — ${demo.event.title} | ${config.siteName}`;
-      return;
-    }
-
     apiFetch<CandidatePayload>(`/api/events/${eventSlug}/candidates/${candidateSlug}`)
       .then((res) => {
         setData(res);
-        setIsDemoData(false);
         setError('');
+        setNotFound(false);
         document.title = `${res.candidate.name} — ${res.event.title} | ${config.siteName}`;
       })
-      .catch((err) => setError((err as Error).message));
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) {
+          setData(null);
+          setNotFound(true);
+          return;
+        }
+        setError((err as Error).message);
+      });
   }, [eventSlug, candidateSlug, config.siteName]);
 
   useEffect(() => {
-    const demo = DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`] || null;
-    setData(demo);
-    setIsDemoData(Boolean(demo));
+    setData(null);
     setError('');
+    setNotFound(false);
     load();
   }, [load]);
 
@@ -152,11 +145,15 @@ export const CandidateDetailPage: React.FC<{
     return () => clearInterval(timer);
   }, [step, orderId, load]);
 
+  if (notFound) {
+    return <NotFoundPage navigate={navigate} />;
+  }
+
   if (error) {
     return (
       <section className="section section-paper">
         <div className="container" style={{ textAlign: 'center', padding: 48 }}>
-          <h2>Candidat introuvable</h2>
+          <h2>Impossible de charger ce candidat</h2>
           <p className="text-soft" style={{ marginTop: 8, marginBottom: 24 }}>{error}</p>
           <button type="button" className="btn btn-primary" onClick={() => navigate(`/e/${eventSlug}`)}>
             Retour à l’événement
@@ -201,13 +198,6 @@ export const CandidateDetailPage: React.FC<{
   const handleSubmitPaid = async (e: React.FormEvent) => {
     e.preventDefault();
     setVoteError('');
-    if (isDemoData) {
-      setFreeSuccessMsg(
-        `Simulation uniquement : ${quantity} vote${quantity > 1 ? 's' : ''} pour ${candidate.name}. Aucun paiement ni vote réel n’a été enregistré.`,
-      );
-      setStep('success');
-      return;
-    }
     setLoading(true);
     try {
       const res = await apiFetch<{
@@ -287,15 +277,6 @@ export const CandidateDetailPage: React.FC<{
   const handleSubmitFree = async (e: React.FormEvent) => {
     e.preventDefault();
     setVoteError('');
-    if (isDemoData) {
-      if (Number(captchaInput) !== captchaA + captchaB) {
-        setVoteError('Vérification anti-robot incorrecte.');
-        return;
-      }
-      setFreeSuccessMsg(`Simulation uniquement : aucun vote réel n’a été enregistré pour ${candidate.name}.`);
-      setStep('success');
-      return;
-    }
     setLoading(true);
     try {
       let deviceToken = localStorage.getItem('vl_device_fp');
@@ -341,11 +322,6 @@ export const CandidateDetailPage: React.FC<{
   return (
     <section className="section section-mist" style={{ minHeight: '78vh', paddingTop: 28 }}>
       <div className="container">
-        {isDemoData && (
-          <div className="pill-badge pill-accent" style={{ marginBottom: 16 }}>
-            Fiche démo · les votes sont simulés
-          </div>
-        )}
         <div style={{ marginBottom: 22 }}>
           <button
             type="button"
@@ -912,7 +888,7 @@ export const CandidateDetailPage: React.FC<{
                       <Icon name="check" size={26} />
                     </div>
                     <h3 style={{ fontSize: '1.15rem' }}>
-                      {isDemoData ? 'Simulation terminée' : mode === 'free' ? 'Vote gratuit enregistré !' : 'Votes confirmés !'}
+                      {mode === 'free' ? 'Vote gratuit enregistré !' : 'Votes confirmés !'}
                     </h3>
                     <p className="text-soft" style={{ fontSize: '0.88rem' }}>
                       {freeSuccessMsg || `${quantity} vote${quantity > 1 ? 's' : ''} ajouté${quantity > 1 ? 's' : ''} pour ${candidate.name}.`}

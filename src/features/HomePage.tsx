@@ -5,7 +5,6 @@ import { Icon } from '../components/Icons';
 import { RotatingGlobe } from '../components/RotatingGlobe';
 import { AnimatedCounter, BackgroundFloatingIcons, OrgAvatar, Reveal } from '../components/UiHelpers';
 import type { AppConfig } from '../components/PublicLayout';
-import { DEMO_HOME_DATA } from '../lib/demoEvents';
 
 const ARTICLE_IMAGES = [
   '/src/assets/images/about_team_meeting_1796506599133.jpg',
@@ -119,6 +118,13 @@ export interface HomeData {
   }[];
 }
 
+const EMPTY_HOME_DATA: HomeData = {
+  featured: null,
+  events: [],
+  stats: { totalVotes: 0, totalEvents: 0, totalCountries: 0, totalTickets: 0 },
+  blogPosts: [],
+};
+
 export const EventCard: React.FC<{
   ev: EventSummary;
   onOpen: (slug: string) => void;
@@ -230,7 +236,8 @@ export const HomePage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
 }> = ({ config, navigate }) => {
-  const [data, setData] = useState<HomeData>(DEMO_HOME_DATA);
+  const [data, setData] = useState<HomeData>(EMPTY_HOME_DATA);
+  const [loadError, setLoadError] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
   const [page, setPage] = useState(1);
@@ -239,17 +246,10 @@ export const HomePage: React.FC<{
   useEffect(() => {
     apiFetch<HomeData>('/api/home')
       .then((response) => {
-        const events = [
-          ...response.events,
-          ...DEMO_HOME_DATA.events.filter((event) => !response.events.some((apiEvent) => apiEvent.slug === event.slug)),
-        ];
-        setData({
-          ...response,
-          featured: response.featured || DEMO_HOME_DATA.featured,
-          events,
-        });
+        setData(response);
+        setLoadError('');
       })
-      .catch(() => {});
+      .catch((err) => setLoadError((err as Error).message));
   }, []);
 
   const liveEventsCount = data?.events.filter((e) => e.status === 'live').length || 0;
@@ -300,7 +300,7 @@ export const HomePage: React.FC<{
               }}
             >
               <span className="live-dot" />
-              <span className="tabular-nums">{liveEventsCount || 4} événements en direct</span>
+              <span className="tabular-nums">{liveEventsCount} événement{liveEventsCount > 1 ? 's' : ''} en direct</span>
             </div>
 
             <h1>
@@ -403,21 +403,23 @@ export const HomePage: React.FC<{
 
           {pagedEvents.length === 0 ? (
             <div className="vl-card" style={{ padding: 36, textAlign: 'center', maxWidth: 520, margin: '0 auto' }}>
-              <h3>Aucun événement trouvé</h3>
+              <h3>{loadError ? 'Événements indisponibles' : 'Aucun événement trouvé'}</h3>
               <p className="text-soft" style={{ marginTop: 6, marginBottom: 16 }}>
-                Réinitialisez les filtres pour afficher les événements disponibles.
+                {loadError || 'Réinitialisez les filtres pour afficher les événements disponibles.'}
               </p>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setFilterType('all');
-                  setFilterCountry('all');
-                  setPage(1);
-                }}
-              >
-                Réinitialiser
-              </button>
+              {!loadError && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setFilterType('all');
+                    setFilterCountry('all');
+                    setPage(1);
+                  }}
+                >
+                  Réinitialiser
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -631,25 +633,25 @@ export const HomePage: React.FC<{
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Votes vérifiés</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalVotes || 94000} suffix="+" animate={false} />
+                  <AnimatedCounter target={data.stats.totalVotes} animate={false} />
                 </div>
               </div>
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Événements</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalEvents || 6} animate={false} />
+                  <AnimatedCounter target={data.stats.totalEvents} animate={false} />
                 </div>
               </div>
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Pays couverts</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalCountries || 6} animate={false} />
+                  <AnimatedCounter target={data.stats.totalCountries} animate={false} />
                 </div>
               </div>
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Billets QR émis</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalTickets || 692} suffix="+" animate={false} />
+                  <AnimatedCounter target={data.stats.totalTickets} animate={false} />
                 </div>
               </div>
             </div>

@@ -22,7 +22,6 @@ interface VoteDrawerProps {
   };
   votePacks: { id: string; quantity: number; price: number; label: string }[];
   allowDailyFreeVote: boolean;
-  demoMode?: boolean;
   operators: { id: string; name: string; label: string }[];
   onClose: () => void;
   onSuccess: () => void;
@@ -34,7 +33,6 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   candidate,
   votePacks,
   allowDailyFreeVote,
-  demoMode = false,
   operators,
   onClose,
   onSuccess,
@@ -98,11 +96,6 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   const handleSubmitPaid = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (demoMode) {
-      setFreeSuccessMsg(`Simulation uniquement : aucun paiement ni vote réel n’a été enregistré pour ${candidate.name}.`);
-      setStep('success');
-      return;
-    }
     setLoading(true);
     try {
       const res = await apiFetch<{
@@ -182,15 +175,6 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   const handleSubmitFree = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (demoMode) {
-      if (Number(captchaInput) !== captchaA + captchaB) {
-        setError('Vérification anti-robot incorrecte.');
-        return;
-      }
-      setFreeSuccessMsg(`Simulation uniquement : aucun vote réel n’a été enregistré pour ${candidate.name}.`);
-      setStep('success');
-      return;
-    }
     setLoading(true);
     try {
       let deviceToken = localStorage.getItem('vl_device_fp');
@@ -224,11 +208,6 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <span className="pill-badge pill-accent">Parcours de vote sécurisé</span>
-            {demoMode && (
-              <div className="text-soft" style={{ fontSize: '0.78rem', marginTop: 6 }}>
-                Mode démo · aucun paiement réel
-              </div>
-            )}
           </div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} aria-label="Fermer">
             <Icon name="close" size={18} />
@@ -599,12 +578,12 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
             >
               <Icon name="check" size={30} />
             </div>
-            <h3>{demoMode ? 'Simulation terminée' : mode === 'free' ? 'Vote gratuit enregistré !' : 'Votes confirmés !'}</h3>
+            <h3>{mode === 'free' ? 'Vote gratuit enregistré !' : 'Votes confirmés !'}</h3>
             <p className="text-soft" style={{ fontSize: '0.95rem' }}>
               {freeSuccessMsg ||
                 `${quantity} vote${quantity > 1 ? 's' : ''} officiellement crédité${quantity > 1 ? 's' : ''} pour ${candidate.name}.`}
             </p>
-            {orderId && !demoMode && (
+            {orderId && (
               <div
                 style={{
                   padding: 16,

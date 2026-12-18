@@ -1,8 +1,9 @@
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
 import express from 'express';
 import next from 'next';
-import { initDatabase } from './server/db.ts';
-import { createApiRouter } from './server/routes.ts';
+
+loadEnv({ path: '.env.local' });
+loadEnv();
 
 const port = Number(process.env.PORT || 3000);
 const dev = process.env.NODE_ENV !== 'production';
@@ -10,6 +11,12 @@ const app = next({ dev, hostname: '0.0.0.0', port });
 const handle = app.getRequestHandler();
 
 async function bootstrap() {
+  const { initDatabase } = await import('./server/db.ts');
+  const { createApiRouter } = await import('./server/routes.ts');
+  const sessionSecret = process.env.SESSION_SECRET?.trim();
+  if (!sessionSecret || sessionSecret.length < 32) {
+    throw new Error('SESSION_SECRET must be configured with at least 32 characters.');
+  }
   await initDatabase();
   await app.prepare();
 

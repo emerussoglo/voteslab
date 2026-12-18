@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { countryName, formatMoney, statusLabel, typeLabel } from '../lib/format';
-import { DEMO_HOME_DATA } from '../lib/demoEvents';
 import { Icon } from './Icons';
 
 export interface AppConfig {
@@ -54,8 +53,21 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchEvents, setSearchEvents] = useState<SearchEventItem[]>(DEMO_HOME_DATA.events);
+  const [searchEvents, setSearchEvents] = useState<SearchEventItem[]>([]);
+  const [searchError, setSearchError] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    apiFetch<{ events: SearchEventItem[] }>('/api/home')
+      .then((response) => {
+        setSearchEvents(response.events);
+        setSearchError('');
+      })
+      .catch((err) => {
+        setSearchEvents([]);
+        setSearchError((err as Error).message);
+      });
+  }, []);
 
   useEffect(() => {
     const onScroll = () => {
@@ -276,9 +288,11 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 
               {filteredSearchEvents.length === 0 ? (
                 <div style={{ padding: '28px 16px', textAlign: 'center' }}>
-                  <p style={{ fontWeight: 700, marginBottom: 4 }}>Aucun événement correspondant</p>
+                  <p style={{ fontWeight: 700, marginBottom: 4 }}>
+                    {searchError ? 'Recherche indisponible' : 'Aucun événement correspondant'}
+                  </p>
                   <p className="text-soft" style={{ fontSize: '0.88rem' }}>
-                    Essayez un autre nom d&apos;événement, une ville ou un pays.
+                    {searchError || 'Essayez un autre nom d’événement, une ville ou un pays.'}
                   </p>
                 </div>
               ) : (

@@ -3,36 +3,14 @@ import { apiFetch } from '../lib/api';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { EventCard, type EventSummary } from './HomePage';
-import { DEMO_HOME_DATA } from '../lib/demoEvents';
-
-const getMatchingDemoEvents = (
-  type: string,
-  country: string,
-  status: string,
-  query: string,
-  sort: string,
-): EventSummary[] =>
-  DEMO_HOME_DATA.events
-    .filter((event) => {
-      if (type === 'vote' && event.type === 'ticket') return false;
-      if (type === 'ticket' && event.type === 'vote') return false;
-      if (country !== 'all' && event.country !== country) return false;
-      if (status !== 'all' && event.status !== status) return false;
-      const search = query.trim().toLocaleLowerCase();
-      return !search || `${event.title} ${event.city} ${event.category_tag} ${event.organization_name || ''}`.toLocaleLowerCase().includes(search);
-    })
-    .sort((a, b) => {
-      if (sort === 'closing_soon') return a.ends_at.localeCompare(b.ends_at);
-      if (sort === 'popular') return (b.total_votes || 0) - (a.total_votes || 0);
-      return Number(b.is_featured) - Number(a.is_featured);
-    });
 
 export const EventsListPage: React.FC<{
   config: AppConfig;
   initialQuery: URLSearchParams;
   navigate: (path: string) => void;
 }> = ({ config, initialQuery, navigate }) => {
-  const [events, setEvents] = useState<EventSummary[]>(DEMO_HOME_DATA.events);
+  const [events, setEvents] = useState<EventSummary[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [type, setType] = useState(initialQuery.get('type') || 'all');
   const [country, setCountry] = useState(initialQuery.get('country') || 'all');
   const [status, setStatus] = useState(initialQuery.get('status') || 'all');
@@ -51,11 +29,13 @@ export const EventsListPage: React.FC<{
 
     apiFetch<{ events: EventSummary[] }>(`/api/events?${params.toString()}`)
       .then((res) => {
-        setEvents(res.events.length > 0 ? res.events : getMatchingDemoEvents(type, country, status, q, sort));
+        setEvents(res.events);
+        setLoadError('');
         setPage(1);
       })
-      .catch(() => {
-        setEvents(getMatchingDemoEvents(type, country, status, q, sort));
+      .catch((err) => {
+        setEvents([]);
+        setLoadError((err as Error).message);
         setPage(1);
       });
   }, [type, country, status, sort, q]);
@@ -155,13 +135,15 @@ export const EventsListPage: React.FC<{
 
         {events.length === 0 ? (
           <div className="vl-card" style={{ padding: 36, textAlign: 'center' }}>
-            <h3>Aucun événement trouvé</h3>
+            <h3>{loadError ? 'Événements indisponibles' : 'Aucun événement trouvé'}</h3>
             <p className="text-soft" style={{ marginTop: 8, marginBottom: 18 }}>
-              Modifiez votre recherche ou réinitialisez les filtres.
+              {loadError || 'Modifiez votre recherche ou réinitialisez les filtres.'}
             </p>
-            <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}>
-              Réinitialiser les filtres
-            </button>
+            {!loadError && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}>
+                Réinitialiser les filtres
+              </button>
+            )}
           </div>
         ) : (
           <>

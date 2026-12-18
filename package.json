@@ -7,6 +7,8 @@
     "dev": "tsx server.ts",
     "build": "next build",
     "start": "tsx server.ts",
+    "db:push": "drizzle-kit push",
+    "db:migrate": "npm run db:push && tsx server/migrate.ts",
     "test": "node --import tsx --test src/lib/api.test.ts",
     "lint": "tsc --noEmit"
   },
@@ -14,6 +16,7 @@
     "@libsql/client": "^0.18.0",
     "@types/qrcode": "^1.5.6",
     "dotenv": "^17.2.3",
+    "drizzle-orm": "^0.45.4",
     "express": "^4.21.2",
     "jsqr": "^1.4.0",
     "motion": "^12.23.24",
@@ -28,6 +31,7 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3"
   }
 }

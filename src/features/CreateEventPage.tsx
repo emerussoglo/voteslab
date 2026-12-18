@@ -26,8 +26,8 @@ export const CreateEventPage: React.FC<{
   const [type, setType] = useState<'vote' | 'ticket' | 'both'>(initialType);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [country, setCountry] = useState('CI');
-  const [city, setCity] = useState('Abidjan');
+  const [country, setCountry] = useState('BJ');
+  const [city, setCity] = useState('Cotonou');
   const [categoryTag, setCategoryTag] = useState(initialType === 'ticket' ? 'Concert & Spectacle' : 'Musique & Awards');
   const [coverImage, setCoverImage] = useState(
     initialType === 'ticket' ? COVER_PRESETS[1].url : COVER_PRESETS[0].url
@@ -86,8 +86,17 @@ export const CreateEventPage: React.FC<{
           navigate('/connexion');
           return;
         }
-        const userCountry = res.user.country || 'CI';
+        const userCountry = res.user.country || 'BJ';
         setCountry(userCountry);
+        const defaultCities: Record<string, string> = {
+          BJ: 'Cotonou',
+          BF: 'Ouagadougou',
+          CI: 'Abidjan',
+          CM: 'Douala',
+          SN: 'Dakar',
+          TG: 'Lomé',
+        };
+        setCity(defaultCities[userCountry] || '');
         const found = config.countries.find((c) => c.code === userCountry);
         if (found) setCurrency(found.currency);
       })

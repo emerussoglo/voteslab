@@ -188,116 +188,37 @@ export const DASHBOARD_SECTION_TABS: Record<string, DashTab> = {
   notifications: 'notifications',
 };
 
-const PREVIEW_OVERVIEW: OverviewPayload = {
-  user: {
-    id: 'preview-organizer',
-    email: 'awa.kone@example.com',
-    phone: '+225 07 00 00 00 00',
-    name: 'Awa Koné',
-    country: 'CI',
-    platform_role: 'organizer',
-    two_factor_enabled: 0,
-  },
+const EMPTY_OVERVIEW: OverviewPayload = {
+  user: null,
   kycStatus: 'unverified',
   kycData: {},
-  availableBalance: 425000,
-  notifications: [
-    {
-      id: 'preview-notification-1',
-      title: 'Bienvenue sur votre espace organisateur',
-      message: 'Explorez les outils de gestion et de suivi de vos événements.',
-      type: 'info',
-      createdAt: '2026-12-14T10:00:00.000Z',
-    },
-  ],
+  availableBalance: 0,
+  notifications: [],
   organization: {
-    id: 'preview-organization',
-    name: 'Les Étoiles d’Abidjan',
-    plan_name: 'Standard',
-    commission_bp: 500,
+    id: '',
+    name: '',
+    plan_name: '',
+    commission_bp: 0,
     fixed_fee: 0,
-    payout_method: 'wave',
-    payout_account: '+225 07 00 00 00 00',
+    payout_method: '',
+    payout_account: '',
     options_json: '{}',
   },
   kpis: {
-    totalVotes: 1248,
-    netRevenue: 425000,
-    grossRevenue: 480000,
-    paymentFee: 31000,
-    commission: 24000,
-    ticketsSold: 186,
-    candidatesCount: 8,
-    failedPayments: 3,
-    paidOrdersCount: 42,
+    totalVotes: 0,
+    netRevenue: 0,
+    grossRevenue: 0,
+    paymentFee: 0,
+    commission: 0,
+    ticketsSold: 0,
+    candidatesCount: 0,
+    failedPayments: 0,
+    paidOrdersCount: 0,
   },
-  series: [
-    { day: '2026-12-10', votes: 98, revenue: 32000 },
-    { day: '2026-12-11', votes: 124, revenue: 41000 },
-    { day: '2026-12-12', votes: 186, revenue: 59000 },
-    { day: '2026-12-13', votes: 214, revenue: 68000 },
-    { day: '2026-12-14', votes: 235, revenue: 74000 },
-    { day: '2026-12-15', votes: 198, revenue: 63000 },
-    { day: '2026-12-16', votes: 193, revenue: 61000 },
-  ],
-  events: [
-    {
-      id: 'preview-event-1',
-      slug: 'talent-afrique-2026',
-      title: 'Talent Afrique 2026',
-      city: 'Abidjan',
-      country: 'CI',
-      venue: 'Palais de la Culture',
-      type: 'both',
-      status: 'live',
-      starts_at: '2026-12-10T18:00:00.000Z',
-      ends_at: '2026-12-20T23:59:00.000Z',
-      vote_price: 500,
-      vote_mode: 'paid',
-      visibility: 'public',
-      total_votes: 1248,
-      candidate_count: 8,
-      ticket_count: 186,
-      ticket_types_count: 3,
-      tickets_stock: 500,
-      tickets_sold: 186,
-      currency: 'XOF',
-    },
-  ],
-  recentOrders: [
-    {
-      id: 'preview-order-1',
-      event_title: 'Talent Afrique 2026',
-      event_type: 'both',
-      type: 'vote',
-      amount: 2500,
-      currency: 'XOF',
-      status: 'paid',
-      payment_method: 'wave',
-      buyer_name: 'Mariam Traoré',
-      email: 'mariam@example.com',
-      phone: '+225 07 00 00 00 01',
-      aggregator_ref: 'DEMO-2026-001',
-      created_at: '2026-12-16T11:30:00.000Z',
-    },
-  ],
-  topCandidates: [
-    { id: 'preview-candidate-1', name: 'Nadia Kouassi', number: '04', event_title: 'Talent Afrique 2026', votes_sum: 386 },
-    { id: 'preview-candidate-2', name: 'Aïcha Diallo', number: '02', event_title: 'Talent Afrique 2026', votes_sum: 314 },
-  ],
-};
-
-const PREVIEW_FINANCES: FinancesPayload = {
-  organization: PREVIEW_OVERVIEW.organization,
-  summary: {
-    gross: 480000,
-    paymentFee: 31000,
-    commission: 24000,
-    net: 425000,
-    availableBalance: 425000,
-  },
-  ledger: [],
-  payouts: [],
+  series: [],
+  events: [],
+  recentOrders: [],
+  topCandidates: [],
 };
 
 const splitFullName = (fullName: string): { firstName: string; lastName: string } => {
@@ -344,11 +265,10 @@ export const OrganizerDashboard: React.FC<{
     const valid: DashTab[] = ['home', 'ticketing', 'votes', 'sales', 'wallet', 'payouts', 'reports', 'kyc', 'team', 'security'];
     return qTab && valid.includes(qTab as DashTab) ? (qTab as DashTab) : 'home';
   });
-  const [overview, setOverview] = useState<OverviewPayload>(PREVIEW_OVERVIEW);
-  const [finances, setFinances] = useState<FinancesPayload | null>(PREVIEW_FINANCES);
-  const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([
-    { id: 'preview-member-1', name: 'Mariam Traoré', email: 'mariam@example.com', role: 'scanner' },
-  ]);
+  const [overview, setOverview] = useState<OverviewPayload>(EMPTY_OVERVIEW);
+  const [finances, setFinances] = useState<FinancesPayload | null>(null);
+  const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
+  const [dashboardError, setDashboardError] = useState('');
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedInitialSubTab, setSelectedInitialSubTab] = useState<string | undefined>(undefined);
@@ -414,7 +334,7 @@ export const OrganizerDashboard: React.FC<{
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
-  const [profileCountry, setProfileCountry] = useState('CI');
+  const [profileCountry, setProfileCountry] = useState('BJ');
   const [profileMsg, setProfileMsg] = useState('');
   const [profileErr, setProfileErr] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
@@ -436,13 +356,11 @@ export const OrganizerDashboard: React.FC<{
   const [accountSaving, setAccountSaving] = useState(false);
   const [profileLoading, setProfileLoading] = useState(initialTab === 'security');
   const [walletLoading, setWalletLoading] = useState(initialTab === 'wallet');
-  const [isPreviewMode, setIsPreviewMode] = useState(true);
-
   const loadAll = useCallback(() => {
+    setDashboardError('');
     const req = apiFetch<OverviewPayload>('/api/dashboard/overview');
     req
       .then((res) => {
-        setIsPreviewMode(false);
         setOverview(res);
         setPayoutMethod(res.organization.payout_method || 'wave');
         setPayoutAccount(res.organization.payout_account || '');
@@ -454,7 +372,7 @@ export const OrganizerDashboard: React.FC<{
           setFirstName(parts.firstName);
           setLastName(parts.lastName);
           setProfilePhone(res.user.phone || '');
-          setProfileCountry(res.user.country || 'CI');
+          setProfileCountry(res.user.country || 'BJ');
           setKycHolderName((prev) => prev || res.user?.name || '');
           setKycPayoutNumber((prev) => prev || res.user?.phone || res.organization.payout_account || '');
         }
@@ -472,10 +390,14 @@ export const OrganizerDashboard: React.FC<{
           if (res.kycData.selfieName) setKycSelfieName(res.kycData.selfieName);
         }
       })
-      .catch(() => {});
+      .catch(() => setDashboardError('Impossible de charger les données du tableau de bord.'));
 
-    apiFetch<FinancesPayload>('/api/dashboard/finances').then(setFinances).catch(() => {});
-    apiFetch<{ members: typeof members }>('/api/dashboard/team').then((r) => setMembers(r.members)).catch(() => {});
+    apiFetch<FinancesPayload>('/api/dashboard/finances')
+      .then(setFinances)
+      .catch(() => setDashboardError('Impossible de charger les données financières.'));
+    apiFetch<{ members: typeof members }>('/api/dashboard/team')
+      .then((r) => setMembers(r.members))
+      .catch(() => setDashboardError('Impossible de charger les membres de l’équipe.'));
   }, [navigate]);
 
   useEffect(() => {
@@ -483,10 +405,11 @@ export const OrganizerDashboard: React.FC<{
   }, [loadAll]);
 
   const refreshWallet = useCallback(() => {
+    setDashboardError('');
     setWalletLoading(true);
     withMinDelay(apiFetch<FinancesPayload>('/api/dashboard/finances'), 700)
       .then(setFinances)
-      .catch(() => {})
+      .catch(() => setDashboardError('Impossible de charger les données financières.'))
       .finally(() => setWalletLoading(false));
   }, []);
 
@@ -527,7 +450,9 @@ export const OrganizerDashboard: React.FC<{
       if (initialTab === 'wallet') refreshWallet();
       if (initialTab === 'security') {
         withMinDelay(
-          apiFetch<OverviewPayload>('/api/dashboard/overview').then(setOverview).catch(() => {}),
+          apiFetch<OverviewPayload>('/api/dashboard/overview')
+            .then(setOverview)
+            .catch(() => setDashboardError('Impossible de charger le profil.')),
           700,
         ).finally(() => setProfileLoading(false));
       }
@@ -548,15 +473,19 @@ export const OrganizerDashboard: React.FC<{
       refreshWallet();
     } else if (next === 'reports') {
       void Promise.all([
-        apiFetch<OverviewPayload>('/api/dashboard/overview').then(setOverview).catch(() => {}),
-        apiFetch<FinancesPayload>('/api/dashboard/finances').then(setFinances).catch(() => {}),
+        apiFetch<OverviewPayload>('/api/dashboard/overview')
+          .then(setOverview)
+          .catch(() => setDashboardError('Impossible de charger les données du tableau de bord.')),
+        apiFetch<FinancesPayload>('/api/dashboard/finances')
+          .then(setFinances)
+          .catch(() => setDashboardError('Impossible de charger les données financières.')),
       ]);
     } else if (next === 'security') {
       setProfileLoading(true);
       withMinDelay(
         apiFetch<OverviewPayload>('/api/dashboard/overview')
           .then((res) => setOverview(res))
-          .catch(() => {}),
+          .catch(() => setDashboardError('Impossible de charger le profil.')),
         2000
       ).finally(() => setProfileLoading(false));
     }
@@ -850,7 +779,7 @@ export const OrganizerDashboard: React.FC<{
             </button>
           ))}
           {userRole === 'super_admin' && (
-            <button type="button" className="dash-nav-btn" onClick={() => navigate('/admin')}>
+            <button type="button" className="dash-nav-btn" onClick={() => navigate('/dashboard/admin')}>
               <span className="dash-nav-btn-inner">
                 <Icon name="lock" size={17} />
                 <span>Super Admin</span>
@@ -1119,7 +1048,7 @@ export const OrganizerDashboard: React.FC<{
           {!selectedEventId && !createMode && (
             <div className="dash-page-head no-print">
               <div>
-                {isPreviewMode && <div className="dash-preview-badge">Aperçu démo · les modifications ne sont pas enregistrées</div>}
+                {dashboardError && <p role="alert" style={{ color: '#b42318', marginTop: 8 }}>{dashboardError}</p>}
                 <div className="dash-eyebrow">{pageMeta[tab].eyebrow}</div>
                 <h1>{pageMeta[tab].title}</h1>
               </div>
@@ -1218,7 +1147,7 @@ export const OrganizerDashboard: React.FC<{
             <VoteFormPage
               mode="create"
               config={config}
-              defaultCountry={overview.user?.country || 'CI'}
+              defaultCountry={overview.user?.country || 'BJ'}
               onCancel={() => {
                 setCreateMode(null);
                 if (window.location.pathname === '/dashboard/creer') {
@@ -1240,7 +1169,7 @@ export const OrganizerDashboard: React.FC<{
             <TicketEventFormPage
               mode="create"
               config={config}
-              defaultCountry={overview.user?.country || 'CI'}
+              defaultCountry={overview.user?.country || 'BJ'}
               onCancel={() => {
                 setCreateMode(null);
                 if (window.location.pathname === '/dashboard/creer') {
@@ -2139,7 +2068,7 @@ export const OrganizerDashboard: React.FC<{
                             setReportPeriod(p.id);
                             apiFetch<OverviewPayload>('/api/dashboard/overview')
                               .then(setOverview)
-                              .catch(() => {});
+                              .catch(() => setDashboardError('Impossible de charger les rapports.'));
                           }}
                         >
                           {p.label}

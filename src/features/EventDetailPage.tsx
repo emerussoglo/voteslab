@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, ApiError } from '../lib/api';
 import { countryName, formatDateShort, formatMoney, formatNumber, statusLabel } from '../lib/format';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { CandidateAvatar, OrgAvatar } from '../components/UiHelpers';
 import { VoteDrawer } from '../components/VoteDrawer';
-import { DEMO_EVENT_DETAILS } from '../lib/demoEvents';
+import { NotFoundPage } from './StaticPages';
 
 export interface EventDetailPayload {
   event: {
@@ -105,9 +105,9 @@ export const EventDetailPage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
 }> = ({ slug, config, navigate }) => {
-  const [data, setData] = useState<EventDetailPayload | null>(() => DEMO_EVENT_DETAILS[slug] || null);
-  const [isDemoData, setIsDemoData] = useState(() => Boolean(DEMO_EVENT_DETAILS[slug]));
+  const [data, setData] = useState<EventDetailPayload | null>(null);
   const [error, setError] = useState('');
+  const [notFound, setNotFound] = useState(false);
   const [tab, setTab] = useState<'candidates' | 'categories' | 'about' | 'tickets' | 'sponsors'>('candidates');
   const [catFilter, setCatFilter] = useState('all');
   const [candSearch, setCandSearch] = useState('');
@@ -126,27 +126,23 @@ export const EventDetailPage: React.FC<{
 
   const load = useCallback(
     () => {
-      const demo = DEMO_EVENT_DETAILS[slug];
-      if (demo) {
-        setData(demo);
-        setIsDemoData(true);
-        setError('');
-        document.title = `${demo.event.title} — ${config.siteName}`;
-        return;
-      }
-
       const req = apiFetch<EventDetailPayload>(`/api/events/${slug}`);
       req
         .then((res) => {
           setData(res);
-          setIsDemoData(false);
           setError('');
+          setNotFound(false);
           document.title = `${res.event.title} — ${config.siteName}`;
           if (res.event.type === 'ticket') {
             setTab('tickets');
           }
         })
         .catch((err) => {
+          if (err instanceof ApiError && err.status === 404) {
+            setNotFound(true);
+            setData(null);
+            return;
+          }
           setError((err as Error).message);
         });
     },
@@ -157,10 +153,9 @@ export const EventDetailPage: React.FC<{
     const isNewSlug = loadedSlugRef.current !== slug;
     if (isNewSlug) {
       loadedSlugRef.current = slug;
-      const demo = DEMO_EVENT_DETAILS[slug] || null;
-      setData(demo);
-      setIsDemoData(Boolean(demo));
+      setData(null);
       setError('');
+      setNotFound(false);
       setTab('candidates');
       setDescExpanded(false);
       setPosterOpen(false);
@@ -193,11 +188,15 @@ export const EventDetailPage: React.FC<{
     }, 2000);
   };
 
+  if (notFound) {
+    return <NotFoundPage navigate={navigate} />;
+  }
+
   if (error) {
     return (
       <section className="section section-paper">
         <div className="container" style={{ textAlign: 'center', padding: 48 }}>
-          <h2>Événement introuvable</h2>
+          <h2>Impossible de charger cet événement</h2>
           <p className="text-soft" style={{ marginTop: 8, marginBottom: 24 }}>{error}</p>
           <button type="button" className="btn btn-primary" onClick={() => navigate('/evenements')}>
             Voir tous les événements
@@ -245,11 +244,6 @@ export const EventDetailPage: React.FC<{
       {/* Top Overview Band */}
       <section className="section section-paper" style={{ paddingTop: 22, paddingBottom: 28 }}>
         <div className="container">
-          {isDemoData && (
-            <div className="pill-badge pill-accent" style={{ marginBottom: 12 }}>
-              Événement démo · les votes sont simulés
-            </div>
-          )}
           <div style={{ marginBottom: 14 }}>
             <button
               type="button"
@@ -967,7 +961,6 @@ export const EventDetailPage: React.FC<{
         <VoteDrawer
           event={event}
           candidate={votingCandidate}
-          demoMode={isDemoData}
           votePacks={votePacks}
           allowDailyFreeVote={settings.allow_daily_free_vote}
           operators={operators}

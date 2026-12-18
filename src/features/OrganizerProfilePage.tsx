@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, ApiError } from '../lib/api';
 import { countryName } from '../lib/format';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { OrgAvatar, Reveal } from '../components/UiHelpers';
 import { EventCard, type EventSummary } from './HomePage';
+import { NotFoundPage } from './StaticPages';
 
 interface OrganizerPayload {
   organizer: {
@@ -25,6 +26,7 @@ export const OrganizerProfilePage: React.FC<{
 }> = ({ organizerId, config, navigate }) => {
   const [data, setData] = useState<OrganizerPayload | null>(null);
   const [error, setError] = useState('');
+  const [notFound, setNotFound] = useState(false);
   const [tab, setTab] = useState<'all' | 'vote' | 'ticket'>('all');
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -32,6 +34,7 @@ export const OrganizerProfilePage: React.FC<{
     let active = true;
     setData(null);
     setError('');
+    setNotFound(false);
     apiFetch<OrganizerPayload>(`/api/organizers/${encodeURIComponent(organizerId)}`)
       .then((res) => {
         if (!active) return;
@@ -40,12 +43,20 @@ export const OrganizerProfilePage: React.FC<{
       })
       .catch((err) => {
         if (!active) return;
+        if (err instanceof ApiError && err.status === 404) {
+          setNotFound(true);
+          return;
+        }
         setError((err as Error).message || 'Organisateur introuvable.');
       });
     return () => {
       active = false;
     };
   }, [organizerId, config.siteName]);
+
+  if (notFound) {
+    return <NotFoundPage navigate={navigate} />;
+  }
 
   if (error) {
     return (

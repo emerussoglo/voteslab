@@ -24,7 +24,7 @@ export const AuthPage: React.FC<{
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
   const [orgName, setOrgName] = useState('');
-  const [country, setCountry] = useState('CI');
+  const [country, setCountry] = useState('BJ');
   const [currency, setCurrency] = useState('XOF');
   const [phone, setPhone] = useState('');
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
@@ -66,7 +66,7 @@ export const AuthPage: React.FC<{
       .then((res) => {
         if (res.user) {
           onAuthed();
-          navigate(res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard');
+          navigate(res.user.platform_role === 'super_admin' ? '/dashboard/admin' : '/dashboard');
           return;
         }
         setNeedsBootstrap(res.needsAdminBootstrap);
@@ -78,8 +78,8 @@ export const AuthPage: React.FC<{
   const selectedCountry =
     config.countries.find((c) => c.code === country) ||
     config.countries[0] || {
-      code: 'CI',
-      name: "Côte d'Ivoire",
+      code: 'BJ',
+      name: 'Bénin',
       currency: 'XOF',
       operators: [],
     };
@@ -103,7 +103,7 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email, password, name }),
         });
         onAuthed();
-        navigate('/admin');
+        navigate('/dashboard/admin');
       } else if (mode === 'register') {
         await apiFetch('/api/auth/register', {
           method: 'POST',
@@ -125,7 +125,7 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email, password }),
         });
         onAuthed();
-        navigate(res.role === 'super_admin' ? '/admin' : '/dashboard');
+        navigate(res.role === 'super_admin' ? '/dashboard/admin' : '/dashboard');
       }
     } catch (err) {
       setError((err as Error).message);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { apiFetch } from './api';
+import { apiFetch, ApiError } from './api';
 
 const originalFetch = globalThis.fetch;
 
@@ -42,7 +42,24 @@ describe('apiFetch', () => {
       });
 
     await assert.rejects(apiFetch('/api/dashboard/overview'), {
+      name: 'ApiError',
       message: 'Authentification requise.',
+      status: 401,
+    });
+  });
+
+  it('preserves a 404 response status for shared not-found handling', async () => {
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ error: 'Événement introuvable.' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    await assert.rejects(apiFetch('/api/events/unknown'), (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(error.status, 404);
+      assert.equal(error.message, 'Événement introuvable.');
+      return true;
     });
   });
 });

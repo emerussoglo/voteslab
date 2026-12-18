@@ -1936,6 +1936,11 @@ textarea {
   margin: 0 auto;
 }
 
+.vl-auth-logo {
+  margin-left: auto;
+  margin-right: auto;
+}
+
 .vl-password-wrap {
   position: relative;
   display: flex;

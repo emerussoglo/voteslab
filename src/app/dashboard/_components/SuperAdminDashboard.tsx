@@ -110,6 +110,7 @@ export const SuperAdminDashboard: React.FC<{
   }, [load]);
 
   return (
+    <>
     <div className="dash-shell">
       <aside className="dash-sidebar">
         <div className="dash-sidebar-scroll">
@@ -548,6 +549,7 @@ export const SuperAdminDashboard: React.FC<{
         )}
         </main>
       </div>
+    </div>
 
       <nav className="dash-mobile-bar" aria-label="Navigation admin">
         {[
@@ -570,6 +572,6 @@ export const SuperAdminDashboard: React.FC<{
           </button>
         ))}
       </nav>
-    </div>
+    </>
   );
 };

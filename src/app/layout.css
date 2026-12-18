@@ -1090,7 +1090,7 @@
 /* Mobile Drawer & Bottom Tab Bar */
 .dash-mobile-bar {
   position: fixed;
-  bottom: 0;
+  bottom: env(safe-area-inset-bottom, 0px);
   left: 0;
   right: 0;
   z-index: 60;
@@ -1102,7 +1102,7 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
-  padding: 7px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 7px 6px 8px;
   box-shadow: 0 -10px 30px rgba(10, 12, 16, 0.08);
 }
 

@@ -148,6 +148,7 @@ export const AuthPage: React.FC<{
       <div className="vl-auth-card">
         <div style={{ textAlign: 'center', marginBottom: 26 }}>
           <img
+            className="vl-auth-logo"
             src="/img/loginvoteslab.jpeg"
             alt="VotesLab"
             style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: '50%', marginBottom: 14 }}

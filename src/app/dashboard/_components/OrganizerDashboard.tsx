@@ -847,6 +847,7 @@ export const OrganizerDashboard: React.FC<{
   };
 
   return (
+    <>
     <div className="dash-shell">
       {/* Desktop Clean White Scrollable Sidebar */}
       <aside className="dash-sidebar">{renderSidebarContent()}</aside>
@@ -2641,6 +2642,7 @@ export const OrganizerDashboard: React.FC<{
           )}
         </main>
       </div>
+    </div>
 
       {/* Responsive Mobile Bottom Bar */}
       <nav className="dash-mobile-bar no-print" aria-label="Navigation mobile">
@@ -2664,6 +2666,6 @@ export const OrganizerDashboard: React.FC<{
           </button>
         ))}
       </nav>
-    </div>
+    </>
   );
 };

@@ -208,14 +208,15 @@ textarea {
 }
 
 .home-page .bg-float-icon,
-.home-page .partners-marquee-track {
+.home-page .partners-marquee-track,
+.home-page .live-dot {
   animation: none;
 }
 
 .home-page .partners-marquee-track {
   flex-wrap: wrap;
-  width: 100%; 
-  justify-content: center; 
+  width: 100%;
+  justify-content: center;
 }
 
 /* Hero word-by-word animation */

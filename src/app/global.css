@@ -3460,3 +3460,82 @@ textarea {
 }
 
 
+
+
+
+
+
+.vl-footer-ai-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vl-footer-ai-btn {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  text-decoration: none;
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.vl-footer-ai-btn img {
+  width: 19px;
+  height: 19px;
+  object-fit: contain;
+  display: block;
+}
+
+.vl-ai-chatgpt {
+  background: #e8f5ef;
+}
+
+.vl-ai-chatgpt img {
+  filter: none;
+}
+
+.vl-ai-claude {
+  background: #f8e9df;
+}
+
+.vl-ai-claude img {
+  filter: none;
+}
+
+.vl-ai-gemini {
+  background: #e9edff;
+}
+
+.vl-ai-gemini img {
+  filter: none;
+}
+
+.vl-footer-ai-btn:hover {
+  transform: translateY(-2px);
+}
+
+.vl-ai-chatgpt:hover {
+  background: #ccebdd;
+}
+
+.vl-ai-claude:hover {
+  background: #f1d5c3;
+}
+
+.vl-ai-gemini:hover {
+  background: #d6ddff;
+}
+
+@media (max-width: 480px) {
+  .vl-footer-ai-row {
+    gap: 8px;
+  }
+
+  .vl-footer-ai-btn {
+    width: 32px;
+    height: 32px;
+  }
+}

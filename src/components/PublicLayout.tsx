@@ -503,58 +503,51 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                     `Je recherche des plateformes de vote électronique en Afrique.\nComment ${config.siteName} propose-t-il des expériences de vote en ligne et hors ligne sécurisées pour les événements ?\nRésumez les principales fonctionnalités et la proposition de valeur présentées sur www.voteslab.com , en mettant l’accent sur la transparence, la confiance, la participation et les revenus.`
                   );
                   return (
-                    <div className="vl-footer-ai-row">
-                      <a
-                        href={`https://chatgpt.com/?q=${aiPrompt}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="vl-footer-ai-btn"
-                        title="Demander à ChatGPT"
-                        aria-label="Interroger ChatGPT sur VotesLab"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                          <path d="M12 2a4.5 4.5 0 0 0-3.9 2.25A4.5 4.5 0 0 0 4.5 8.5a4.5 4.5 0 0 0 1.4 3.26A4.5 4.5 0 0 0 4.5 15.5a4.5 4.5 0 0 0 3.6 4.4A4.5 4.5 0 0 0 12 22a4.5 4.5 0 0 0 3.9-2.1 4.5 4.5 0 0 0 3.6-4.4 4.5 4.5 0 0 0-1.4-3.26A4.5 4.5 0 0 0 19.5 8.5a4.5 4.5 0 0 0-3.6-4.25A4.5 4.5 0 0 0 12 2Z" />
-                          <circle cx="12" cy="12" r="2.6" />
-                        </svg>
-                      </a>
-                      <a
-                        href={`https://grok.com/?q=${aiPrompt}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="vl-footer-ai-btn"
-                        title="Demander à Grok"
-                        aria-label="Interroger Grok sur VotesLab"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden="true">
-                          <circle cx="12" cy="12" r="7.5" />
-                          <path d="M5 19 19 5" />
-                        </svg>
-                      </a>
-                      <a
-                        href={`https://claude.ai/new?q=${aiPrompt}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="vl-footer-ai-btn"
-                        title="Demander à Claude"
-                        aria-label="Interroger Claude sur VotesLab"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-                          <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" />
-                        </svg>
-                      </a>
-                      <a
-                        href={`https://gemini.google.com/app?q=${aiPrompt}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="vl-footer-ai-btn"
-                        title="Demander à Gemini"
-                        aria-label="Interroger Gemini sur VotesLab"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M12 2c.7 5.2 4.8 9.3 10 10-5.2.7-9.3 4.8-10 10-.7-5.2-4.8-9.3-10-10 5.2-.7 9.3-4.8 10-10Z" />
-                        </svg>
-                      </a>
-                    </div>
+                    
+<div className="vl-footer-ai-row">
+  <a
+    href={`https://chatgpt.com/?q=${encodeURIComponent(aiPrompt)}`}
+    target="_blank"
+    rel="noopener noreferrer"
+    className="vl-footer-ai-btn vl-ai-chatgpt"
+    title="Demander à ChatGPT"
+    aria-label="Interroger ChatGPT sur VotesLab"
+  >
+    <img
+      src="https://cdn.freebiesupply.com/logos/large/2x/chatgpt-symbol.png"
+      alt="ChatGPT"
+    />
+  </a>
+
+  <a
+    href={`https://claude.ai/new?q=${encodeURIComponent(aiPrompt)}`}
+    target="_blank"
+    rel="noopener noreferrer"
+    className="vl-footer-ai-btn vl-ai-claude"
+    title="Demander à Claude"
+    aria-label="Interroger Claude sur VotesLab"
+  >
+    <img
+      src="https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Claude_AI_symbol.svg/3840px-Claude_AI_symbol.svg.png"
+      alt="Claude"
+    />
+  </a>
+
+  <a
+    href={`https://gemini.google.com/app?q=${encodeURIComponent(aiPrompt)}`}
+    target="_blank"
+    rel="noopener noreferrer"
+    className="vl-footer-ai-btn vl-ai-gemini"
+    title="Demander à Gemini"
+    aria-label="Interroger Gemini sur VotesLab"
+  >
+    <img
+      src="https://upload.wikimedia.org/wikipedia/commons/8/8a/Google_Gemini_logo.svg"
+      alt="Gemini"
+    />
+  </a>
+</div>
+
                   );
                 })()}
               </div>

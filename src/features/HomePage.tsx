@@ -270,68 +270,15 @@ export const HomePage: React.FC<{
   const headlineWords = ['Votez', 'et', 'réservez', 'vos', 'billets', 'en', 'Afrique.'];
 
   const partners = [
-    { symbol: 'telecom', name: 'Ivoire Telecom', color: '#155EEF', tint: '#EAF1FF' },
-    { symbol: 'bank', name: 'Banque Atlantique', color: '#0B7A58', tint: '#E8F7F1' },
-    { symbol: 'studio', name: 'Studio Lagune', color: '#A64D79', tint: '#FCECF4' },
-    { symbol: 'atelier', name: 'Atelier Teranga', color: '#C77700', tint: '#FFF4DF' },
-    { symbol: 'hub', name: 'Cotonou Hub', color: '#6841C6', tint: '#F1ECFF' },
-    { symbol: 'wave', name: 'Wave Business', color: '#147D9B', tint: '#E6F7FB' },
+    { name: 'Bariba Startup Académie', logo: '/assets/partners/bariba-startup-academie.png' },
+    { name: 'OnDigital', logo: '/assets/partners/ondigital.png' },
   ];
 
   const renderPartner = (partner: (typeof partners)[number]) => (
     <div key={partner.name} className="partner-tile">
-      <svg
-        className="partner-logo"
-        viewBox="0 0 48 48"
-        role="img"
-        aria-label={`Logo ${partner.name}`}
-      >
-        <rect x="1" y="1" width="46" height="46" rx="15" fill={partner.tint} />
-        <g
-          fill="none"
-          stroke={partner.color}
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          {partner.symbol === 'telecom' && (
-            <>
-              <path d="M24 17v21M19 38h10M21 25l3-8 3 8M18 29a8 8 0 0 1 0-11M30 18a8 8 0 0 1 0 11M14 14a14 14 0 0 0 0 19M34 14a14 14 0 0 1 0 19" />
-            </>
-          )}
-          {partner.symbol === 'bank' && (
-            <>
-              <path d="m9 19 15-9 15 9H9ZM12 37h24M15 21v13M22 21v13M29 21v13M36 21v13M10 39h28" />
-            </>
-          )}
-          {partner.symbol === 'studio' && (
-            <>
-              <path d="M8 27c4-8 8 8 12 0s8-8 12 0 6 8 8 0M9 34c4-5 7 5 11 0s7-5 11 0 6 5 8 0M13 20c4-5 6 5 10 0s6-5 10 0" />
-            </>
-          )}
-          {partner.symbol === 'atelier' && (
-            <>
-              <path d="M24 24c-7-2-8-10-3-12 5-2 7 4 3 12ZM24 24c2-7 10-8 12-3 2 5-4 7-12 3ZM24 24c7 2 8 10 3 12-5 2-7-4-3-12ZM24 24c-2 7-10 8-12 3-2-5 4-7 12-3Z" />
-              <circle cx="24" cy="24" r="3" />
-            </>
-          )}
-          {partner.symbol === 'hub' && (
-            <>
-              <circle cx="24" cy="24" r="5" />
-              <circle cx="12" cy="13" r="3" />
-              <circle cx="36" cy="13" r="3" />
-              <circle cx="12" cy="35" r="3" />
-              <circle cx="36" cy="35" r="3" />
-              <path d="m20 21-6-6m14 6 6-6m-14 8-6 10m14-10 6 10" />
-            </>
-          )}
-          {partner.symbol === 'wave' && (
-            <>
-              <path d="M9 18c5-5 9-5 15 0s10 5 15 0M9 25c5-5 9-5 15 0s10 5 15 0M9 32c5-5 9-5 15 0s10 5 15 0" />
-            </>
-          )}
-        </g>
-      </svg>
+      <div className="partner-logo-circle">
+        <img className="partner-logo" src={partner.logo} alt="" loading="lazy" />
+      </div>
       <span>{partner.name}</span>
     </div>
   );
@@ -648,7 +595,7 @@ export const HomePage: React.FC<{
         </div>
       </section>
 
-      {/* 5. NOS PARTENAIRES DÉFILANT (--mist, titre et sous-titre centrés) */}
+      {/* 5. NOS PARTENAIRES */}
       <section className="section section-mist">
         <div className="container">
           <Reveal>
@@ -659,14 +606,12 @@ export const HomePage: React.FC<{
               </p>
             </div>
           </Reveal>
-        </div>
-
-        <div className="partners-marquee-wrapper" aria-label="Partenaires de confiance">
-          <div className="partners-marquee-track">
-            <div className="partners-marquee-group">{partners.map(renderPartner)}</div>
-            <div className="partners-marquee-group partners-marquee-group--duplicate" aria-hidden="true">
-              {partners.map(renderPartner)}
-            </div>
+          <div className="partners-grid" role="region" aria-label="Partenaires de confiance">
+            {partners.map((partner, index) => (
+              <Reveal key={partner.name} delay={index * 100}>
+                {renderPartner(partner)}
+              </Reveal>
+            ))}
           </div>
         </div>
       </section>

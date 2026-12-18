@@ -344,9 +344,11 @@ export const OrganizerDashboard: React.FC<{
     const valid: DashTab[] = ['home', 'ticketing', 'votes', 'sales', 'wallet', 'payouts', 'reports', 'kyc', 'team', 'security'];
     return qTab && valid.includes(qTab as DashTab) ? (qTab as DashTab) : 'home';
   });
-  const [overview, setOverview] = useState<OverviewPayload | null>(null);
-  const [finances, setFinances] = useState<FinancesPayload | null>(null);
-  const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
+  const [overview, setOverview] = useState<OverviewPayload>(PREVIEW_OVERVIEW);
+  const [finances, setFinances] = useState<FinancesPayload | null>(PREVIEW_FINANCES);
+  const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([
+    { id: 'preview-member-1', name: 'Mariam Traoré', email: 'mariam@example.com', role: 'scanner' },
+  ]);
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedInitialSubTab, setSelectedInitialSubTab] = useState<string | undefined>(undefined);
@@ -432,18 +434,14 @@ export const OrganizerDashboard: React.FC<{
   const [accountPayoutPhone, setAccountPayoutPhone] = useState('');
   const [accountMsg, setAccountMsg] = useState('');
   const [accountSaving, setAccountSaving] = useState(false);
-  const [reportsLoading, setReportsLoading] = useState(false);
-  const [profileLoading, setProfileLoading] = useState(false);
-  const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(initialTab === 'security');
+  const [walletLoading, setWalletLoading] = useState(initialTab === 'wallet');
+  const [isPreviewMode, setIsPreviewMode] = useState(true);
 
-  const didInitialDashLoadRef = useRef(false);
-  const previewLoadedRef = useRef(false);
-
-  const loadAll = useCallback((withLoader = false) => {
+  const loadAll = useCallback(() => {
     const req = apiFetch<OverviewPayload>('/api/dashboard/overview');
-    (withLoader ? withMinDelay(req, 2000) : req)
+    req
       .then((res) => {
-        previewLoadedRef.current = false;
         setIsPreviewMode(false);
         setOverview(res);
         setPayoutMethod(res.organization.payout_method || 'wave');
@@ -474,25 +472,23 @@ export const OrganizerDashboard: React.FC<{
           if (res.kycData.selfieName) setKycSelfieName(res.kycData.selfieName);
         }
       })
-      .catch(() => {
-        if (!previewLoadedRef.current) {
-          previewLoadedRef.current = true;
-          setIsPreviewMode(true);
-          setOverview(PREVIEW_OVERVIEW);
-          setFinances(PREVIEW_FINANCES);
-          setMembers([{ id: 'preview-member-1', name: 'Mariam Traoré', email: 'mariam@example.com', role: 'scanner' }]);
-        }
-      });
+      .catch(() => {});
 
     apiFetch<FinancesPayload>('/api/dashboard/finances').then(setFinances).catch(() => {});
     apiFetch<{ members: typeof members }>('/api/dashboard/team').then((r) => setMembers(r.members)).catch(() => {});
   }, [navigate]);
 
   useEffect(() => {
-    const initial = !didInitialDashLoadRef.current;
-    didInitialDashLoadRef.current = true;
-    loadAll(initial);
+    loadAll();
   }, [loadAll]);
+
+  const refreshWallet = useCallback(() => {
+    setWalletLoading(true);
+    withMinDelay(apiFetch<FinancesPayload>('/api/dashboard/finances'), 700)
+      .then(setFinances)
+      .catch(() => {})
+      .finally(() => setWalletLoading(false));
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -526,8 +522,17 @@ export const OrganizerDashboard: React.FC<{
   }, [initialCreateMode]);
 
   useEffect(() => {
-    if (initialTab) setTab(initialTab);
-  }, [initialTab]);
+    if (initialTab) {
+      setTab(initialTab);
+      if (initialTab === 'wallet') refreshWallet();
+      if (initialTab === 'security') {
+        withMinDelay(
+          apiFetch<OverviewPayload>('/api/dashboard/overview').then(setOverview).catch(() => {}),
+          700,
+        ).finally(() => setProfileLoading(false));
+      }
+    }
+  }, [initialTab, refreshWallet]);
 
   const switchTab = (next: DashTab) => {
     setTab(next);
@@ -539,15 +544,13 @@ export const OrganizerDashboard: React.FC<{
     setUserMenuOpen(false);
     const nextPath = DASHBOARD_TAB_PATHS[next];
     if (window.location.pathname !== nextPath || window.location.search) navigate(nextPath);
-    if (next === 'reports') {
-      setReportsLoading(true);
-      withMinDelay(
-        Promise.all([
-          apiFetch<OverviewPayload>('/api/dashboard/overview').then(setOverview).catch(() => {}),
-          apiFetch<FinancesPayload>('/api/dashboard/finances').then(setFinances).catch(() => {}),
-        ]),
-        2000
-      ).finally(() => setReportsLoading(false));
+    if (next === 'wallet') {
+      refreshWallet();
+    } else if (next === 'reports') {
+      void Promise.all([
+        apiFetch<OverviewPayload>('/api/dashboard/overview').then(setOverview).catch(() => {}),
+        apiFetch<FinancesPayload>('/api/dashboard/finances').then(setFinances).catch(() => {}),
+      ]);
     } else if (next === 'security') {
       setProfileLoading(true);
       withMinDelay(
@@ -706,16 +709,6 @@ export const OrganizerDashboard: React.FC<{
       setPwdSaving(false);
     }
   };
-
-  if (!overview) {
-    return (
-      <div className="dash-shell">
-        <main className="dash-main" style={{ paddingTop: 72, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
-          <PegtopLoader label="Chargement de votre espace..." />
-        </main>
-      </div>
-    );
-  }
 
   const currentUserName = overview.user?.name || overview.organization.name || 'Organisateur';
   const currentUserEmail = overview.user?.email || '';
@@ -1973,7 +1966,11 @@ export const OrganizerDashboard: React.FC<{
               )}
 
               {/* ============ PORTEFEUILLE (WALLET) ============ */}
-              {tab === 'wallet' && finances && (
+              {tab === 'wallet' && (walletLoading ? (
+                <div className="dash-card" style={{ padding: 48, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 280 }}>
+                  <PegtopLoader label="Chargement du portefeuille..." />
+                </div>
+              ) : finances ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   {renderKycBanner()}
 
@@ -2055,7 +2052,7 @@ export const OrganizerDashboard: React.FC<{
                     </table>
                   </div>
                 </div>
-              )}
+              ) : null)}
 
               {/* ============ RETRAITS (PAYOUTS) ============ */}
               {tab === 'payouts' && finances && (
@@ -2140,11 +2137,9 @@ export const OrganizerDashboard: React.FC<{
                           className={`dash-period-pill ${reportPeriod === p.id ? 'is-active' : ''}`}
                           onClick={() => {
                             setReportPeriod(p.id);
-                            setReportsLoading(true);
                             apiFetch<OverviewPayload>('/api/dashboard/overview')
                               .then(setOverview)
-                              .catch(() => {})
-                              .finally(() => setReportsLoading(false));
+                              .catch(() => {});
                           }}
                         >
                           {p.label}
@@ -2153,13 +2148,7 @@ export const OrganizerDashboard: React.FC<{
                     </div>
                   </div>
 
-                  {reportsLoading ? (
-                    <div className="dash-card" style={{ padding: 48, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 280 }}>
-                      <PegtopLoader label="Actualisation des rapports..." />
-                    </div>
-                  ) : (
-                    <>
-
+                  <>
                   {/* 6 KPI Cards Row */}
                   <div className="dash-reports-kpis">
                     <div className="dash-kpi-card is-dark">
@@ -2274,8 +2263,7 @@ export const OrganizerDashboard: React.FC<{
                       )}
                     </div>
                   </div>
-                    </>
-                  )}
+                  </>
                 </div>
               )}
 

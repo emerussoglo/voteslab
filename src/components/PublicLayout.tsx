@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { countryName, formatMoney, statusLabel, typeLabel } from '../lib/format';
+import { DEMO_HOME_DATA } from '../lib/demoEvents';
 import { Icon } from './Icons';
 
 export interface AppConfig {
@@ -53,8 +54,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchEvents, setSearchEvents] = useState<SearchEventItem[]>([]);
-  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchEvents, setSearchEvents] = useState<SearchEventItem[]>(DEMO_HOME_DATA.events);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -72,13 +72,6 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
       if (e.key === 'Escape') setSearchOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    if (searchEvents.length === 0) {
-      setSearchLoading(true);
-      apiFetch<{ events: SearchEventItem[] }>('/api/events')
-        .then((res) => setSearchEvents(res.events || []))
-        .catch(() => setSearchEvents([]))
-        .finally(() => setSearchLoading(false));
-    }
     const timer = window.setTimeout(() => {
       searchInputRef.current?.focus();
     }, 40);
@@ -86,7 +79,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
       window.removeEventListener('keydown', onKey);
       window.clearTimeout(timer);
     };
-  }, [searchOpen, searchEvents.length]);
+  }, [searchOpen]);
 
   const navItems = [
     { label: 'Accueil', path: '/' },
@@ -281,13 +274,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <span>Cliquez pour ouvrir</span>
               </div>
 
-              {searchLoading ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8 }}>
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="skeleton" style={{ height: 64 }} />
-                  ))}
-                </div>
-              ) : filteredSearchEvents.length === 0 ? (
+              {filteredSearchEvents.length === 0 ? (
                 <div style={{ padding: '28px 16px', textAlign: 'center' }}>
                   <p style={{ fontWeight: 700, marginBottom: 4 }}>Aucun événement correspondant</p>
                   <p className="text-soft" style={{ fontSize: '0.88rem' }}>

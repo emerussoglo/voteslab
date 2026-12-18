@@ -66,14 +66,56 @@ interface AdminOverview {
   };
 }
 
+const createPreviewAdminOverview = (config: AppConfig): AdminOverview => ({
+  metrics: { gmv: 480000, commissions: 24000, organizerNet: 425000, totalVotes: 1248, eventsCount: 1, orgsCount: 1 },
+  events: [
+    {
+      id: 'preview-event-1',
+      slug: 'talent-afrique-2026',
+      title: 'Talent Afrique 2026',
+      org_name: 'Les Étoiles d’Abidjan',
+      country: 'CI',
+      status: 'live',
+      is_featured: 1,
+      total_votes: 1248,
+    },
+  ],
+  plans: [
+    {
+      id: 'preview-plan-1',
+      name: 'Standard',
+      commission_bp: 500,
+      fixed_fee: 0,
+      options_json: '{}',
+      is_custom: 0,
+      active: 1,
+    },
+  ],
+  organizations: [
+    {
+      id: 'preview-organization-1',
+      name: 'Les Étoiles d’Abidjan',
+      country: 'CI',
+      plan_id: 'preview-plan-1',
+      plan_name: 'Standard',
+      commission_bp: 500,
+      status: 'active',
+      event_count: 1,
+    },
+  ],
+  payouts: [],
+  auditLogs: [],
+  settings: { siteName: config.siteName, countries: config.countries },
+});
+
 export const SuperAdminDashboard: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
   onRefreshConfig: () => void;
   onLogout: () => void;
 }> = ({ config, navigate, onRefreshConfig, onLogout }) => {
-  const [data, setData] = useState<AdminOverview | null>(null);
-  const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [data, setData] = useState<AdminOverview>(() => createPreviewAdminOverview(config));
+  const [isPreviewMode, setIsPreviewMode] = useState(true);
   const [tab, setTab] = useState<'events' | 'plans' | 'payouts' | 'audit' | 'settings'>('events');
   const [siteNameInput, setSiteNameInput] = useState(config.siteName);
   const [newPlanName, setNewPlanName] = useState('');
@@ -89,47 +131,7 @@ export const SuperAdminDashboard: React.FC<{
         setSiteNameInput(res.settings.siteName);
       })
       .catch(() => {
-        setData({
-          metrics: { gmv: 480000, commissions: 24000, organizerNet: 425000, totalVotes: 1248, eventsCount: 1, orgsCount: 1 },
-          events: [
-            {
-              id: 'preview-event-1',
-              slug: 'talent-afrique-2026',
-              title: 'Talent Afrique 2026',
-              org_name: 'Les Étoiles d’Abidjan',
-              country: 'CI',
-              status: 'live',
-              is_featured: 1,
-              total_votes: 1248,
-            },
-          ],
-          plans: [
-            {
-              id: 'preview-plan-1',
-              name: 'Standard',
-              commission_bp: 500,
-              fixed_fee: 0,
-              options_json: '{}',
-              is_custom: 0,
-              active: 1,
-            },
-          ],
-          organizations: [
-            {
-              id: 'preview-organization-1',
-              name: 'Les Étoiles d’Abidjan',
-              country: 'CI',
-              plan_id: 'preview-plan-1',
-              plan_name: 'Standard',
-              commission_bp: 500,
-              status: 'active',
-              event_count: 1,
-            },
-          ],
-          payouts: [],
-          auditLogs: [],
-          settings: { siteName: config.siteName, countries: config.countries },
-        });
+        setData(createPreviewAdminOverview(config));
         setIsPreviewMode(true);
         setSiteNameInput(config.siteName);
       });
@@ -138,16 +140,6 @@ export const SuperAdminDashboard: React.FC<{
   useEffect(() => {
     load();
   }, [load]);
-
-  if (!data) {
-    return (
-      <div className="dash-shell">
-        <main className="dash-main">
-          <div className="skeleton" style={{ height: 340 }} />
-        </main>
-      </div>
-    );
-  }
 
   return (
     <div className="dash-shell">

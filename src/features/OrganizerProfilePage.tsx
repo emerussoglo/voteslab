@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch, withMinDelay } from '../lib/api';
+import { apiFetch } from '../lib/api';
 import { countryName } from '../lib/format';
 import { Icon } from '../components/Icons';
-import { PegtopLoader } from '../components/PegtopLoader';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { OrgAvatar, Reveal } from '../components/UiHelpers';
@@ -33,7 +32,7 @@ export const OrganizerProfilePage: React.FC<{
     let active = true;
     setData(null);
     setError('');
-    withMinDelay(apiFetch<OrganizerPayload>(`/api/organizers/${encodeURIComponent(organizerId)}`), 2000)
+    apiFetch<OrganizerPayload>(`/api/organizers/${encodeURIComponent(organizerId)}`)
       .then((res) => {
         if (!active) return;
         setData(res);
@@ -63,13 +62,7 @@ export const OrganizerProfilePage: React.FC<{
   }
 
   if (!data) {
-    return (
-      <section className="section section-paper" style={{ minHeight: '65vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div className="container" style={{ display: 'flex', justifyContent: 'center', padding: '48px 16px' }}>
-          <PegtopLoader scale={0.65} label="Chargement du profil organisateur..." />
-        </div>
-      </section>
-    );
+    return <section className="section section-paper" style={{ minHeight: '65vh' }} />;
   }
 
   const { organizer, events } = data;

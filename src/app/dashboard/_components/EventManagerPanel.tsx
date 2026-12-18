@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { apiFetch, withMinDelay } from '../../../lib/api';
+import { apiFetch } from '../../../lib/api';
 import { countryName, formatCountdown, formatDateShort, formatMoney, formatNumber, statusLabel } from '../../../lib/format';
 import {
   CandidateFormModal,
@@ -11,7 +11,6 @@ import {
   type TicketTypeModalData,
 } from './DashboardEditors';
 import { Icon } from '../../../components/Icons';
-import { PegtopLoader } from '../../../components/PegtopLoader';
 import type { AppConfig } from '../../../components/PublicLayout';
 import { ShareModal } from '../../../components/ShareModal';
 import { CandidateAvatar } from '../../../components/UiHelpers';
@@ -226,9 +225,8 @@ export const EventManagerPanel: React.FC<{
     setTimeout(() => setToastMsg(''), 2600);
   };
 
-  const load = useCallback((withLoader = false) => {
-    const req = apiFetch<ManageEventPayload>(`/api/dashboard/events/${eventId}/manage`);
-    (withLoader ? withMinDelay(req, 2000) : req)
+  const load = useCallback(() => {
+    apiFetch<ManageEventPayload>(`/api/dashboard/events/${eventId}/manage`)
       .then((res) => {
         setData(res);
         if (!didInitTabRef.current) {
@@ -250,7 +248,7 @@ export const EventManagerPanel: React.FC<{
   useEffect(() => {
     didInitTabRef.current = false;
     setData(null);
-    load(true);
+    load();
   }, [load]);
 
   const performScan = async (code: string) => {
@@ -345,8 +343,11 @@ export const EventManagerPanel: React.FC<{
 
   if (!data) {
     return (
-      <div className="dash-card" style={{ padding: 56, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 300 }}>
-        <PegtopLoader label="Chargement des détails..." />
+      <div className="dash-card" style={{ padding: 36, textAlign: 'center', minHeight: 220 }}>
+        <h3>Détails de gestion indisponibles</h3>
+        <p className="text-soft" style={{ marginTop: 8 }}>
+          {actionErr || 'La gestion complète de cet événement nécessite le backend.'}
+        </p>
       </div>
     );
   }

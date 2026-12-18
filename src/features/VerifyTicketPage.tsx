@@ -249,7 +249,7 @@ export const PublicTicketViewPage: React.FC<{
             </button>
           </div>
         ) : !ticket ? (
-          <div className="skeleton" style={{ maxWidth: 400, height: 520, margin: '0 auto' }} />
+          <div style={{ minHeight: 320 }} />
         ) : (
           <DigitalTicketCard ticket={ticket} siteName={config.siteName} onUpdated={load} />
         )}

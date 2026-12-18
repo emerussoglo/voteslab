@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch, withMinDelay } from '../lib/api';
+import { apiFetch } from '../lib/api';
 import { countryName, formatDateShort, formatMoney, formatNumber, statusLabel } from '../lib/format';
 import { Icon } from '../components/Icons';
-import { PegtopLoader } from '../components/PegtopLoader';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { CandidateAvatar, OrgAvatar } from '../components/UiHelpers';
 import { VoteDrawer } from '../components/VoteDrawer';
+import { DEMO_EVENT_DETAILS } from '../lib/demoEvents';
 
 export interface EventDetailPayload {
   event: {
@@ -105,7 +105,8 @@ export const EventDetailPage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
 }> = ({ slug, config, navigate }) => {
-  const [data, setData] = useState<EventDetailPayload | null>(null);
+  const [data, setData] = useState<EventDetailPayload | null>(() => DEMO_EVENT_DETAILS[slug] || null);
+  const [isDemoData, setIsDemoData] = useState(() => Boolean(DEMO_EVENT_DETAILS[slug]));
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'candidates' | 'categories' | 'about' | 'tickets' | 'sponsors'>('candidates');
   const [catFilter, setCatFilter] = useState('all');
@@ -124,18 +125,30 @@ export const EventDetailPage: React.FC<{
   } | null>(null);
 
   const load = useCallback(
-    (withLoader = false) => {
+    () => {
+      const demo = DEMO_EVENT_DETAILS[slug];
+      if (demo) {
+        setData(demo);
+        setIsDemoData(true);
+        setError('');
+        document.title = `${demo.event.title} — ${config.siteName}`;
+        return;
+      }
+
       const req = apiFetch<EventDetailPayload>(`/api/events/${slug}`);
-      const guarded = withLoader ? withMinDelay(req, 2000) : req;
-      guarded
+      req
         .then((res) => {
           setData(res);
+          setIsDemoData(false);
+          setError('');
           document.title = `${res.event.title} — ${config.siteName}`;
           if (res.event.type === 'ticket') {
             setTab('tickets');
           }
         })
-        .catch((err) => setError((err as Error).message));
+        .catch((err) => {
+          setError((err as Error).message);
+        });
     },
     [slug, config.siteName]
   );
@@ -144,14 +157,16 @@ export const EventDetailPage: React.FC<{
     const isNewSlug = loadedSlugRef.current !== slug;
     if (isNewSlug) {
       loadedSlugRef.current = slug;
-      setData(null);
+      const demo = DEMO_EVENT_DETAILS[slug] || null;
+      setData(demo);
+      setIsDemoData(Boolean(demo));
       setError('');
       setTab('candidates');
       setDescExpanded(false);
       setPosterOpen(false);
-      load(true);
+      load();
     } else {
-      load(false);
+      load();
     }
   }, [slug, load]);
 
@@ -193,13 +208,7 @@ export const EventDetailPage: React.FC<{
   }
 
   if (!data) {
-    return (
-      <section className="section section-paper" style={{ minHeight: '68vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div className="container" style={{ display: 'flex', justifyContent: 'center', padding: '56px 16px' }}>
-          <PegtopLoader scale={0.65} label="Chargement de l'événement..." />
-        </div>
-      </section>
-    );
+    return <section className="section section-paper" style={{ minHeight: '68vh' }} />;
   }
 
   const { event, settings, categories, candidates, leaderboard, votePacks, ticketTypes, sponsors, liveFeed } = data;
@@ -236,6 +245,11 @@ export const EventDetailPage: React.FC<{
       {/* Top Overview Band */}
       <section className="section section-paper" style={{ paddingTop: 22, paddingBottom: 28 }}>
         <div className="container">
+          {isDemoData && (
+            <div className="pill-badge pill-accent" style={{ marginBottom: 12 }}>
+              Événement démo · les votes sont simulés
+            </div>
+          )}
           <div style={{ marginBottom: 14 }}>
             <button
               type="button"
@@ -953,11 +967,12 @@ export const EventDetailPage: React.FC<{
         <VoteDrawer
           event={event}
           candidate={votingCandidate}
+          demoMode={isDemoData}
           votePacks={votePacks}
           allowDailyFreeVote={settings.allow_daily_free_vote}
           operators={operators}
           onClose={() => setVotingCandidate(null)}
-          onSuccess={() => load(false)}
+          onSuccess={() => load()}
           onShare={() => {
             const c = votingCandidate;
             setVotingCandidate(null);

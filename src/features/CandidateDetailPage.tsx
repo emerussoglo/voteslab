@@ -5,8 +5,9 @@ import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { CandidateAvatar } from '../components/UiHelpers';
+import { DEMO_CANDIDATE_DETAILS } from '../lib/demoEvents';
 
-interface CandidatePayload {
+export interface CandidatePayload {
   event: {
     id: string;
     slug: string;
@@ -54,7 +55,12 @@ export const CandidateDetailPage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
 }> = ({ eventSlug, candidateSlug, config, navigate }) => {
-  const [data, setData] = useState<CandidatePayload | null>(null);
+  const [data, setData] = useState<CandidatePayload | null>(
+    () => DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`] || null,
+  );
+  const [isDemoData, setIsDemoData] = useState(
+    () => Boolean(DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`]),
+  );
   const [error, setError] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -82,15 +88,30 @@ export const CandidateDetailPage: React.FC<{
   const [freeSuccessMsg, setFreeSuccessMsg] = useState('');
 
   const load = useCallback(() => {
+    const demo = DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`];
+    if (demo) {
+      setData(demo);
+      setIsDemoData(true);
+      setError('');
+      document.title = `${demo.candidate.name} — ${demo.event.title} | ${config.siteName}`;
+      return;
+    }
+
     apiFetch<CandidatePayload>(`/api/events/${eventSlug}/candidates/${candidateSlug}`)
       .then((res) => {
         setData(res);
+        setIsDemoData(false);
+        setError('');
         document.title = `${res.candidate.name} — ${res.event.title} | ${config.siteName}`;
       })
       .catch((err) => setError((err as Error).message));
   }, [eventSlug, candidateSlug, config.siteName]);
 
   useEffect(() => {
+    const demo = DEMO_CANDIDATE_DETAILS[`${eventSlug}/${candidateSlug}`] || null;
+    setData(demo);
+    setIsDemoData(Boolean(demo));
+    setError('');
     load();
   }, [load]);
 
@@ -146,13 +167,7 @@ export const CandidateDetailPage: React.FC<{
   }
 
   if (!data) {
-    return (
-      <section className="section section-mist">
-        <div className="container">
-          <div className="skeleton" style={{ height: 460 }} />
-        </div>
-      </section>
-    );
+    return <section className="section section-mist" style={{ minHeight: '78vh' }} />;
   }
 
   const { event, settings, candidate, votePacks } = data;
@@ -186,6 +201,13 @@ export const CandidateDetailPage: React.FC<{
   const handleSubmitPaid = async (e: React.FormEvent) => {
     e.preventDefault();
     setVoteError('');
+    if (isDemoData) {
+      setFreeSuccessMsg(
+        `Simulation uniquement : ${quantity} vote${quantity > 1 ? 's' : ''} pour ${candidate.name}. Aucun paiement ni vote réel n’a été enregistré.`,
+      );
+      setStep('success');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiFetch<{
@@ -265,6 +287,15 @@ export const CandidateDetailPage: React.FC<{
   const handleSubmitFree = async (e: React.FormEvent) => {
     e.preventDefault();
     setVoteError('');
+    if (isDemoData) {
+      if (Number(captchaInput) !== captchaA + captchaB) {
+        setVoteError('Vérification anti-robot incorrecte.');
+        return;
+      }
+      setFreeSuccessMsg(`Simulation uniquement : aucun vote réel n’a été enregistré pour ${candidate.name}.`);
+      setStep('success');
+      return;
+    }
     setLoading(true);
     try {
       let deviceToken = localStorage.getItem('vl_device_fp');
@@ -310,6 +341,11 @@ export const CandidateDetailPage: React.FC<{
   return (
     <section className="section section-mist" style={{ minHeight: '78vh', paddingTop: 28 }}>
       <div className="container">
+        {isDemoData && (
+          <div className="pill-badge pill-accent" style={{ marginBottom: 16 }}>
+            Fiche démo · les votes sont simulés
+          </div>
+        )}
         <div style={{ marginBottom: 22 }}>
           <button
             type="button"
@@ -876,7 +912,7 @@ export const CandidateDetailPage: React.FC<{
                       <Icon name="check" size={26} />
                     </div>
                     <h3 style={{ fontSize: '1.15rem' }}>
-                      {mode === 'free' ? 'Vote gratuit enregistré !' : 'Votes confirmés !'}
+                      {isDemoData ? 'Simulation terminée' : mode === 'free' ? 'Vote gratuit enregistré !' : 'Votes confirmés !'}
                     </h3>
                     <p className="text-soft" style={{ fontSize: '0.88rem' }}>
                       {freeSuccessMsg || `${quantity} vote${quantity > 1 ? 's' : ''} ajouté${quantity > 1 ? 's' : ''} pour ${candidate.name}.`}

@@ -41,14 +41,18 @@ export const Reveal: React.FC<{ children: React.ReactNode; delay?: number; style
   );
 };
 
-export const AnimatedCounter: React.FC<{ target: number; suffix?: string }> = ({ target, suffix = '' }) => {
+export const AnimatedCounter: React.FC<{ target: number; suffix?: string; animate?: boolean }> = ({
+  target,
+  suffix = '',
+  animate = true,
+}) => {
   const [value, setValue] = useState(0);
   const ref = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setValue(target);
       return;
     }
@@ -79,11 +83,11 @@ export const AnimatedCounter: React.FC<{ target: number; suffix?: string }> = ({
       obs.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [target]);
+  }, [target, animate]);
 
   return (
     <span ref={ref} className="tabular-nums">
-      {new Intl.NumberFormat('fr-FR').format(value)}
+      {new Intl.NumberFormat('fr-FR').format(animate ? value : target)}
       {suffix}
     </span>
   );

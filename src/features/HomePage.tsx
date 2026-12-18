@@ -5,6 +5,7 @@ import { Icon } from '../components/Icons';
 import { RotatingGlobe } from '../components/RotatingGlobe';
 import { AnimatedCounter, BackgroundFloatingIcons, OrgAvatar, Reveal } from '../components/UiHelpers';
 import type { AppConfig } from '../components/PublicLayout';
+import { DEMO_HOME_DATA } from '../lib/demoEvents';
 
 const ARTICLE_IMAGES = [
   '/src/assets/images/about_team_meeting_1796506599133.jpg',
@@ -98,7 +99,7 @@ export interface EventSummary {
   } | null;
 }
 
-interface HomeData {
+export interface HomeData {
   featured: EventSummary | null;
   events: EventSummary[];
   stats: {
@@ -229,7 +230,7 @@ export const HomePage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
 }> = ({ config, navigate }) => {
-  const [data, setData] = useState<HomeData | null>(null);
+  const [data, setData] = useState<HomeData>(DEMO_HOME_DATA);
   const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
   const [page, setPage] = useState(1);
@@ -240,7 +241,17 @@ export const HomePage: React.FC<{
 
   useEffect(() => {
     apiFetch<HomeData>('/api/home')
-      .then(setData)
+      .then((response) => {
+        const events = [
+          ...response.events,
+          ...DEMO_HOME_DATA.events.filter((event) => !response.events.some((apiEvent) => apiEvent.slug === event.slug)),
+        ];
+        setData({
+          ...response,
+          featured: response.featured || DEMO_HOME_DATA.featured,
+          events,
+        });
+      })
       .catch(() => {});
   }, []);
 
@@ -411,13 +422,7 @@ export const HomePage: React.FC<{
             </div>
           </Reveal>
 
-          {!data ? (
-            <div className="events-grid">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="skeleton" style={{ height: 340 }} />
-              ))}
-            </div>
-          ) : pagedEvents.length === 0 ? (
+          {pagedEvents.length === 0 ? (
             <div className="vl-card" style={{ padding: 36, textAlign: 'center', maxWidth: 520, margin: '0 auto' }}>
               <h3>Aucun événement trouvé</h3>
               <p className="text-soft" style={{ marginTop: 6, marginBottom: 16 }}>
@@ -667,25 +672,25 @@ export const HomePage: React.FC<{
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Votes vérifiés</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalVotes || 94000} suffix="+" />
+                  <AnimatedCounter target={data?.stats.totalVotes || 94000} suffix="+" animate={false} />
                 </div>
               </div>
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Événements</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalEvents || 6} />
+                  <AnimatedCounter target={data?.stats.totalEvents || 6} animate={false} />
                 </div>
               </div>
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Pays couverts</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalCountries || 6} />
+                  <AnimatedCounter target={data?.stats.totalCountries || 6} animate={false} />
                 </div>
               </div>
               <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
                 <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Billets QR émis</div>
                 <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data?.stats.totalTickets || 692} suffix="+" />
+                  <AnimatedCounter target={data?.stats.totalTickets || 692} suffix="+" animate={false} />
                 </div>
               </div>
             </div>

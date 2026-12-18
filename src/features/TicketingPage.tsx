@@ -41,13 +41,7 @@ export const TicketingPage: React.FC<{
   }, [slug, config.countries]);
 
   if (!data) {
-    return (
-      <section className="section section-mist">
-        <div className="container">
-          <div className="skeleton" style={{ height: 420 }} />
-        </div>
-      </section>
-    );
+    return <section className="section section-mist" style={{ minHeight: '75vh' }} />;
   }
 
   const { event, ticketTypes } = data;

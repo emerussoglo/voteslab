@@ -55,7 +55,6 @@ body {
   overflow-x: hidden;
 }
 
-.vl-loading-state,
 .vl-error-state {
   min-height: 100vh;
   display: flex;
@@ -65,10 +64,6 @@ body {
   gap: 14px;
   padding: 24px;
   text-align: center;
-}
-
-.vl-loading-state {
-  color: var(--text-soft);
 }
 
 .vl-error-state p {
@@ -205,6 +200,22 @@ textarea {
   transform: none;
   transition: none;
   will-change: auto;
+}
+
+.home-page .hero-word {
+  animation: none;
+  opacity: 1;
+}
+
+.home-page .bg-float-icon,
+.home-page .partners-marquee-track {
+  animation: none;
+}
+
+.home-page .partners-marquee-track {
+  flex-wrap: wrap;
+  width: 100%; 
+  justify-content: center; 
 }
 
 /* Hero word-by-word animation */

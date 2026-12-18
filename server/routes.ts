@@ -1,3 +1,4 @@
+import 'express-async-errors';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { ADMIN_PASSCODE, DEFAULT_COUNTRIES, SITE_NAME } from './config.ts';
 import {
@@ -34,29 +35,34 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
 }
 
 function setSessionCookie(req: Request, res: Response, token: string): void {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const isHttps =
+    req.secure ||
+    (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto)
+      ?.split(',')[0]
+      ?.trim()
+      .toLowerCase() === 'https';
   const parts = [
     `vl_session=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'Max-Age=604800',
+    'SameSite=Lax',
   ];
-  if (isHttps) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    parts.push('SameSite=Lax');
-  }
+  if (isHttps) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
 function clearSessionCookie(req: Request, res: Response): void {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  const parts = ['vl_session=', 'Path=/', 'HttpOnly', 'Max-Age=0'];
-  if (isHttps) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    parts.push('SameSite=Lax');
-  }
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const isHttps =
+    req.secure ||
+    (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto)
+      ?.split(',')[0]
+      ?.trim()
+      .toLowerCase() === 'https';
+  const parts = ['vl_session=', 'Path=/', 'HttpOnly', 'Max-Age=0', 'SameSite=Lax'];
+  if (isHttps) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
@@ -64,11 +70,16 @@ function verifyCsrf(req: Request): boolean {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
   if (req.headers['x-requested-with'] === 'VotesLab') return true;
   const origin = req.headers.origin;
-  const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const host = (
+    (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) ||
+    req.headers.host ||
+    ''
+  ).split(',')[0].trim().toLowerCase();
   if (origin && host) {
     try {
       const originHost = new URL(origin).host;
-      return originHost === host;
+      return originHost.toLowerCase() === host;
     } catch {
       return false;
     }
@@ -272,6 +283,11 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
 
 export function createApiRouter(): express.Router {
   const router = express.Router();
+
+  router.get('/health', async (_req, res) => {
+    await db.execute('SELECT 1');
+    res.json({ status: 'ok', database: 'connected' });
+  });
 
   // ================= PUBLIC CONFIG & HOME =================
   router.get('/config', async (_req, res) => {

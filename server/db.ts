@@ -8,10 +8,18 @@ export const db: Client = createClient({
   authToken: dbAuthToken,
 });
 
-let initialized = false;
+let initialization: Promise<void> | undefined;
 
 export async function initDatabase(): Promise<void> {
-  if (initialized) return;
+  if (initialization) return initialization;
+  initialization = initializeDatabase().catch((error: unknown) => {
+    initialization = undefined;
+    throw error;
+  });
+  return initialization;
+}
+
+async function initializeDatabase(): Promise<void> {
   if (!process.env.TURSO_DATABASE_URL?.trim() || !dbAuthToken?.trim() || dbUrl.startsWith('file:')) {
     throw new Error(
       'Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de démarrer le serveur.',
@@ -26,7 +34,6 @@ export async function initDatabase(): Promise<void> {
   }
 
   await ensureDefaultPlans();
-  initialized = true;
 }
 
 async function ensureDefaultPlans(): Promise<void> {

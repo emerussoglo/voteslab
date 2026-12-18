@@ -13,6 +13,13 @@ export const TICKET_SIGNING_SECRET = process.env.TICKET_SIGNING_SECRET || derive
 export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || deriveServiceSecret('webhooks');
 export const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || '';
 
+export function assertRuntimeSecrets(): void {
+  const sessionSecret = process.env.SESSION_SECRET?.trim();
+  if (!sessionSecret || sessionSecret.length < 32) {
+    throw new Error('SESSION_SECRET must be configured with at least 32 characters.');
+  }
+}
+
 export interface CountryConfig {
   code: string;
   name: string;

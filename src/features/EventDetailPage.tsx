@@ -837,31 +837,40 @@ export const EventDetailPage: React.FC<{
 
           {tab === 'tickets' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-              <div className="events-grid">
-                {ticketTypes.map((tt) => (
-                  <div key={tt.id} className="vl-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 16 }}>
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                        <h3>{tt.name}</h3>
-                        <span className="pill-badge pill-neutral tabular-nums">{tt.remaining} restants</span>
+              {ticketTypes.length === 0 ? (
+                <div className="vl-card" style={{ padding: 32, textAlign: 'center' }}>
+                  <h3>Aucun billet disponible pour le moment</h3>
+                  <p className="text-soft" style={{ marginTop: 8 }}>
+                    La billetterie sera affichée dès que l’organisateur publiera des billets.
+                  </p>
+                </div>
+              ) : (
+                <div className="events-grid">
+                  {ticketTypes.map((tt) => (
+                    <div key={tt.id} className="vl-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 16 }}>
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                          <h3>{tt.name}</h3>
+                          <span className="pill-badge pill-neutral tabular-nums">{tt.remaining} restants</span>
+                        </div>
+                        <p className="text-soft" style={{ fontSize: '0.92rem' }}>{tt.description}</p>
                       </div>
-                      <p className="text-soft" style={{ fontSize: '0.92rem' }}>{tt.description}</p>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+                        <strong className="tabular-nums" style={{ fontSize: '1.25rem' }}>
+                          {formatMoney(tt.price, event.currency)}
+                        </strong>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => navigate(`/e/${event.slug}/billets`)}
+                        >
+                          Réserver
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-                      <strong className="tabular-nums" style={{ fontSize: '1.25rem' }}>
-                        {formatMoney(tt.price, event.currency)}
-                      </strong>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => navigate(`/e/${event.slug}/billets`)}
-                      >
-                        Réserver
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

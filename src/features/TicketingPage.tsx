@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, ApiError } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { DigitalTicketCard, type DigitalTicketData } from '../components/DigitalTicketCard';
 import { Icon } from '../components/Icons';
@@ -37,10 +37,31 @@ export const TicketingPage: React.FC<{
         const ops = config.countries.find((c) => c.code === res.event.country)?.operators;
         if (ops?.[0]) setPaymentMethod(ops[0].id);
       })
-      .catch((err) => setError((err as Error).message));
+      .catch((err) =>
+        setError(
+          err instanceof ApiError && err.status === 404
+            ? 'Cet événement ou sa billetterie n’est pas disponible.'
+            : 'Impossible de charger cette billetterie pour le moment. Réessayez plus tard.',
+        ),
+      );
   }, [slug, config.countries]);
 
   if (!data) {
+    if (error) {
+      return (
+        <section className="section section-mist" style={{ minHeight: '75vh' }}>
+          <div className="container">
+            <div className="vl-card" style={{ maxWidth: 560, margin: '0 auto', padding: 32, textAlign: 'center' }}>
+              <h2>Billetterie indisponible</h2>
+              <p className="text-soft" style={{ marginTop: 8 }}>{error}</p>
+              <button type="button" className="btn btn-primary" style={{ marginTop: 20 }} onClick={() => navigate('/evenements')}>
+                Voir les événements
+              </button>
+            </div>
+          </div>
+        </section>
+      );
+    }
     return <section className="section section-mist" style={{ minHeight: '75vh' }} />;
   }
 
@@ -54,6 +75,24 @@ export const TicketingPage: React.FC<{
   const selectedItems = ticketTypes
     .filter((tt) => (quantities[tt.id] || 0) > 0)
     .map((tt) => ({ ticketTypeId: tt.id, quantity: quantities[tt.id] }));
+
+  if (ticketTypes.length === 0) {
+    return (
+      <section className="section section-mist" style={{ minHeight: '80vh' }}>
+        <div className="container">
+          <div className="vl-card" style={{ maxWidth: 560, margin: '0 auto', padding: 32, textAlign: 'center' }}>
+            <h2>Aucun billet disponible pour le moment</h2>
+            <p className="text-soft" style={{ marginTop: 8 }}>
+              La billetterie de cet événement sera ouverte dès que des billets seront publiés.
+            </p>
+            <button type="button" className="btn btn-primary" style={{ marginTop: 20 }} onClick={() => navigate(`/e/${event.slug}`)}>
+              Retour à l’événement
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   const handleOrder = async (e: React.FormEvent) => {
     e.preventDefault();

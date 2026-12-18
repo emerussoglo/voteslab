@@ -249,7 +249,7 @@ export const HomePage: React.FC<{
         setData(response);
         setLoadError('');
       })
-      .catch((err) => setLoadError((err as Error).message));
+      .catch(() => setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.'));
   }, []);
 
   const liveEventsCount = data?.events.filter((e) => e.status === 'live').length || 0;
@@ -403,11 +403,17 @@ export const HomePage: React.FC<{
 
           {pagedEvents.length === 0 ? (
             <div className="vl-card" style={{ padding: 36, textAlign: 'center', maxWidth: 520, margin: '0 auto' }}>
-              <h3>{loadError ? 'Événements indisponibles' : 'Aucun événement trouvé'}</h3>
+              <h3>
+                {loadError
+                  ? 'Événements indisponibles'
+                  : filterType !== 'all' || filterCountry !== 'all'
+                    ? 'Aucun événement trouvé'
+                    : 'Aucun événement pour le moment'}
+              </h3>
               <p className="text-soft" style={{ marginTop: 6, marginBottom: 16 }}>
-                {loadError || 'Réinitialisez les filtres pour afficher les événements disponibles.'}
+                {loadError || 'Les événements à venir apparaîtront ici dès leur publication.'}
               </p>
-              {!loadError && (
+              {!loadError && (filterType !== 'all' || filterCountry !== 'all') && (
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"

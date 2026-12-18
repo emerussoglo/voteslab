@@ -5,7 +5,7 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
 ## Architecture & Choix techniques
 
 - **Framework** : Next.js 16 App Router avec TypeScript (`src/app`) sur le port `3000`.
-- **Backend & API** : Routeurs Express compatibles servis par le serveur Next.js personnalisé pendant la migration complète des 56 opérations API.
+- **Backend & API** : Routeur Express partagé entre le serveur local et la route API Next.js `src/pages/api/[...path].ts`, également exécutée sur Vercel.
 - **Base de données** : Turso / libSQL via `@libsql/client` pour les requêtes (`server/db.ts`) et Drizzle pour le schéma (`server/db/schema.ts`). Les plans requis sont initialisés sans créer de comptes ni d'événements de démonstration.
 - **Médias** : Cloudflare R2 est réservé au stockage des images et fichiers. Le flux d’envoi R2 n’est pas encore activé.
 - **Design System (CSS brut pur)** : Aucun Tailwind CSS. Les styles publics sont dans `src/app/global.css`; ceux des espaces Dashboard sont dans `src/app/layout.css`. Polices **Bricolage Grotesque** et **Plus Jakarta Sans**, palette (`#0A0C10`, `#FFFFFF`, `#F5F6F8`, `#2F5BFF`), boutons pilules et responsive mobile-first.
@@ -35,6 +35,12 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
    npm run build
    npm start
    ```
+
+## Déploiement sur Vercel
+
+- Utiliser le preset Next.js et définir `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` et `SESSION_SECRET` (au moins 32 caractères) dans les variables du projet, pour chaque environnement concerné (Preview et Production). Ne pas générer un nouveau secret de session à chaque déploiement.
+- Le schéma doit être poussé sur Turso avant le déploiement avec `npm run db:migrate`; le build Vercel ne modifie pas la base.
+- Après déploiement, vérifier `https://<domaine>/api/health`. Une réponse `{"status":"ok","database":"connected"}` confirme que l’API et Turso sont accessibles.
 
 ## Paiements Mobile Money & Webhooks
 

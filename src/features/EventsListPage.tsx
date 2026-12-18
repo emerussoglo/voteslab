@@ -33,9 +33,9 @@ export const EventsListPage: React.FC<{
         setLoadError('');
         setPage(1);
       })
-      .catch((err) => {
+      .catch(() => {
         setEvents([]);
-        setLoadError((err as Error).message);
+        setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.');
         setPage(1);
       });
   }, [type, country, status, sort, q]);
@@ -135,11 +135,20 @@ export const EventsListPage: React.FC<{
 
         {events.length === 0 ? (
           <div className="vl-card" style={{ padding: 36, textAlign: 'center' }}>
-            <h3>{loadError ? 'Événements indisponibles' : 'Aucun événement trouvé'}</h3>
+            <h3>
+              {loadError
+                ? 'Événements indisponibles'
+                : q || type !== 'all' || country !== 'all' || status !== 'all'
+                  ? 'Aucun événement trouvé'
+                  : 'Aucun événement pour le moment'}
+            </h3>
             <p className="text-soft" style={{ marginTop: 8, marginBottom: 18 }}>
-              {loadError || 'Modifiez votre recherche ou réinitialisez les filtres.'}
+              {loadError ||
+                (q || type !== 'all' || country !== 'all' || status !== 'all'
+                  ? 'Modifiez votre recherche ou réinitialisez les filtres.'
+                  : 'Les événements à venir apparaîtront ici dès leur publication.')}
             </p>
-            {!loadError && (
+            {!loadError && (q || type !== 'all' || country !== 'all' || status !== 'all') && (
               <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}>
                 Réinitialiser les filtres
               </button>

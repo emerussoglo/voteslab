@@ -11,12 +11,10 @@ const app = next({ dev, hostname: '0.0.0.0', port });
 const handle = app.getRequestHandler();
 
 async function bootstrap() {
+  const { assertRuntimeSecrets } = await import('./server/config.ts');
+  const { createApiServer } = await import('./server/api-server.ts');
   const { initDatabase } = await import('./server/db.ts');
-  const { createApiRouter } = await import('./server/routes.ts');
-  const sessionSecret = process.env.SESSION_SECRET?.trim();
-  if (!sessionSecret || sessionSecret.length < 32) {
-    throw new Error('SESSION_SECRET must be configured with at least 32 characters.');
-  }
+  assertRuntimeSecrets();
   await initDatabase();
   await app.prepare();
 
@@ -30,8 +28,7 @@ async function bootstrap() {
     nextMiddleware();
   });
 
-  server.use(express.json({ limit: '10mb' }));
-  server.use('/api', createApiRouter());
+  server.use(createApiServer());
   server.all('*', (req, res) => handle(req, res));
 
   server.listen(port, '0.0.0.0', () => {

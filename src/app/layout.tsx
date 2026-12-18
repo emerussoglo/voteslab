@@ -14,6 +14,11 @@ export const metadata: Metadata = {
     'VotesLab est une plateforme numérique dédiée à l’organisation de votes en ligne, de concours, d’élections et à la gestion de billetterie. Organisez vos événements, mobilisez votre communauté et gérez vos votes en toute simplicité.',
 
   applicationName: 'VotesLab',
+  icons: {
+    icon: '/img/loginvoteslab.jpeg',
+    shortcut: '/img/loginvoteslab.jpeg',
+    apple: '/img/loginvoteslab.jpeg',
+  },
 
   keywords: [
     'VotesLab',

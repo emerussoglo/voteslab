@@ -10,7 +10,7 @@ const INITIAL_CONFIG: AppConfig = {
   countries: [],
   legal: {
     company: `${DEFAULT_SITE_NAME} Afrique SAS`,
-    email: 'support@voteslab.africa',
+    email: 'contactvoteslab@gmail.com',
     phone: '+229 01 00 00 00 00',
     address: 'Cotonou, Bénin',
   },

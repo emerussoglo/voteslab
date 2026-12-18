@@ -147,10 +147,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                   handleNav('/');
                 }}
               >
-                <span className="vl-brand-mark" aria-hidden="true">
-                  V
-                </span>
-                <span>{config.siteName}</span>
+                <img className="vl-brand-logo" src="/img/logovoteslab.png" alt={config.siteName} />
               </a>
 
               <nav className="vl-nav-links" aria-label="Navigation principale">
@@ -342,8 +339,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span className="vl-brand">
-                <span className="vl-brand-mark">V</span>
-                <span>{config.siteName}</span>
+                <img className="vl-brand-logo" src="/img/logovoteslab.png" alt={config.siteName} />
               </span>
               <button
                 type="button"
@@ -427,8 +423,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 navigate('/');
               }}
             >
-              <span className="vl-brand-mark" style={{ backgroundColor: 'var(--accent)' }}>V</span>
-              <span>{config.siteName}</span>
+              <img className="vl-brand-logo vl-brand-logo-footer" src="/img/logovoteslab.png" alt={config.siteName} />
             </a>
 
             {/* Colonnes compactes de liens horizontales */}
@@ -475,49 +470,27 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 </span>
                 <div className="vl-footer-socials" role="group" aria-labelledby="footer-social-label">
                   <a
-                    href="https://www.linkedin.com"
+                    href="https://www.tiktok.com/@voteslab"
                     target="_blank"
                     rel="noopener noreferrer"
-                    aria-label="LinkedIn"
+                    aria-label="TikTok VotesLab"
                     className="vl-footer-social-btn"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77Z" />
+                      <path d="M19.6 7.2a5.7 5.7 0 0 1-3.5-1.2v8.1a6.1 6.1 0 1 1-6.1-6.1c.4 0 .8 0 1.2.1v3.4a2.8 2.8 0 1 0 1.8 2.6V2.5h3.4c.2 2 1.6 3.6 3.5 4v.7h-.3Z" />
                     </svg>
                   </a>
                   <a
-                    href="https://www.instagram.com"
+                    href="https://www.instagram.com/voteslab"
                     target="_blank"
                     rel="noopener noreferrer"
-                    aria-label="Instagram"
+                    aria-label="Instagram VotesLab"
                     className="vl-footer-social-btn"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
                       <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
                       <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-                    </svg>
-                  </a>
-                  <a
-                    href="https://x.com"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="X"
-                    className="vl-footer-social-btn"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                    </svg>
-                  </a>
-                  <a
-                    href="https://www.facebook.com"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label="Facebook"
-                    className="vl-footer-social-btn"
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4z" />
                     </svg>
                   </a>
                 </div>

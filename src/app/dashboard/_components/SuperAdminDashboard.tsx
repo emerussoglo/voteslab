@@ -114,10 +114,8 @@ export const SuperAdminDashboard: React.FC<{
       <aside className="dash-sidebar">
         <div className="dash-sidebar-scroll">
           <a href="/" className="dash-brand" onClick={(e) => { e.preventDefault(); navigate('/'); }}>
-            <span className="dash-brand-emblem" aria-hidden="true">
-              <Icon name="shield" size={16} />
-            </span>
-            <span>{config.siteName} Admin</span>
+            <img className="dash-brand-logo" src="/img/logovoteslab.png" alt={config.siteName} />
+            <span>Admin</span>
           </a>
 
           <div className="dash-nav-group-label">Administration</div>

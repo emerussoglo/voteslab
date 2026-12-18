@@ -147,25 +147,11 @@ export const AuthPage: React.FC<{
       <Reveal>
       <div className="vl-auth-card">
         <div style={{ textAlign: 'center', marginBottom: 26 }}>
-          <div
-            style={{
-              width: 52,
-              height: 52,
-              borderRadius: '50%',
-              backgroundColor: 'var(--ink)',
-              color: 'var(--paper)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontFamily: 'var(--font-display)',
-              fontWeight: 800,
-              fontSize: '1.35rem',
-              marginBottom: 14,
-              boxShadow: '0 8px 20px rgba(10, 12, 16, 0.14)',
-            }}
-          >
-            V
-          </div>
+          <img
+            src="/img/loginvoteslab.jpeg"
+            alt="VotesLab"
+            style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: '50%', marginBottom: 14 }}
+          />
 
           <h1 style={{ fontSize: '2rem', marginBottom: 8 }}>
             {mode === 'bootstrap'

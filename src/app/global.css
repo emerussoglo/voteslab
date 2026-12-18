@@ -571,6 +571,19 @@ textarea {
   font-weight: 800;
 }
 
+.vl-brand-logo {
+  display: block;
+  width: 154px;
+  height: 42px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.vl-brand-logo-footer {
+  width: 142px;
+  height: 40px;
+}
+
 .vl-nav-links {
   display: none;
   align-items: center;

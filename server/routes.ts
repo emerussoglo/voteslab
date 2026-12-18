@@ -295,12 +295,16 @@ export function createApiRouter(): express.Router {
     const countries = await getSetting('countries', DEFAULT_COUNTRIES);
     const legal = await getSetting('legal_texts', {
       company: `${siteName} Afrique SAS`,
-      email: 'support@voteslab.africa',
+      email: 'contactvoteslab@gmail.com',
       phone: '+229 01 00 00 00 00',
       address: 'Cotonou, Bénin',
     });
     // NEVER expose plans or commissions here
-    res.json({ siteName, countries: countries.filter((c) => c.active), legal });
+    res.json({
+      siteName,
+      countries: countries.filter((c) => c.active),
+      legal: { ...legal, email: 'contactvoteslab@gmail.com' },
+    });
   });
 
   async function enrichPublicEvents(rows: Record<string, unknown>[]) {
@@ -1354,7 +1358,7 @@ export function createApiRouter(): express.Router {
       return;
     }
     await db.execute({
-      sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, 'support@voteslab.africa', 'email', 'contact_support', ?, 'received', ?)`,
+      sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, 'contactvoteslab@gmail.com', 'email', 'contact_support', ?, 'received', ?)`,
       args: [generateId('ntf'), JSON.stringify({ name, email, phone, message }), new Date().toISOString()],
     });
     res.json({ ok: true });

@@ -712,14 +712,7 @@ export const OrganizerDashboard: React.FC<{
             navigate('/');
           }}
         >
-          <span className="dash-brand-emblem" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 12l2 2 4-4" />
-              <path d="M5 7c0-1.1.9-2 2-2h10a2 2 0 0 1 2 2v12H5V7Z" />
-              <path d="M22 19H2" />
-            </svg>
-          </span>
-          <span>{config.siteName}</span>
+          <img className="dash-brand-logo" src="/img/logovoteslab.png" alt={config.siteName} />
         </a>
 
         <nav className="dash-nav-list" aria-label="Services principaux">
@@ -889,14 +882,7 @@ export const OrganizerDashboard: React.FC<{
                 navigate('/');
               }}
             >
-              <span className="dash-brand-emblem" style={{ width: 26, height: 26, borderRadius: 7 }} aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 12l2 2 4-4" />
-                  <path d="M5 7c0-1.1.9-2 2-2h10a2 2 0 0 1 2 2v12H5V7Z" />
-                  <path d="M22 19H2" />
-                </svg>
-              </span>
-              <span>{config.siteName}</span>
+              <img className="dash-brand-logo dash-brand-logo-header" src="/img/logovoteslab.png" alt={config.siteName} />
             </a>
           </div>
 

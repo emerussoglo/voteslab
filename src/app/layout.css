@@ -82,6 +82,19 @@
   box-shadow: 0 4px 12px rgba(138, 76, 243, 0.28);
 }
 
+.dash-brand-logo {
+  display: block;
+  width: 142px;
+  height: 38px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.dash-brand-logo-header {
+  width: 112px;
+  height: 30px;
+}
+
 .dash-nav-group-label {
   font-size: 0.72rem;
   font-weight: 700;

@@ -252,6 +252,22 @@
   flex-direction: column;
 }
 
+@media (max-width: 1023px) {
+  .dash-shell {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .dash-workspace {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 @media (min-width: 1024px) {
   .dash-workspace {
     height: 100vh;
@@ -586,7 +602,7 @@
   flex: 1;
   min-width: 0;
   max-width: 100%;
-  padding: 6px 14px 88px;
+  padding: 6px 14px calc(88px + env(safe-area-inset-bottom, 0px));
   max-width: 1260px;
   width: 100%;
   margin: 0 auto;
@@ -1090,9 +1106,10 @@
 /* Mobile Drawer & Bottom Tab Bar */
 .dash-mobile-bar {
   position: fixed;
-  bottom: env(safe-area-inset-bottom, 0px);
+  bottom: 0;
   left: 0;
   right: 0;
+  width: 100%;
   z-index: 60;
   background-color: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(12px);
@@ -1102,7 +1119,7 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
-  padding: 7px 6px 8px;
+  padding: 7px 6px calc(8px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 -10px 30px rgba(10, 12, 16, 0.08);
 }
 

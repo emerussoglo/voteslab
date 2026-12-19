@@ -39,6 +39,7 @@ export function usePublicRuntime() {
     (path: string) => {
       router.push(path);
       window.scrollTo({ top: 0, behavior: 'auto' });
+      document.querySelector<HTMLElement>('.dash-workspace')?.scrollTo({ top: 0, behavior: 'auto' });
     },
     [router],
   );

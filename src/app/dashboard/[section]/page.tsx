@@ -2,7 +2,6 @@
 
 import { use } from 'react';
 import { notFound } from 'next/navigation';
-import { Reveal } from '@/components/UiHelpers';
 import { usePublicRuntime } from '@/hooks/usePublicRuntime';
 import { apiFetch } from '@/lib/api';
 import { DASHBOARD_SECTION_TABS, OrganizerDashboard } from '../_components/OrganizerDashboard';
@@ -18,14 +17,12 @@ export default function DashboardSectionPage({ params }: { params: Promise<{ sec
   };
 
   return (
-    <Reveal>
-      <OrganizerDashboard
-        config={runtime.config}
-        userRole="organizer"
-        initialTab={initialTab}
-        navigate={runtime.navigate}
-        onLogout={onLogout}
-      />
-    </Reveal>
+    <OrganizerDashboard
+      config={runtime.config}
+      userRole="organizer"
+      initialTab={initialTab}
+      navigate={runtime.navigate}
+      onLogout={onLogout}
+    />
   );
 }

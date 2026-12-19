@@ -1,16 +1,351 @@
 {
   "planHash": "d08cece5ece0173d1f4efa89ba798367aa1a73e935e2db3f41a03497230d3375",
   "phase": "standalone",
-  "recordedAtUtc": "2026-12-19T00:15:08.3206559Z",
+  "recordedAtUtc": "2026-12-19T00:19:33.7425658Z",
   "retryCount": 1,
   "resetBaseline": false,
-  "complete": false,
-  "runningStep": "initializing",
+  "complete": true,
   "result": {
-    "setupSucceeded": false,
-    "setupDurationMs": 0,
+    "setupSucceeded": true,
+    "setupDurationMs": 145838,
     "setupFailureOutput": null,
-    "assertions": [],
-    "executions": []
+    "assertions": [
+      {
+        "name": "typescript-typecheck",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E voteslabs-next@0.0.0 lint\r\n\u003E tsc --noEmit\r\n\r\n",
+        "durationMs": 13101
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E voteslabs-next@0.0.0 test\r\n\u003E node --import tsx --test src/lib/api.test.ts\r\n\r\nTAP version 13\r\n# Subtest: apiFetch\r\n    # Subtest: sends same-origin credentials and returns a successful JSON response\r\n    ok 1 - sends same-origin credentials and returns a successful JSON response\r\n      ---\r\n      duration_ms: 83.8959\r\n      type: \u0027test\u0027\r\n      ...\r\n    # Subtest: surfaces the API error message for failed responses\r\n    ok 2 - surfaces the API error message for failed responses\r\n      ---\r\n      duration_ms: 4.3298\r\n      type: \u0027test\u0027\r\n      ...\r\n    # Subtest: preserves a 404 response status for shared not-found handling\r\n    ok 3 - preserves a 404 response status for shared not-found handling\r\n      ---\r\n      duration_ms: 1.4825\r\n      type: \u0027test\u0027\r\n      ...\r\n    1..3\r\nok 1 - apiFetch\r\n  ---\r\n  duration_ms: 92.278\r\n  type: \u0027suite\u0027\r\n  ...\r\n1..1\r\n# tests 3\r\n# suites 1\r\n# pass 3\r\n# fail 0\r\n# cancelled 0\r\n# skipped 0\r\n# todo 0\r\n# duration_ms 1148.7988\r\n",
+        "durationMs": 4819,
+        "testResults": {
+          "testFramework": "unknown",
+          "runnerDetectedFrom": "none",
+          "testsTotal": 0,
+          "testsPassed": 0,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": true
+        }
+      },
+      {
+        "name": "next-production-build",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E voteslabs-next@0.0.0 build\r\n\u003E next build\r\n\r\n\u25B2 Next.js 16.5.2 (Turbopack)\r\n- Environments: .env.local\r\n\u2713 Running next.config.ts took 299ms\r\n\r\n  Creating an optimized production build ...\r\n\u2713 Compiled successfully in 33.8s\r\n  Running TypeScript ...\r\n  Finished TypeScript in 9.1s ...\r\n  Collecting page data using 3 workers ...\r\n  Generating static pages using 3 workers (0/19) ...\r\n  Generating static pages using 3 workers (4/19) \r\n  Generating static pages using 3 workers (9/19) \r\n  Generating static pages using 3 workers (14/19) \r\n\u2713 Generating static pages using 3 workers (19/19) in 1433ms\r\n  Finalizing page optimization ...\r\n\r\nRoute (app)\r\n\u250C \u25CB /\r\n\u251C \u25CB /_not-found\r\n\u251C \u0192 /billet/[code]\r\n\u251C \u25CB /conditions\r\n\u251C \u25CB /confidentialite\r\n\u251C \u25CB /connexion\r\n\u251C \u25CB /contact\r\n\u251C \u25CB /couverture\r\n\u251C \u0192 /dashboard\r\n\u251C \u0192 /dashboard/[section]\r\n\u251C \u0192 /dashboard/admin\r\n\u251C \u0192 /dashboard/creer\r\n\u251C \u0192 /e/[slug]\r\n\u251C \u0192 /e/[slug]/billets\r\n\u251C \u0192 /e/[slug]/c/[candidateSlug]\r\n\u251C \u25CB /entreprise\r\n\u251C \u0192 /evenements\r\n\u251C \u25CB /faq\r\n\u251C \u25CB /inscription\r\n\u251C \u25CB /mentions-legales\r\n\u251C \u25CB /nominee\r\n\u251C \u0192 /organisateur/[id]\r\n\u2514 \u0192 /verifier\r\n\r\nRoute (pages)\r\n\u2500 \u0192 /api/[...path]\r\n\r\n\u0192 Proxy (Middleware)\r\n\r\n\u25CB  (Static)   prerendered as static content\r\n\u0192  (Dynamic)  server-rendered on demand\r\n\r\n",
+        "durationMs": 55334
+      },
+      {
+        "name": "public-home-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "server exited before responding (exit=1)\n--- server output ---\n\r\n\u003E voteslabs-next@0.0.0 dev\r\n\u003E tsx server.ts\r\n\r\n\u25C7 injected env (7) from .env.local // tip: \u25C8 secrets for agents [www.dotenvx.com]\r\n\u25C7 injected env (0) from .env // tip: \u2301 auth for agents [www.vestauth.com]\r\nFailed to start VotesLab Next.js server: Error: Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de d\u00E9marrer le serveur.\r\n    at initializeDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:24:11)\r\n    at initDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:15:20)\r\n    at bootstrap (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server.ts:18:9)\r\n",
+        "durationMs": 5704
+      },
+      {
+        "name": "organizer-dashboard-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "server exited before responding (exit=1)\n--- server output ---\n\r\n\u003E voteslabs-next@0.0.0 dev\r\n\u003E tsx server.ts\r\n\r\n\u25C7 injected env (7) from .env.local // tip: \u2318 override existing { override: true }\r\n\u25C7 injected env (0) from .env // tip: \u2318 suppress logs { quiet: true }\r\nFailed to start VotesLab Next.js server: Error: Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de d\u00E9marrer le serveur.\r\n    at initializeDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:24:11)\r\n    at initDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:15:20)\r\n    at bootstrap (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server.ts:18:9)\r\n",
+        "durationMs": 9414
+      },
+      {
+        "name": "super-admin-dashboard-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "server exited before responding (exit=1)\n--- server output ---\n\r\n\u003E voteslabs-next@0.0.0 dev\r\n\u003E tsx server.ts\r\n\r\n\u25C7 injected env (7) from .env.local // tip: \u2318 override existing { override: true }\r\n\u25C7 injected env (0) from .env // tip: \u2318 enable debugging { debug: true }\r\nFailed to start VotesLab Next.js server: Error: Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de d\u00E9marrer le serveur.\r\n    at initializeDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:24:11)\r\n    at initDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:15:20)\r\n    at bootstrap (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server.ts:18:9)\r\n",
+        "durationMs": 9716
+      },
+      {
+        "name": "event-ticket-route",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "server exited before responding (exit=1)\n--- server output ---\n\r\n\u003E voteslabs-next@0.0.0 dev\r\n\u003E tsx server.ts\r\n\r\n\u25C7 injected env (7) from .env.local // tip: \u2318 suppress logs { quiet: true }\r\n\u25C7 injected env (0) from .env // tip: \u25C8 encrypted .env [www.dotenvx.com]\r\nFailed to start VotesLab Next.js server: Error: Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de d\u00E9marrer le serveur.\r\n    at initializeDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:24:11)\r\n    at initDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:15:20)\r\n    at bootstrap (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server.ts:18:9)\r\n",
+        "durationMs": 5200
+      },
+      {
+        "name": "public-config-api",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "server exited before responding (exit=1)\n--- server output ---\n\r\n\u003E voteslabs-next@0.0.0 dev\r\n\u003E tsx server.ts\r\n\r\n\u25C7 injected env (7) from .env.local // tip: \u2318 suppress logs { quiet: true }\r\n\u25C7 injected env (0) from .env // tip: \u25C8 secrets for agents [www.dotenvx.com]\r\nFailed to start VotesLab Next.js server: Error: Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de d\u00E9marrer le serveur.\r\n    at initializeDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:24:11)\r\n    at initDatabase (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server\\db.ts:15:20)\r\n    at bootstrap (C:\\Users\\hp\\Documents\\PROJETS\\voteslabs\\server.ts:18:9)\r\n",
+        "durationMs": 5032
+      }
+    ],
+    "executions": [
+      {
+        "source": "setup[0]",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "ci"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 130676,
+          "Completed": true,
+          "ProcessesObserved": 17,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "typescript-typecheck",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "lint"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 132980,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "test"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 132248,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "next-production-build",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "build"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 131432,
+          "Completed": true,
+          "ProcessesObserved": 15,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "public-home-route",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "dev"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {
+          "PORT": "3178",
+          "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 133100,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "organizer-dashboard-route",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "dev"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {
+          "PORT": "3178",
+          "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 132580,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "super-admin-dashboard-route",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "dev"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {
+          "PORT": "3178",
+          "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 131588,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "event-ticket-route",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "dev"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {
+          "PORT": "3178",
+          "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 132268,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      },
+      {
+        "source": "public-config-api",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "dev"
+        ],
+        "cwd": "C:\\Users\\hp\\Documents\\PROJETS\\voteslabs",
+        "env": {
+          "PORT": "3178",
+          "TURSO_DATABASE_URL": "file:.tsupgrader/runtime-validation/eval.db"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v22.15.1",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "10.9.2",
+        "cleanup": {
+          "RootProcessId": 133692,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 0,
+          "Failure": null
+        }
+      }
+    ]
   }
 }

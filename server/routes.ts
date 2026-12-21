@@ -3218,6 +3218,40 @@ export function createApiRouter(): express.Router {
     res.json({ count: Number(result.rows[0]?.count ?? 0) });
   });
 
+  router.get('/admin/kyc/:id/documents/:type', requireSuperAdmin, async (req, res) => {
+    const requestId = sanitizeText(req.params.id, 100);
+    const documentColumns: Record<string, string> = {
+      recto: 'recto_key',
+      verso: 'verso_key',
+      selfie: 'selfie_key',
+      proof: 'proof_key',
+    };
+    const column = documentColumns[sanitizeText(req.params.type, 20)];
+    if (!column) {
+      res.status(404).json({ error: 'Document KYC introuvable.' });
+      return;
+    }
+
+    const result = await db.execute({
+      sql: `SELECT ${column} AS object_key FROM kyc_requests WHERE id = ?`,
+      args: [requestId],
+    });
+    const key = result.rows[0]?.object_key;
+    if (!key) {
+      res.status(404).json({ error: 'Document KYC introuvable.' });
+      return;
+    }
+
+    try {
+      const signedUrl = await signPrivateR2Object(String(key));
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.redirect(302, signedUrl);
+    } catch (error) {
+      console.error('Failed to prepare private KYC document:', error);
+      res.status(502).json({ error: 'Impossible de charger ce document KYC. Réessayez plus tard.' });
+    }
+  });
+
   router.get('/admin/kyc/:id', requireSuperAdmin, async (req, res) => {
     const requestId = sanitizeText(req.params.id, 100);
     const result = await db.execute({
@@ -3245,10 +3279,17 @@ export function createApiRouter(): express.Router {
       const documents = await Promise.all(
         documentEntries
           .filter((entry): entry is (typeof documentEntries)[number] & { 2: string } => Boolean(entry[2]))
-          .map(async ([type, label, key]) => ({
+          .map(([type, label, key]) => ({
             type,
             label,
-            url: await signPrivateR2Object(String(key)),
+            contentType: /\.pdf$/i.test(String(key))
+              ? 'application/pdf'
+              : /\.png$/i.test(String(key))
+                ? 'image/png'
+                : /\.webp$/i.test(String(key))
+                  ? 'image/webp'
+                  : 'image/jpeg',
+            url: `/api/admin/kyc/${encodeURIComponent(requestId)}/documents/${type}`,
           })),
       );
       const {

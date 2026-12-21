@@ -3,19 +3,22 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import React, { useCallback, useEffect, useState } from 'react';
+import { Icon, type IconName } from '../../components/Icons';
 import { apiFetch } from '../../lib/api';
 
-const links = [
-  { href: '/admin', label: 'Accueil' },
-  { href: '/admin/kyc', label: 'KYC' },
-  { href: '/admin/utilisateurs', label: 'Utilisateurs' },
-  { href: '/admin/evenements', label: 'Événements' },
+const links: { href: string; label: string; icon: IconName }[] = [
+  { href: '/admin', label: 'Accueil', icon: 'home' },
+  { href: '/admin/kyc', label: 'KYC', icon: 'idCard' },
+  { href: '/admin/utilisateurs', label: 'Utilisateurs', icon: 'users' },
+  { href: '/admin/evenements', label: 'Événements', icon: 'calendar' },
 ];
 
 export function AdminNavigation() {
   const pathname = usePathname();
   const [pendingKyc, setPendingKyc] = useState<number>();
   const [refreshError, setRefreshError] = useState('');
+  const [logoutError, setLogoutError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const loadPendingKyc = useCallback(async () => {
     try {
@@ -33,30 +36,62 @@ export function AdminNavigation() {
     return () => window.clearInterval(timer);
   }, [loadPendingKyc, pathname]);
 
+  const logout = async () => {
+    setLoggingOut(true);
+    setLogoutError('');
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+      window.location.assign('/connexion');
+    } catch (error) {
+      setLogoutError((error as Error).message);
+      setLoggingOut(false);
+    }
+  };
+
+  const renderLinks = () => links.map(({ href, label, icon }) => {
+    const active = pathname === href || (href !== '/admin' && Boolean(pathname?.startsWith(`${href}/`)));
+    return (
+      <Link
+        key={href}
+        className={`admin-nav-link${active ? ' is-active' : ''}`}
+        href={href}
+        aria-current={active ? 'page' : undefined}
+      >
+        <span className="admin-nav-link-icon"><Icon name={icon} size={18} /></span>
+        <span>{label}</span>
+        {href === '/admin/kyc' && (pendingKyc ?? 0) > 0 && (
+          <span className="admin-nav-badge" aria-label={`${pendingKyc} demande(s) KYC en attente`}>
+            {pendingKyc}
+          </span>
+        )}
+      </Link>
+    );
+  });
+
   return (
-    <header className="admin-shell-header">
-      <Link className="admin-brand" href="/admin">VotesLab <span>Administration</span></Link>
-      <nav className="admin-nav" aria-label="Administration">
-        {links.map(({ href, label }) => {
-          const active = pathname === href || (href !== '/admin' && Boolean(pathname?.startsWith(`${href}/`)));
-          return (
-            <Link
-              key={href}
-              className={active ? 'is-active' : ''}
-              href={href}
-              aria-current={active ? 'page' : undefined}
-            >
-              {label}
-              {href === '/admin/kyc' && (pendingKyc ?? 0) > 0 && (
-                <span className="admin-nav-badge" aria-label={`${pendingKyc} demande(s) KYC en attente`}>
-                  {pendingKyc}
-                </span>
-              )}
-            </Link>
-          );
-        })}
+    <>
+      <aside className="admin-sidebar">
+        <Link className="admin-brand" href="/admin">
+          <span className="admin-brand-emblem"><Icon name="lock" size={17} /></span>
+          <span>VotesLab<small>Administration</small></span>
+        </Link>
+        <nav className="admin-nav" aria-label="Administration">
+          <p className="admin-nav-heading">Menu principal</p>
+          {renderLinks()}
+        </nav>
+        <div className="admin-sidebar-footer">
+          <button type="button" className="admin-logout" onClick={() => void logout()} disabled={loggingOut}>
+            <Icon name="logout" size={17} />
+            <span>{loggingOut ? 'Déconnexion…' : 'Déconnexion'}</span>
+          </button>
+          {(logoutError || refreshError) && (
+            <span className="admin-nav-error" role="status">{logoutError || refreshError}</span>
+          )}
+        </div>
+      </aside>
+      <nav className="admin-mobile-nav" aria-label="Navigation admin mobile">
+        {renderLinks()}
       </nav>
-      {refreshError && <span className="admin-nav-error" role="status">{refreshError}</span>}
-    </header>
+    </>
   );
 }

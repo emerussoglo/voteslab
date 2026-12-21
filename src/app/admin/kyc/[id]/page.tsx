@@ -16,7 +16,7 @@ interface KycDetails {
   requested_at: string;
   decided_at: string | null;
 }
-interface KycDocument { type: string; label: string; url: string }
+interface KycDocument { type: string; label: string; contentType: string; url: string }
 
 const dateText = (value: string) =>
   new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
@@ -90,12 +90,31 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
               <div><dt>Demandée le</dt><dd>{dateText(request.requested_at)}</dd></div>
               {request.decided_at && <div><dt>Décision le</dt><dd>{dateText(request.decided_at)}</dd></div>}
             </dl>
-            <h2 className="admin-subheading">Documents (liens temporaires de 5 minutes)</h2>
+            <h2 className="admin-subheading">Documents sécurisés</h2>
             <div className="admin-documents">
               {documents.map((document) => (
-                <a key={document.type} href={document.url} target="_blank" rel="noreferrer">
-                  {document.label} <span>Ouvrir le document ↗</span>
-                </a>
+                <article className="admin-document-card" key={document.type}>
+                  <strong>{document.label}</strong>
+                  {document.contentType.startsWith('image/') ? (
+                    <a
+                      className="admin-document-preview"
+                      href={document.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Ouvrir ${document.label}`}
+                    >
+                      <img src={document.url} alt={`${document.label} fourni`} loading="lazy" />
+                    </a>
+                  ) : (
+                    <div className="admin-document-file" aria-label="Document PDF">
+                      <span>PDF</span>
+                      <span>Pièce PDF privée</span>
+                    </div>
+                  )}
+                  <a className="admin-document-open" href={document.url} target="_blank" rel="noreferrer">
+                    Ouvrir le document <span>↗</span>
+                  </a>
+                </article>
               ))}
               {documents.length === 0 && <p className="admin-muted">Aucun document disponible.</p>}
             </div>

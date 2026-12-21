@@ -190,6 +190,23 @@ async function organizationHasApprovedKyc(orgId: string): Promise<boolean> {
   return result.rows[0]?.kyc_status === 'verified';
 }
 
+async function eventEditBlockReason(eventId: string, lockAfterPaidVotes = false): Promise<string | null> {
+  const result = await db.execute({
+    sql: `SELECT e.status,
+                 (SELECT COUNT(*) FROM votes v
+                  WHERE v.event_id = e.id AND v.source = 'paid' AND v.cancelled = 0) AS paid_votes
+          FROM events e WHERE e.id = ?`,
+    args: [eventId],
+  });
+  const event = result.rows[0];
+  if (!event) return 'Événement introuvable.';
+  if (event.status === 'pending') return 'Cet événement est en attente de validation et ne peut plus être modifié.';
+  if (lockAfterPaidVotes && Number(event.paid_votes) > 0) {
+    return 'Les candidats ne peuvent plus être modifiés après le premier vote payé.';
+  }
+  return null;
+}
+
 async function logAudit(actor: string, action: string, target: string, details: Record<string, unknown> = {}) {
   await db.execute({
     sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -231,6 +248,67 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
     return { ok: true, status: 'failed' };
   }
 
+  const eventRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [order.event_id] });
+  const event = eventRes.rows[0];
+  if (!event) return { ok: false, reason: 'event_not_found' };
+  const now = Date.now();
+  const meta = JSON.parse((order.metadata_json as string) || '{}');
+  if (
+    order.type === 'vote' &&
+    (!['live', 'upcoming'].includes(String(event.status)) ||
+      now < new Date(String(event.starts_at)).getTime() ||
+      now >= new Date(String(event.ends_at)).getTime() ||
+      !Number.isInteger(Number(meta.quantity)) ||
+      Number(meta.quantity) < 1 ||
+      !meta.candidateId)
+  ) {
+    await db.execute({
+      sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
+      args: [orderId],
+    });
+    return { ok: false, status: 'failed', reason: 'voting_closed' };
+  }
+  if (order.type === 'vote') {
+    const candidateRes = await db.execute({
+      sql: `SELECT id FROM candidates WHERE id = ? AND event_id = ? AND active = 1`,
+      args: [meta.candidateId, order.event_id],
+    });
+    if (!candidateRes.rows[0]) {
+      await db.execute({ sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`, args: [orderId] });
+      return { ok: false, status: 'failed', reason: 'candidate_unavailable' };
+    }
+  }
+  if (order.type === 'ticket') {
+    const items = Array.isArray(meta.items) ? meta.items as { ticketTypeId: string; quantity: number }[] : [];
+    let ticketsUnavailable =
+      items.length === 0 ||
+      !['live', 'upcoming'].includes(String(event.status)) ||
+      now >= new Date(String(event.ends_at)).getTime();
+    for (const item of items) {
+      const typeRes = await db.execute({
+        sql: `SELECT stock, sold_count, sales_start, sales_end FROM ticket_types WHERE id = ? AND event_id = ?`,
+        args: [item.ticketTypeId, order.event_id],
+      });
+      const ticketType = typeRes.rows[0];
+      const quantity = Number(item.quantity);
+      if (
+        !ticketType ||
+        !Number.isInteger(quantity) ||
+        quantity < 1 ||
+        quantity > Number(ticketType.stock) - Number(ticketType.sold_count) ||
+        (ticketType.sales_start && now < new Date(String(ticketType.sales_start)).getTime()) ||
+        (ticketType.sales_end && now >= new Date(String(ticketType.sales_end)).getTime())
+      ) {
+        ticketsUnavailable = true;
+        break;
+      }
+    }
+    if (ticketsUnavailable) {
+      await db.execute({ sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`, args: [orderId] });
+      return { ok: false, status: 'failed', reason: 'tickets_unavailable' };
+    }
+  }
+
   // Atomically transition pending/failed -> paid so concurrent webhooks cannot double-credit
   const updateRes = await db.execute({
     sql: `UPDATE orders SET status = 'paid', paid_at = ? WHERE id = ? AND status IN ('pending', 'failed')`,
@@ -240,11 +318,6 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
     return { ok: true, idempotent: true, status: 'paid' };
   }
 
-  const eventRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [order.event_id] });
-  const event = eventRes.rows[0];
-  if (!event) return { ok: false, reason: 'event_not_found' };
-
-  const meta = JSON.parse((order.metadata_json as string) || '{}');
   const gross = Number(order.amount);
 
   const paymentFee = Math.round(gross * 0.025); // 2.5% Mobile Money aggregator fee
@@ -975,10 +1048,14 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ? AND status = 'live'`, args: [eventId] });
+    const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ? AND status IN ('live', 'upcoming')`, args: [eventId] });
     const ev = evRes.rows[0];
     if (!ev) {
       res.status(400).json({ error: 'Les votes sont fermés pour cet événement.' });
+      return;
+    }
+    if (Date.now() < new Date(String(ev.starts_at)).getTime() || Date.now() >= new Date(String(ev.ends_at)).getTime()) {
+      res.status(400).json({ error: 'Les votes ne sont pas ouverts à cette date.' });
       return;
     }
     const setRes = await db.execute({ sql: `SELECT allow_daily_free_vote FROM event_settings WHERE event_id = ?`, args: [eventId] });
@@ -1032,7 +1109,18 @@ export function createApiRouter(): express.Router {
 
     const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
     const ev = evRes.rows[0];
-    if (!ev || (ev.status !== 'live' && !(type === 'ticket' && ev.status === 'upcoming'))) {
+    const validEventType =
+      (type === 'vote' && ['vote', 'both'].includes(String(ev?.type))) ||
+      (type === 'ticket' && ['ticket', 'both'].includes(String(ev?.type)));
+    if (
+      !ev ||
+      !validEventType ||
+      !['live', 'upcoming'].includes(String(ev.status)) ||
+      (type === 'ticket' && Date.now() >= new Date(String(ev.ends_at)).getTime()) ||
+      (type === 'vote' &&
+        (Date.now() < new Date(String(ev.starts_at)).getTime() ||
+          Date.now() >= new Date(String(ev.ends_at)).getTime()))
+    ) {
       res.status(400).json({ error: "Cet événement n'accepte pas de paiements actuellement." });
       return;
     }
@@ -1060,7 +1148,12 @@ export function createApiRouter(): express.Router {
         res.status(400).json({ error: 'Ce vote est exclusivement gratuit.' });
         return;
       }
-      const qty = Math.max(1, Math.min(5000, Math.floor(Number(quantity || 1))));
+      const requestedQuantity = Number(quantity ?? 1);
+      if (!Number.isInteger(requestedQuantity) || requestedQuantity < 1 || requestedQuantity > 5000) {
+        res.status(400).json({ error: 'La quantité de votes demandée est invalide.' });
+        return;
+      }
+      const qty = requestedQuantity;
       const candRes = await db.execute({
         sql: `SELECT id, name FROM candidates WHERE id = ? AND event_id = ? AND active = 1`,
         args: [candidateId, eventId],
@@ -1101,8 +1194,21 @@ export function createApiRouter(): express.Router {
           res.status(404).json({ error: 'Catégorie de billet introuvable.' });
           return;
         }
+        const now = Date.now();
+        if (
+          (tt.sales_start && now < new Date(String(tt.sales_start)).getTime()) ||
+          (tt.sales_end && now >= new Date(String(tt.sales_end)).getTime())
+        ) {
+          res.status(400).json({ error: `La vente de billets « ${tt.name} » n'est pas ouverte.` });
+          return;
+        }
         const maxPerOrder = Math.max(1, Number(tt.max_per_order ?? 10));
-        const qty = Math.max(0, Math.min(maxPerOrder, Math.floor(Number(it.quantity || 0))));
+        const requestedQuantity = Number(it.quantity ?? 0);
+        if (!Number.isInteger(requestedQuantity) || requestedQuantity < 0 || requestedQuantity > maxPerOrder) {
+          res.status(400).json({ error: `La quantité demandée pour « ${tt.name} » est invalide.` });
+          return;
+        }
+        const qty = requestedQuantity;
         if (qty <= 0) continue;
         const remaining = Number(tt.stock) - Number(tt.sold_count);
         if (qty > remaining) {
@@ -1879,8 +1985,17 @@ export function createApiRouter(): express.Router {
 
     const body = req.body || {};
     const submittedCandidates = Array.isArray(body.candidates) ? body.candidates : [];
-    if (body.publishNow && req.session?.role !== 'super_admin' && !(await organizationHasApprovedKyc(orgId))) {
-      res.status(403).json({ error: 'Votre identité doit être approuvée avant de publier un événement. Vous pouvez toujours enregistrer un brouillon.' });
+    const submitForReview = Boolean(body.submitForReview);
+    if (body.publishNow && req.session?.role !== 'super_admin') {
+      res.status(403).json({ error: 'La publication directe est réservée à l’administration.' });
+      return;
+    }
+    if (
+      (body.publishNow || submitForReview) &&
+      req.session?.role !== 'super_admin' &&
+      !(await organizationHasApprovedKyc(orgId))
+    ) {
+      res.status(403).json({ error: 'Votre identité doit être approuvée avant de soumettre un événement. Vous pouvez toujours enregistrer un brouillon.' });
       return;
     }
     const title = sanitizeText(body.title, 160);
@@ -1912,12 +2027,18 @@ export function createApiRouter(): express.Router {
     }
 
     const nowIso = new Date().toISOString();
-    const startsAt = body.startsAt ? new Date(String(body.startsAt)).toISOString() : nowIso;
-    const endsAt = body.endsAt ? new Date(String(body.endsAt)).toISOString() : new Date(Date.now() + 14 * 86400_000).toISOString();
-    if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+    const startDate = body.startsAt ? new Date(String(body.startsAt)) : new Date(nowIso);
+    const endDate = body.endsAt ? new Date(String(body.endsAt)) : new Date(Date.now() + 14 * 86400_000);
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      Number.isNaN(endDate.getTime()) ||
+      endDate.getTime() <= startDate.getTime()
+    ) {
       res.status(400).json({ error: 'La date de fin doit être postérieure à la date de début.' });
       return;
     }
+    const startsAt = startDate.toISOString();
+    const endsAt = endDate.toISOString();
 
     const baseSlug = sanitizeText(body.slug || title, 100)
       .toLowerCase()
@@ -1931,8 +2052,30 @@ export function createApiRouter(): express.Router {
     const evType = ['vote', 'ticket', 'both'].includes(body.type) ? body.type : 'both';
     const voteMode = ['free', 'paid', 'mixed'].includes(body.voteMode) ? body.voteMode : 'paid';
     const visibility = body.visibility === 'unlisted' ? 'unlisted' : 'public';
-    const status = body.publishNow ? 'live' : body.submitForReview ? 'pending' : 'draft';
-    const votePrice = voteMode === 'free' ? 0 : Math.max(0, Number(body.votePrice ?? 100));
+    const status = body.publishNow ? 'live' : submitForReview ? 'pending' : 'draft';
+    const requestedVotePrice = Number(body.votePrice ?? 100);
+    if (!Number.isFinite(requestedVotePrice) || requestedVotePrice < 0 || (voteMode !== 'free' && requestedVotePrice < 50)) {
+      res.status(400).json({ error: 'Le prix du vote doit être un montant valide supérieur ou égal à 50.' });
+      return;
+    }
+    if (submitForReview && (evType === 'vote' || evType === 'both') && submittedCandidates.length < 2) {
+      res.status(400).json({ error: 'Ajoutez au moins deux candidats avant de soumettre le vote.' });
+      return;
+    }
+    const ticketTypes = Array.isArray(body.ticketTypes) ? body.ticketTypes : [];
+    if (submitForReview && (evType === 'ticket' || evType === 'both') && ticketTypes.length < 1) {
+      res.status(400).json({ error: 'Ajoutez au moins un type de billet avant de soumettre la billetterie.' });
+      return;
+    }
+    if (ticketTypes.some((ticket: Record<string, unknown>) => {
+      const price = Number(ticket.price ?? 0);
+      const stock = Number(ticket.stock ?? 100);
+      return Boolean(ticket.name) && (!Number.isFinite(price) || price < 0 || !Number.isInteger(stock) || stock < 0);
+    })) {
+      res.status(400).json({ error: 'Le prix et le stock des billets doivent être valides.' });
+      return;
+    }
+    const votePrice = voteMode === 'free' ? 0 : Math.floor(requestedVotePrice);
     const currency = sanitizeText(body.currency, 5) || 'XOF';
     const hideRanking = Boolean(body.hideRanking);
 
@@ -2062,9 +2205,10 @@ export function createApiRouter(): express.Router {
     }
 
     // Ticket types
-    const ticketTypes = Array.isArray(body.ticketTypes) ? body.ticketTypes : [];
     for (const tt of ticketTypes) {
       if (!tt.name) continue;
+      const price = Number(tt.price ?? 0);
+      const stock = Number(tt.stock ?? 100);
       await db.execute({
         sql: `INSERT INTO ticket_types (id, event_id, name, description, price, stock, sold_count, sales_start, sales_end, max_per_order)
               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
@@ -2073,8 +2217,8 @@ export function createApiRouter(): express.Router {
           eventId,
           sanitizeText(tt.name, 100),
           sanitizeText(tt.description, 300),
-          Math.max(0, Number(tt.price ?? 0)),
-          Math.max(1, Number(tt.stock ?? 100)),
+          Math.floor(price),
+          stock,
           tt.salesStart || nowIso,
           tt.salesEnd || endsAt,
           Math.max(1, Number(tt.maxPerOrder ?? 10)),
@@ -2183,6 +2327,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(eventId);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     const b = req.body || {};
     await db.execute({
       sql: `UPDATE event_settings SET
@@ -2237,6 +2386,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(eventId);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     const b = req.body || {};
     if (
       ['live', 'upcoming'].includes(String(b.status)) &&
@@ -2246,15 +2400,30 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Votre identité doit être approuvée avant de publier un événement.' });
       return;
     }
-    const startsAt = b.startsAt ? new Date(String(b.startsAt)).toISOString() : String(ev.starts_at);
-    const endsAt = b.endsAt ? new Date(String(b.endsAt)).toISOString() : String(ev.ends_at);
-    if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+    const startDate = b.startsAt ? new Date(String(b.startsAt)) : new Date(String(ev.starts_at));
+    const endDate = b.endsAt ? new Date(String(b.endsAt)) : new Date(String(ev.ends_at));
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      Number.isNaN(endDate.getTime()) ||
+      endDate.getTime() <= startDate.getTime()
+    ) {
       res.status(400).json({ error: 'La date de fin doit être postérieure à la date de début.' });
       return;
     }
-    const allowedStatus = ['draft', 'pending', 'live', 'upcoming', 'ended', 'cancelled'].includes(b.status) ? b.status : ev.status;
+    const startsAt = startDate.toISOString();
+    const endsAt = endDate.toISOString();
+    const allowedStatus =
+      b.status === 'ended' && ['live', 'upcoming'].includes(String(ev.status))
+        ? 'ended'
+        : ev.status === 'rejected'
+          ? 'draft'
+          : ev.status;
     const voteMode = ['free', 'paid', 'mixed'].includes(b.voteMode) ? b.voteMode : String(ev.vote_mode || 'paid');
     const votePrice = voteMode === 'free' ? 0 : b.votePrice !== undefined ? Math.max(0, Number(b.votePrice)) : Number(ev.vote_price);
+    if (!Number.isFinite(votePrice) || (voteMode !== 'free' && votePrice < 50)) {
+      res.status(400).json({ error: 'Le prix du vote doit être un montant valide supérieur ou égal à 50.' });
+      return;
+    }
     const visibility = b.visibility === 'unlisted' ? 'unlisted' : b.visibility === 'public' ? 'public' : String(ev.visibility || 'public');
     const sanitizedCover = sanitizeImageUrl(b.coverImage);
     const coverImage =
@@ -2279,7 +2448,8 @@ export function createApiRouter(): express.Router {
       sql: `UPDATE events SET
               title = ?, description = ?, rules_text = ?, category_tag = ?, visibility = ?, vote_mode = ?, vote_price = ?, currency = ?,
               starts_at = ?, ends_at = ?, venue = ?, address = ?, city = ?, country = ?, cover_image = ?, logo_image = ?,
-              status = ?, current_stage = ?, jury_weight_pct = ?
+              status = ?, rejection_reason = CASE WHEN status = 'rejected' THEN NULL ELSE rejection_reason END,
+              current_stage = ?, jury_weight_pct = ?
             WHERE id = ?`,
       args: [
         b.title !== undefined ? sanitizeText(b.title, 160) || ev.title : ev.title,
@@ -2341,6 +2511,10 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    if (!['draft', 'rejected'].includes(String(ev.status))) {
+      res.status(409).json({ error: 'Seul un brouillon ou un événement refusé peut être soumis à nouveau.' });
+      return;
+    }
     if (
       req.session?.role !== 'super_admin' &&
       !(await organizationHasApprovedKyc(String(ev.organization_id)))
@@ -2368,9 +2542,16 @@ export function createApiRouter(): express.Router {
         return;
       }
     }
-    await db.execute({ sql: `UPDATE events SET status = 'live' WHERE id = ?`, args: [eventId] });
-    await logAudit(req.session!.userId, 'PUBLISH_EVENT', eventId, { slug: ev.slug });
-    res.json({ ok: true, status: 'live', slug: ev.slug });
+    const updated = await db.execute({
+      sql: `UPDATE events SET status = 'pending', rejection_reason = NULL WHERE id = ? AND status IN ('draft', 'rejected')`,
+      args: [eventId],
+    });
+    if (updated.rowsAffected !== 1) {
+      res.status(409).json({ error: 'Le statut de cet événement a changé. Actualisez la page.' });
+      return;
+    }
+    await logAudit(req.session!.userId, 'SUBMIT_EVENT_REVIEW', eventId, { slug: ev.slug });
+    res.json({ ok: true, status: 'pending', slug: ev.slug });
   });
 
   router.delete('/dashboard/events/:id', requireAuth, async (req: AuthedRequest, res) => {
@@ -2379,6 +2560,10 @@ export function createApiRouter(): express.Router {
     const ev = evRes.rows[0];
     if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
       res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (ev.status === 'pending') {
+      res.status(409).json({ error: 'Un événement en attente de validation ne peut pas être supprimé.' });
       return;
     }
     const paidRes = await db.execute({
@@ -2411,6 +2596,11 @@ export function createApiRouter(): express.Router {
     const evRes = await db.execute({ sql: `SELECT organization_id FROM events WHERE id = ?`, args: [eventId] });
     if (!evRes.rows[0] || (req.session?.role !== 'super_admin' && evRes.rows[0].organization_id !== req.session?.orgId)) {
       res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const editBlock = await eventEditBlockReason(eventId, true);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
       return;
     }
     const { name, number, categoryId, bio, photo, phone } = req.body || {};
@@ -2479,6 +2669,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(String(cand.event_id), true);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     if (
       photo &&
       String(photo) !== String(cand.photo) &&
@@ -2525,6 +2720,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(String(cand.event_id), true);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     await db.execute({ sql: `DELETE FROM candidates WHERE id = ?`, args: [candId] });
     res.json({ ok: true });
   });
@@ -2537,19 +2737,45 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(eventId);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     const { name, description, price, stock, maxPerOrder, salesStart, salesEnd } = req.body || {};
     const cleanName = sanitizeText(name, 100);
     if (!cleanName) {
       res.status(400).json({ error: 'Nom du billet requis.' });
       return;
     }
-    const numPrice = Math.max(0, Math.floor(Number(price ?? 0)));
+    const requestedPrice = Number(price ?? 0);
+    if (!Number.isFinite(requestedPrice) || requestedPrice < 0) {
+      res.status(400).json({ error: 'Le prix du billet doit être un montant valide.' });
+      return;
+    }
+    const numPrice = Math.floor(requestedPrice);
     if (numPrice > 0 && numPrice < 100) {
       res.status(400).json({ error: 'Un billet payant coûte au moins 100 FCFA (ou 0 pour un billet gratuit).' });
       return;
     }
-    const numStock = Math.max(1, Math.floor(Number(stock ?? 50)));
-    const numMax = Math.max(1, Math.floor(Number(maxPerOrder ?? 10)));
+    const requestedStock = Number(stock ?? 50);
+    const requestedMax = Number(maxPerOrder ?? 10);
+    if (!Number.isInteger(requestedStock) || requestedStock < 0 || !Number.isInteger(requestedMax) || requestedMax < 1) {
+      res.status(400).json({ error: 'Le stock doit être un entier positif ou nul et la limite par commande au moins égale à 1.' });
+      return;
+    }
+    const numStock = requestedStock;
+    const numMax = requestedMax;
+    const salesStartDate = salesStart ? new Date(String(salesStart)) : new Date(String(ev.starts_at));
+    const salesEndDate = salesEnd ? new Date(String(salesEnd)) : new Date(String(ev.ends_at));
+    if (
+      Number.isNaN(salesStartDate.getTime()) ||
+      Number.isNaN(salesEndDate.getTime()) ||
+      salesEndDate.getTime() <= salesStartDate.getTime()
+    ) {
+      res.status(400).json({ error: 'La période de vente doit avoir une fin postérieure à son début.' });
+      return;
+    }
     const id = generateId('tt');
     await db.execute({
       sql: `INSERT INTO ticket_types (id, event_id, name, description, price, stock, sold_count, sales_start, sales_end, max_per_order)
@@ -2561,8 +2787,8 @@ export function createApiRouter(): express.Router {
         sanitizeText(description, 300),
         numPrice,
         numStock,
-        salesStart ? new Date(String(salesStart)).toISOString() : String(ev.starts_at),
-        salesEnd ? new Date(String(salesEnd)).toISOString() : String(ev.ends_at),
+        salesStartDate.toISOString(),
+        salesEndDate.toISOString(),
         numMax,
       ],
     });
@@ -2580,8 +2806,18 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(String(tt.event_id));
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     const { name, description, price, stock, maxPerOrder, salesStart, salesEnd } = req.body || {};
-    const numPrice = price !== undefined ? Math.max(0, Math.floor(Number(price))) : Number(tt.price);
+    const requestedPrice = price !== undefined ? Number(price) : Number(tt.price);
+    if (!Number.isFinite(requestedPrice) || requestedPrice < 0) {
+      res.status(400).json({ error: 'Le prix du billet doit être un montant valide.' });
+      return;
+    }
+    const numPrice = Math.floor(requestedPrice);
     if (numPrice > 0 && numPrice < 100) {
       res.status(400).json({ error: 'Un billet payant coûte au moins 100 FCFA (ou 0 pour un billet gratuit).' });
       return;
@@ -2613,6 +2849,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
+    const editBlock = await eventEditBlockReason(String(tt.event_id));
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     if (Number(tt.sold_count) > 0) {
       res.status(400).json({ error: 'Impossible de supprimer un billet déjà vendu.' });
       return;
@@ -2624,6 +2865,19 @@ export function createApiRouter(): express.Router {
   // Bulk CSV candidate import
   router.post('/dashboard/events/:id/candidates/import', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
+    const event = await db.execute({
+      sql: `SELECT organization_id FROM events WHERE id = ?`,
+      args: [eventId],
+    });
+    if (!event.rows[0] || (req.session?.role !== 'super_admin' && event.rows[0].organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const editBlock = await eventEditBlockReason(eventId, true);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     const { csvText, categoryId } = req.body || {};
     if (!csvText || !categoryId) {
       res.status(400).json({ error: 'Contenu CSV et catégorie requis.' });
@@ -2684,6 +2938,19 @@ export function createApiRouter(): express.Router {
 
   router.post('/dashboard/events/:id/promos', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
+    const eventRes = await db.execute({
+      sql: `SELECT organization_id FROM events WHERE id = ?`,
+      args: [eventId],
+    });
+    if (!eventRes.rows[0] || (req.session?.role !== 'super_admin' && eventRes.rows[0].organization_id !== req.session?.orgId)) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    const editBlock = await eventEditBlockReason(eventId);
+    if (editBlock) {
+      res.status(409).json({ error: editBlock });
+      return;
+    }
     const { code, discountPct, maxUses } = req.body || {};
     if (!code) {
       res.status(400).json({ error: 'Code promo requis.' });
@@ -3243,9 +3510,21 @@ export function createApiRouter(): express.Router {
     }
 
     try {
-      const signedUrl = await signPrivateR2Object(String(key));
+      const objectKey = String(key);
+      const contentType = /\.pdf$/i.test(objectKey)
+        ? 'application/pdf'
+        : /\.png$/i.test(objectKey)
+          ? 'image/png'
+          : /\.webp$/i.test(objectKey)
+            ? 'image/webp'
+            : 'image/jpeg';
+      const signedUrl = await signPrivateR2Object(objectKey, contentType);
       res.setHeader('Cache-Control', 'private, no-store');
-      res.redirect(302, signedUrl);
+      if (req.query.format === 'json') {
+        res.json({ url: signedUrl, contentType });
+      } else {
+        res.redirect(302, signedUrl);
+      }
     } catch (error) {
       console.error('Failed to prepare private KYC document:', error);
       res.status(502).json({ error: 'Impossible de charger ce document KYC. Réessayez plus tard.' });
@@ -3516,18 +3795,114 @@ export function createApiRouter(): express.Router {
     });
   });
 
-  router.get('/admin/events', requireSuperAdmin, async (_req, res) => {
+  router.get('/admin/events/pending-count', requireSuperAdmin, async (_req, res) => {
+    const result = await db.execute(`SELECT COUNT(*) AS count FROM events WHERE status = 'pending'`);
+    res.json({ count: Number(result.rows[0]?.count ?? 0) });
+  });
+
+  router.get('/admin/events', requireSuperAdmin, async (req, res) => {
+    const status = sanitizeText(req.query.status, 20);
+    const supportedStatuses = ['pending', 'draft', 'live', 'upcoming', 'ended', 'rejected', 'suspended'];
+    if (status && status !== 'all' && !supportedStatuses.includes(status)) {
+      res.status(400).json({ error: 'Filtre événement invalide.' });
+      return;
+    }
+    const filter = status && status !== 'all' ? 'WHERE e.status = ?' : '';
     const result = await db.execute(
       `SELECT e.id, e.title, e.type, e.status, e.starts_at, e.ends_at, e.currency,
-              o.name AS organization_name,
+              e.rejection_reason, o.name AS organization_name,
               (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v
                WHERE v.event_id = e.id AND v.cancelled = 0) AS votes,
               (SELECT COUNT(*) FROM tickets t
                WHERE t.event_id = e.id AND t.status != 'cancelled') AS tickets_sold
        FROM events e JOIN organizations o ON o.id = e.organization_id
-       ORDER BY e.created_at DESC LIMIT 500`,
+       ${filter}
+       ORDER BY CASE e.status WHEN 'pending' THEN 0 ELSE 1 END, e.created_at DESC LIMIT 500`,
+      status && status !== 'all' ? [status] : [],
     );
     res.json({ events: result.rows });
+  });
+
+  router.get('/admin/events/:id', requireSuperAdmin, async (req, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const result = await db.execute({
+      sql: `SELECT e.*, o.name AS organization_name, u.name AS organizer_name, u.email AS organizer_email
+            FROM events e
+            JOIN organizations o ON o.id = e.organization_id
+            LEFT JOIN organization_members om ON om.organization_id = o.id AND om.role = 'owner'
+            LEFT JOIN users u ON u.id = om.user_id
+            WHERE e.id = ?`,
+      args: [eventId],
+    });
+    const event = result.rows[0];
+    if (!event) {
+      res.status(404).json({ error: 'Événement introuvable.' });
+      return;
+    }
+    const [settings, categories, candidates, ticketTypes] = await Promise.all([
+      db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [eventId] }),
+      db.execute({ sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order`, args: [eventId] }),
+      db.execute({ sql: `SELECT * FROM candidates WHERE event_id = ? ORDER BY number`, args: [eventId] }),
+      db.execute({ sql: `SELECT * FROM ticket_types WHERE event_id = ? ORDER BY price`, args: [eventId] }),
+    ]);
+    res.json({
+      event,
+      settings: settings.rows[0] || null,
+      categories: categories.rows,
+      candidates: candidates.rows,
+      ticketTypes: ticketTypes.rows,
+    });
+  });
+
+  router.post('/admin/events/:id/decision', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const decision = req.body?.decision;
+    const reason = sanitizeText(req.body?.reason, 1000);
+    if (!['approve', 'reject'].includes(decision)) {
+      res.status(400).json({ error: 'Décision de validation invalide.' });
+      return;
+    }
+    if (decision === 'reject' && !reason) {
+      res.status(400).json({ error: 'Le motif du refus est obligatoire.' });
+      return;
+    }
+    const eventResult = await db.execute({
+      sql: `SELECT id, status, starts_at, ends_at FROM events WHERE id = ?`,
+      args: [eventId],
+    });
+    const event = eventResult.rows[0];
+    if (!event) {
+      res.status(404).json({ error: 'Événement introuvable.' });
+      return;
+    }
+    if (event.status !== 'pending') {
+      res.status(409).json({ error: 'Cet événement n’est plus en attente de validation.' });
+      return;
+    }
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const nextStatus = decision === 'reject'
+      ? 'rejected'
+      : new Date(String(event.ends_at)).getTime() <= now.getTime()
+        ? 'ended'
+        : new Date(String(event.starts_at)).getTime() > now.getTime()
+          ? 'upcoming'
+          : 'live';
+    const updated = await db.execute({
+      sql: `UPDATE events
+            SET status = ?, rejection_reason = ?, reviewed_at = ?, reviewed_by = ?
+            WHERE id = ? AND status = 'pending'`,
+      args: [nextStatus, decision === 'reject' ? reason : null, nowIso, req.session!.userId, eventId],
+    });
+    if (updated.rowsAffected !== 1) {
+      res.status(409).json({ error: 'Le statut a changé. Actualisez la page.' });
+      return;
+    }
+    await logAudit(req.session!.userId, decision === 'approve' ? 'ADMIN_APPROVE_EVENT' : 'ADMIN_REJECT_EVENT', eventId, {
+      reason: decision === 'reject' ? reason : '',
+      status: nextStatus,
+    });
+    res.json({ ok: true, status: nextStatus });
   });
 
   router.put('/admin/events/:id/status', requireSuperAdmin, async (req: AuthedRequest, res) => {

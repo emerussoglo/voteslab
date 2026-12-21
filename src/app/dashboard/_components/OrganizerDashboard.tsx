@@ -93,6 +93,7 @@ interface OverviewPayload {
     venue?: string;
     type: string;
     status: string;
+    rejection_reason?: string | null;
     cover_image?: string;
     starts_at?: string;
     ends_at?: string;
@@ -230,13 +231,6 @@ const splitFullName = (fullName: string): { firstName: string; lastName: string 
   return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
 };
 
-const getInitials = (name: string): string => {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'VL';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
-};
-
 const networkLabel = (method: string): string => {
   const map: Record<string, string> = {
     wave: 'Wave',
@@ -254,9 +248,10 @@ export const OrganizerDashboard: React.FC<{
   userRole: string;
   initialTab?: DashTab;
   initialCreateMode?: 'vote' | 'ticket' | null;
+  initialKycRequest?: OverviewPayload['kycRequest'];
   navigate: (path: string) => void;
   onLogout: () => void;
-}> = ({ config, userRole, initialTab, initialCreateMode = null, navigate, onLogout }) => {
+}> = ({ config, userRole, initialTab, initialCreateMode = null, initialKycRequest, navigate, onLogout }) => {
   const dashboardUser = useDashboardUser();
   const [tab, setTab] = useState<DashTab>(() => {
     if (initialTab) return initialTab;
@@ -268,11 +263,23 @@ export const OrganizerDashboard: React.FC<{
     const valid: DashTab[] = ['home', 'ticketing', 'votes', 'sales', 'wallet', 'payouts', 'reports', 'kyc', 'team', 'security'];
     return qTab && valid.includes(qTab as DashTab) ? (qTab as DashTab) : 'home';
   });
-  const [overview, setOverview] = useState<OverviewPayload>(EMPTY_OVERVIEW);
-  const [kycStatusLoading, setKycStatusLoading] = useState(tab === 'kyc');
+  const serverKycRequest = initialKycRequest === undefined ? dashboardUser.kycRequest : initialKycRequest;
+  const [overview, setOverview] = useState<OverviewPayload>(() => ({
+    ...EMPTY_OVERVIEW,
+    kycStatus: initialKycRequest === undefined ? dashboardUser.kycStatus : (
+      serverKycRequest?.status === 'approuvé'
+        ? 'verified'
+        : serverKycRequest?.status === 'en_attente'
+          ? 'pending'
+          : serverKycRequest?.status === 'refusé'
+            ? 'rejected'
+            : 'unverified'
+    ),
+    kycRequest: serverKycRequest,
+  }));
   const [kycStatusError, setKycStatusError] = useState('');
   const [kycResubmissionOpen, setKycResubmissionOpen] = useState(false);
-  const kycStatusFetched = useRef(false);
+  const kycStatusFetched = useRef(true);
   const [finances, setFinances] = useState<FinancesPayload | null>(null);
   const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [dashboardError, setDashboardError] = useState('');
@@ -280,8 +287,8 @@ export const OrganizerDashboard: React.FC<{
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedInitialSubTab, setSelectedInitialSubTab] = useState<string | undefined>(undefined);
   const [createMode, setCreateMode] = useState<'vote' | 'ticket' | null>(initialCreateMode);
-  const [voteFilter, setVoteFilter] = useState<'all' | 'live' | 'draft' | 'ended'>('all');
-  const [ticketFilter, setTicketFilter] = useState<'all' | 'draft' | 'live' | 'closed' | 'cancelled' | 'ended'>('all');
+  const [voteFilter, setVoteFilter] = useState<'all' | 'live' | 'draft' | 'pending' | 'rejected' | 'ended'>('all');
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'draft' | 'live' | 'pending' | 'rejected' | 'closed' | 'cancelled' | 'ended'>('all');
 
   // Header & Popovers
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -420,7 +427,6 @@ export const OrganizerDashboard: React.FC<{
   }, [loadAll]);
 
   const loadKycStatus = useCallback(async () => {
-    setKycStatusLoading(true);
     setKycStatusError('');
     try {
       const { request } = await apiFetch<{
@@ -438,14 +444,11 @@ export const OrganizerDashboard: React.FC<{
       if (status !== 'rejected') setKycResubmissionOpen(false);
     } catch (error) {
       setKycStatusError((error as Error).message);
-    } finally {
-      setKycStatusLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (tab !== 'kyc') return;
-    void loadKycStatus();
     const interval = window.setInterval(() => void loadKycStatus(), 30_000);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void loadKycStatus();
@@ -508,7 +511,6 @@ export const OrganizerDashboard: React.FC<{
 
   const switchTab = (next: DashTab) => {
     if (next === 'kyc') {
-      setKycStatusLoading(true);
       setKycStatusError('');
     }
     setTab(next);
@@ -725,10 +727,10 @@ export const OrganizerDashboard: React.FC<{
   const currentUserName = displayUserName || overview.organization.name || 'Organisateur';
   const currentUserEmail = dashboardUser.email;
   const userFirstName = splitFullName(currentUserName).firstName || currentUserName;
-  const userInitials = getInitials(currentUserName);
+  const userInitials = dashboardUser.initials;
   const displayBalance = finances?.summary.availableBalance ?? overview.availableBalance ?? 0;
   const commissionPct = (overview.organization.commission_bp / 100).toFixed(1);
-  const kycStatus = overview.kycStatus || 'unverified';
+  const kycStatus = overview.kycStatus;
   const notifications = overview.notifications || [];
 
   const ticketEvents = overview.events.filter((ev) => ev.type === 'ticket' || ev.type === 'both');
@@ -1503,6 +1505,8 @@ export const OrganizerDashboard: React.FC<{
                     {[
                       { id: 'all' as const, label: 'Tous' },
                       { id: 'draft' as const, label: 'Brouillons' },
+                      { id: 'pending' as const, label: 'En attente' },
+                      { id: 'rejected' as const, label: 'Refusés' },
                       { id: 'live' as const, label: 'Publiés' },
                       { id: 'closed' as const, label: 'Ventes fermées' },
                       { id: 'cancelled' as const, label: 'Annulés' },
@@ -1522,7 +1526,7 @@ export const OrganizerDashboard: React.FC<{
                   {(() => {
                     const filtered = ticketEvents.filter((ev) => {
                       if (ticketFilter === 'all') return true;
-                      if (ticketFilter === 'draft') return ev.status === 'draft' || ev.status === 'pending';
+                      if (ticketFilter === 'draft') return ev.status === 'draft';
                       if (ticketFilter === 'live') return ev.status === 'live' || ev.status === 'upcoming';
                       return ev.status === ticketFilter;
                     });
@@ -1579,6 +1583,11 @@ export const OrganizerDashboard: React.FC<{
                                     {ev.starts_at ? formatDateShort(ev.starts_at) : ''}
                                   </div>
                                   <h3 style={{ fontSize: '1.02rem', marginTop: 3 }}>{ev.title}</h3>
+                                  {ev.rejection_reason && (
+                                    <p role="alert" style={{ color: '#B42318', fontSize: '0.78rem', marginTop: 6 }}>
+                                      Motif du refus : {ev.rejection_reason}
+                                    </p>
+                                  )}
                                   {(ev.venue || ev.city) && (
                                     <div style={{ fontSize: '0.78rem', color: '#6B7280', marginTop: 2 }}>
                                       {[ev.venue, ev.city].filter(Boolean).join(', ')}
@@ -1631,6 +1640,8 @@ export const OrganizerDashboard: React.FC<{
                       { id: 'all' as const, label: 'Tous' },
                       { id: 'live' as const, label: 'En direct' },
                       { id: 'draft' as const, label: 'Brouillons' },
+                      { id: 'pending' as const, label: 'En attente' },
+                      { id: 'rejected' as const, label: 'Refusés' },
                       { id: 'ended' as const, label: 'Clôturés' },
                     ].map((f) => (
                       <button
@@ -1647,7 +1658,7 @@ export const OrganizerDashboard: React.FC<{
                   {(() => {
                     const filtered = voteEvents.filter((ev) => {
                       if (voteFilter === 'all') return true;
-                      if (voteFilter === 'draft') return ev.status === 'draft' || ev.status === 'pending' || ev.status === 'upcoming';
+                      if (voteFilter === 'draft') return ev.status === 'draft' || ev.status === 'upcoming';
                       return ev.status === voteFilter;
                     });
                     if (filtered.length === 0) {
@@ -1704,6 +1715,11 @@ export const OrganizerDashboard: React.FC<{
                                   <h3 style={{ fontSize: '1.02rem', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {ev.title}
                                   </h3>
+                                  {ev.rejection_reason && (
+                                    <p role="alert" style={{ color: '#B42318', fontSize: '0.78rem', marginTop: 6 }}>
+                                      Motif du refus : {ev.rejection_reason}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
 
@@ -2314,19 +2330,15 @@ export const OrganizerDashboard: React.FC<{
                   </div>
 
                   {/* KYC status is refreshed from the server whenever this tab is visited. */}
-                  {kycStatusLoading ? (
-                    <div className="dash-card" style={{ padding: 24 }} aria-busy="true">
-                      Chargement du statut de votre demande…
-                    </div>
-                  ) : kycStatusError ? (
-                    <div className="dash-card" style={{ padding: 24 }} role="alert">
-                      <h3>Statut indisponible</h3>
-                      <p className="text-soft" style={{ marginTop: 10 }}>{kycStatusError}</p>
+                  {kycStatusError && (
+                    <div className="dash-card" style={{ padding: 12, marginBottom: 12 }} role="status">
+                      <span className="text-soft">{kycStatusError}</span>{' '}
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadKycStatus()}>
-                        Réessayer
+                        Actualiser
                       </button>
                     </div>
-                  ) : kycStatus === 'pending' ? (
+                  )}
+                  {kycStatus === 'pending' ? (
                     <div className="dash-card" style={{ padding: 24 }}>
                       <h3>Demande en attente</h3>
                       <p className="text-soft" style={{ marginTop: 10 }}>

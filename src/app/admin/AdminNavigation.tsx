@@ -16,14 +16,19 @@ const links: { href: string; label: string; icon: IconName }[] = [
 export function AdminNavigation() {
   const pathname = usePathname();
   const [pendingKyc, setPendingKyc] = useState<number>();
+  const [pendingEvents, setPendingEvents] = useState<number>();
   const [refreshError, setRefreshError] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
 
   const loadPendingKyc = useCallback(async () => {
     try {
-      const result = await apiFetch<{ count: number }>('/api/admin/kyc/pending-count');
-      setPendingKyc(Math.max(0, Number(result.count) || 0));
+      const [kyc, events] = await Promise.all([
+        apiFetch<{ count: number }>('/api/admin/kyc/pending-count'),
+        apiFetch<{ count: number }>('/api/admin/events/pending-count'),
+      ]);
+      setPendingKyc(Math.max(0, Number(kyc.count) || 0));
+      setPendingEvents(Math.max(0, Number(events.count) || 0));
       setRefreshError('');
     } catch (error) {
       setRefreshError((error as Error).message);
@@ -59,9 +64,14 @@ export function AdminNavigation() {
       >
         <span className="admin-nav-link-icon"><Icon name={icon} size={18} /></span>
         <span>{label}</span>
-        {href === '/admin/kyc' && (pendingKyc ?? 0) > 0 && (
-          <span className="admin-nav-badge" aria-label={`${pendingKyc} demande(s) KYC en attente`}>
-            {pendingKyc}
+        {((href === '/admin/kyc' && (pendingKyc ?? 0) > 0) ||
+          (href === '/admin/evenements' && (pendingEvents ?? 0) > 0)) && (
+          <span className="admin-nav-badge" aria-label={
+            href === '/admin/kyc'
+              ? `${pendingKyc} demande(s) KYC en attente`
+              : `${pendingEvents} événement(s) en attente de validation`
+          }>
+            {href === '/admin/kyc' ? pendingKyc : pendingEvents}
           </span>
         )}
       </Link>

@@ -29,6 +29,11 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [viewingDocument, setViewingDocument] = useState<KycDocument | null>(null);
+  const [documentVersion, setDocumentVersion] = useState(0);
+  const [imageScale, setImageScale] = useState(1);
+  const [documentError, setDocumentError] = useState(false);
+  const [loadingDocument, setLoadingDocument] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,6 +51,58 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
   }, [id]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!viewingDocument) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setViewingDocument(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewingDocument]);
+
+  const getFreshDocument = async (document: KycDocument) => {
+    const result = await apiFetch<{ url: string; contentType: string }>(
+      `/api/admin/kyc/${encodeURIComponent(id)}/documents/${encodeURIComponent(document.type)}?format=json`,
+    );
+    return { ...document, url: result.url, contentType: result.contentType };
+  };
+
+  const openDocument = async (document: KycDocument) => {
+    setLoadingDocument(true);
+    setDocumentError(false);
+    try {
+      const freshDocument = await getFreshDocument(document);
+      if (freshDocument.contentType === 'application/pdf') {
+        window.open(freshDocument.url, '_blank', 'noopener,noreferrer');
+      } else {
+        setImageScale(1);
+        setDocumentVersion((version) => version + 1);
+        setViewingDocument(freshDocument);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+      setDocumentError(true);
+    } finally {
+      setLoadingDocument(false);
+    }
+  };
+
+  const reloadDocument = async () => {
+    if (!viewingDocument) return;
+    setLoadingDocument(true);
+    setDocumentError(false);
+    try {
+      const freshDocument = await getFreshDocument(viewingDocument);
+      setViewingDocument(freshDocument);
+      setDocumentVersion((version) => version + 1);
+    } catch (err) {
+      setError((err as Error).message);
+      setDocumentError(true);
+    } finally {
+      setLoadingDocument(false);
+    }
+  };
 
   const decide = async (status: 'approuvé' | 'refusé') => {
     setError('');
@@ -96,24 +153,35 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
                 <article className="admin-document-card" key={document.type}>
                   <strong>{document.label}</strong>
                   {document.contentType.startsWith('image/') ? (
-                    <a
+                    <button
+                      type="button"
                       className="admin-document-preview"
-                      href={document.url}
-                      target="_blank"
-                      rel="noreferrer"
+                      onClick={() => void openDocument(document)}
                       aria-label={`Ouvrir ${document.label}`}
                     >
                       <img src={document.url} alt={`${document.label} fourni`} loading="lazy" />
-                    </a>
+                      <span className="admin-document-preview-cta">Ouvrir en grand</span>
+                    </button>
                   ) : (
                     <div className="admin-document-file" aria-label="Document PDF">
                       <span>PDF</span>
                       <span>Pièce PDF privée</span>
                     </div>
                   )}
-                  <a className="admin-document-open" href={document.url} target="_blank" rel="noreferrer">
-                    Ouvrir le document <span>↗</span>
-                  </a>
+                  {document.contentType.startsWith('image/') ? (
+                    <div className="admin-document-actions">
+                      <button type="button" className="admin-document-open" disabled={loadingDocument} onClick={() => void openDocument(document)}>
+                        Ouvrir <span>⤢</span>
+                      </button>
+                      <a className="admin-document-open" href={`/api/admin/kyc/${encodeURIComponent(id)}/documents/${encodeURIComponent(document.type)}`} target="_blank" rel="noreferrer">
+                        Ouvrir dans un nouvel onglet <span>↗</span>
+                      </a>
+                    </div>
+                  ) : (
+                    <a className="admin-document-open" href={`/api/admin/kyc/${encodeURIComponent(id)}/documents/${encodeURIComponent(document.type)}`} target="_blank" rel="noreferrer">
+                      Ouvrir le PDF dans un nouvel onglet <span>↗</span>
+                    </a>
+                  )}
                 </article>
               ))}
               {documents.length === 0 && <p className="admin-muted">Aucun document disponible.</p>}
@@ -142,6 +210,59 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
             </section>
           )}
         </>
+      )}
+      {viewingDocument && (
+        <div
+          className="admin-document-viewer"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setViewingDocument(null);
+          }}
+        >
+          <section
+            className="admin-document-viewer-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Visionneuse : ${viewingDocument.label}`}
+          >
+            <header className="admin-document-viewer-header">
+              <strong>{viewingDocument.label}</strong>
+              <div className="admin-document-viewer-actions">
+                <button type="button" className="admin-button is-secondary" aria-label="Réduire le zoom" onClick={() => setImageScale((scale) => Math.max(0.5, scale - 0.25))}>
+                  −
+                </button>
+                <span>{Math.round(imageScale * 100)}%</span>
+                <button type="button" className="admin-button is-secondary" aria-label="Augmenter le zoom" onClick={() => setImageScale((scale) => Math.min(3, scale + 0.25))}>
+                  +
+                </button>
+                <a className="admin-document-open" href={`/api/admin/kyc/${encodeURIComponent(id)}/documents/${encodeURIComponent(viewingDocument.type)}`} target="_blank" rel="noreferrer">
+                  Nouvel onglet ↗
+                </a>
+                <button type="button" className="admin-button" onClick={() => setViewingDocument(null)}>
+                  Fermer
+                </button>
+              </div>
+            </header>
+            <div className="admin-document-viewer-content">
+              {documentError ? (
+                <div className="admin-document-viewer-error" role="alert">
+                  <p>Impossible de charger cette image. Le lien temporaire a peut-être expiré.</p>
+                  <button type="button" className="admin-button" disabled={loadingDocument} onClick={() => void reloadDocument()}>
+                    {loadingDocument ? 'Chargement…' : 'Régénérer le lien'}
+                  </button>
+                </div>
+              ) : (
+                <img
+                  key={documentVersion}
+                  src={viewingDocument.url}
+                  alt={`${viewingDocument.label} fourni`}
+                  style={{ transform: `scale(${imageScale})` }}
+                  onError={() => setDocumentError(true)}
+                />
+              )}
+            </div>
+          </section>
+        </div>
       )}
     </main>
   );

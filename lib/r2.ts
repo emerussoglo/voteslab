@@ -76,13 +76,18 @@ export async function privateR2ObjectExists(key: string): Promise<boolean> {
   }
 }
 
-export async function signPrivateR2Object(key: string): Promise<string> {
+export async function signPrivateR2Object(
+  key: string,
+  contentType = 'application/octet-stream',
+): Promise<string> {
+  const filename = key.split('/').pop()?.replace(/["\\\r\n]/g, '') || 'document';
   return getSignedUrl(
     getR2Client(),
     new GetObjectCommand({
       Bucket: getPrivateBucketName(),
       Key: key,
-      ResponseContentDisposition: 'inline',
+      ResponseContentType: contentType,
+      ResponseContentDisposition: `inline; filename="${filename}"`,
     }),
     { expiresIn: 300 },
   );

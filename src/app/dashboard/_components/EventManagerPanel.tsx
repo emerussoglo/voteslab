@@ -27,6 +27,7 @@ interface ManageEventPayload {
     vote_mode?: 'free' | 'paid' | 'mixed';
     type: 'vote' | 'ticket' | 'both';
     status: string;
+    rejection_reason?: string | null;
     currency: string;
     vote_price: number;
     starts_at: string;
@@ -432,7 +433,7 @@ export const EventManagerPanel: React.FC<{
     try {
       await apiFetch(`/api/dashboard/events/${event.id}/publish`, { method: 'POST' });
       load();
-      showToast('Publié ! Votre lien public est maintenant actif.');
+      showToast('Événement soumis à la validation de l’administration.');
     } catch (err) {
       setActionErr((err as Error).message);
     }
@@ -576,9 +577,11 @@ export const EventManagerPanel: React.FC<{
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setEditingPage(true)}>
-                <Icon name="edit" size={14} /> Modifier
-              </button>
+              {event.status !== 'pending' && event.status !== 'live' && (
+                <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setEditingPage(true)}>
+                  <Icon name="edit" size={14} /> Modifier
+                </button>
+              )}
               <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={copyPublicLink}>
                 <Icon name="copy" size={14} /> {copiedLink ? 'Lien copié !' : 'Copier le lien'}
               </button>
@@ -630,7 +633,7 @@ export const EventManagerPanel: React.FC<{
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <h3>Publication</h3>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {confirmDelete ? (
+                  {event.status !== 'pending' && (confirmDelete ? (
                     <>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmDelete(false)}>
                         Annuler
@@ -643,9 +646,11 @@ export const EventManagerPanel: React.FC<{
                     <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setConfirmDelete(true)}>
                       <Icon name="trash" size={14} /> Supprimer
                     </button>
-                  )}
+                  ))}
 
-                  {event.status === 'live' ? (
+                  {event.status === 'pending' ? (
+                    <span className="pill-badge pill-warn">En attente de validation</span>
+                  ) : event.status === 'live' ? (
                     <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={handleCloseVote}>
                       Fermer les ventes
                     </button>
@@ -657,11 +662,16 @@ export const EventManagerPanel: React.FC<{
                       onClick={handlePublish}
                       title={!canPublishTicket ? 'Ajoutez au moins un type de billet' : 'Publier en ligne'}
                     >
-                      <Icon name="rocket" size={14} /> Publier
+                      <Icon name="rocket" size={14} /> Soumettre pour validation
                     </button>
                   )}
                 </div>
               </div>
+              {event.rejection_reason && (
+                <p role="alert" style={{ color: '#B42318', fontSize: '0.84rem' }}>
+                  Motif du refus : {event.rejection_reason}
+                </p>
+              )}
 
               <div className="dash-checklist">
                 <div className="dash-check-chip is-ready">
@@ -679,7 +689,7 @@ export const EventManagerPanel: React.FC<{
             <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <h3>Types de billets</h3>
-                <button type="button" className="btn btn-dark btn-sm" onClick={() => setTicketModal({ open: true, initial: null })}>
+                <button type="button" className="btn btn-dark btn-sm" disabled={event.status === 'pending'} onClick={() => setTicketModal({ open: true, initial: null })}>
                   <Icon name="plus" size={14} /> Ajouter un billet
                 </button>
               </div>
@@ -704,7 +714,7 @@ export const EventManagerPanel: React.FC<{
                   <p className="text-soft" style={{ fontSize: '0.82rem', maxWidth: 420, lineHeight: 1.5 }}>
                     Ajoutez par exemple « Early bird », « Standard » et « VIP ». Un prix de 0 crée un billet gratuit ; un billet payant coûte au moins 100 FCFA.
                   </p>
-                  <button type="button" className="btn btn-dark btn-sm" onClick={() => setTicketModal({ open: true, initial: null })}>
+                  <button type="button" className="btn btn-dark btn-sm" disabled={event.status === 'pending'} onClick={() => setTicketModal({ open: true, initial: null })}>
                     <Icon name="plus" size={14} /> Ajouter un billet
                   </button>
                 </div>
@@ -752,6 +762,7 @@ export const EventManagerPanel: React.FC<{
                             type="button"
                             className="btn btn-secondary btn-sm"
                             style={{ backgroundColor: '#FFFFFF' }}
+                            disabled={event.status === 'pending'}
                             onClick={() => setTicketModal({ open: true, initial: tt })}
                           >
                             <Icon name="edit" size={14} /> Modifier
@@ -761,6 +772,7 @@ export const EventManagerPanel: React.FC<{
                               type="button"
                               className="btn btn-secondary btn-sm"
                               style={{ backgroundColor: '#FFFFFF', color: 'var(--danger)' }}
+                              disabled={event.status === 'pending'}
                               onClick={async () => {
                                 await apiFetch(`/api/dashboard/ticket-types/${tt.id}`, { method: 'DELETE' });
                                 load();
@@ -781,7 +793,7 @@ export const EventManagerPanel: React.FC<{
             {/* Codes Promo Card */}
             <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <h3>Codes promo billetterie</h3>
-              <form
+              {event.status !== 'pending' && <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   await apiFetch(`/api/dashboard/events/${event.id}/promos`, {
@@ -796,7 +808,7 @@ export const EventManagerPanel: React.FC<{
                 <input className="vl-input" style={{ flex: '1 1 180px' }} required placeholder="CODE20" value={promoCode} onChange={(e) => setPromoCode(e.target.value)} />
                 <input type="number" className="vl-input tabular-nums" style={{ width: 96 }} min={1} max={90} value={promoPct} onChange={(e) => setPromoPct(Number(e.target.value))} />
                 <button type="submit" className="btn btn-dark btn-sm">Créer</button>
-              </form>
+              </form>}
               {promos.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {promos.map((p) => (
@@ -1212,12 +1224,14 @@ export const EventManagerPanel: React.FC<{
                 role="switch"
                 aria-checked={hideRankingOn}
                 className={`switch-toggle ${hideRankingOn ? 'is-on' : ''}`}
+                disabled={event.status === 'pending'}
                 onClick={toggleHideRanking}
               >
                 <span className="switch-thumb" />
               </button>
             </label>
 
+            {event.status !== 'pending' && (
             <button
               type="button"
               className="btn btn-dark btn-sm"
@@ -1225,19 +1239,29 @@ export const EventManagerPanel: React.FC<{
             >
               <Icon name="plus" size={14} /> Candidat
             </button>
+            )}
           </div>
         </div>
 
         {/* Action Buttons Strip */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-          {event.status !== 'live' && event.status !== 'ended' && (
+          {event.status === 'pending' ? (
+            <span className="pill-badge pill-warn">En attente de validation</span>
+          ) : event.status !== 'live' && event.status !== 'ended' && (
             <button type="button" className="btn btn-primary btn-sm" onClick={handlePublish}>
-              <Icon name="rocket" size={14} /> Publier
+              <Icon name="rocket" size={14} /> Soumettre pour validation
             </button>
           )}
-          <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setEditingPage(true)}>
-            <Icon name="edit" size={14} /> Modifier
-          </button>
+          {event.rejection_reason && (
+            <span role="alert" style={{ color: '#B42318', fontSize: '0.82rem', alignSelf: 'center' }}>
+              Motif du refus : {event.rejection_reason}
+            </span>
+          )}
+          {event.status !== 'pending' && event.status !== 'live' && (
+            <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setEditingPage(true)}>
+              <Icon name="edit" size={14} /> Modifier
+            </button>
+          )}
           <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={copyPublicLink}>
             <Icon name="copy" size={14} /> {copiedLink ? 'Lien copié !' : 'Copier le lien'}
           </button>
@@ -1250,15 +1274,17 @@ export const EventManagerPanel: React.FC<{
           <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setCeremonyWall(true)}>
             Mur cérémonie
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setShowAdvancedVisibility((v) => !v)}>
-            <Icon name="settings" size={14} /> Visibilité
-          </button>
+          {event.status !== 'pending' && (
+            <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setShowAdvancedVisibility((v) => !v)}>
+              <Icon name="settings" size={14} /> Visibilité
+            </button>
+          )}
           {event.status === 'live' && (
             <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={handleCloseVote}>
               Clôturer
             </button>
           )}
-          {paidOrders.length === 0 && (
+          {event.status !== 'pending' && paidOrders.length === 0 && (
             confirmDelete ? (
               <button type="button" className="btn btn-sm" style={{ backgroundColor: 'var(--danger)', color: '#FFFFFF' }} onClick={handleDeleteEvent}>
                 Confirmer suppression
@@ -1414,14 +1440,14 @@ export const EventManagerPanel: React.FC<{
       <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <h3>Candidats ({candidates.length})</h3>
-          <div style={{ display: 'flex', gap: 8 }}>
+          {event.status !== 'pending' && <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setShowCsvImport((v) => !v)}>
               Import CSV
             </button>
             <button type="button" className="btn btn-dark btn-sm" onClick={() => setCandModal({ open: true, initial: null })}>
               <Icon name="plus" size={14} /> Ajouter un candidat
             </button>
-          </div>
+          </div>}
         </div>
 
         {showCsvImport && (
@@ -1474,9 +1500,9 @@ export const EventManagerPanel: React.FC<{
             <p className="text-soft" style={{ fontSize: '0.82rem', maxWidth: 380 }}>
               Ajoutez au moins deux candidats pour pouvoir publier le vote.
             </p>
-            <button type="button" className="btn btn-dark btn-sm" onClick={() => setCandModal({ open: true, initial: null })}>
+            {event.status !== 'pending' && <button type="button" className="btn btn-dark btn-sm" onClick={() => setCandModal({ open: true, initial: null })}>
               <Icon name="plus" size={14} /> Ajouter un candidat
-            </button>
+            </button>}
           </div>
         ) : (
           <div className="dash-candidates-grid">
@@ -1505,7 +1531,7 @@ export const EventManagerPanel: React.FC<{
                   </div>
                 </div>
 
-                <div style={{ padding: '10px 14px', borderTop: '1px solid #F1F2F4', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                {event.status !== 'pending' && <div style={{ padding: '10px 14px', borderTop: '1px solid #F1F2F4', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -1526,7 +1552,7 @@ export const EventManagerPanel: React.FC<{
                   >
                     <Icon name="trash" size={13} />
                   </button>
-                </div>
+                </div>}
               </div>
             ))}
           </div>

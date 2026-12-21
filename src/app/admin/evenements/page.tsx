@@ -11,6 +11,7 @@ interface AdminEvent {
   status: string;
   starts_at: string;
   ends_at: string;
+  rejection_reason: string | null;
   votes: number;
   tickets_sold: number;
 }
@@ -18,6 +19,7 @@ interface AdminEvent {
 const statusLabel = (status: string) => ({
   draft: 'Brouillon',
   pending: 'En attente',
+  rejected: 'Refusé',
   live: 'Publié',
   upcoming: 'À venir',
   ended: 'Clôturé',
@@ -30,20 +32,21 @@ const dateLabel = (value: string) =>
 export default function AdminEventsPage() {
   const [events, setEvents] = useState<AdminEvent[]>([]);
   const [savingId, setSavingId] = useState('');
+  const [status, setStatus] = useState('pending');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setError('');
     try {
-      const result = await apiFetch<{ events: AdminEvent[] }>('/api/admin/events');
+      const result = await apiFetch<{ events: AdminEvent[] }>(`/api/admin/events?status=${encodeURIComponent(status)}`);
       setEvents(result.events);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [status]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -70,6 +73,19 @@ export default function AdminEventsPage() {
           <p className="admin-eyebrow">Administration</p>
           <h1>Événements</h1>
         </div>
+        <label className="admin-filter">
+          <span className="admin-sr-only">Filtrer les événements</span>
+          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="pending">En attente de validation</option>
+            <option value="all">Tous les événements</option>
+            <option value="draft">Brouillons</option>
+            <option value="live">Publiés</option>
+            <option value="upcoming">À venir</option>
+            <option value="ended">Clôturés</option>
+            <option value="rejected">Refusés</option>
+            <option value="suspended">Suspendus</option>
+          </select>
+        </label>
       </div>
       {error && <div className="admin-alert" role="alert">{error}</div>}
       <section className="admin-panel">
@@ -82,7 +98,10 @@ export default function AdminEventsPage() {
             <tbody>
               {events.map((event) => (
                 <tr key={event.id}>
-                  <td>{event.title}</td>
+                  <td>
+                    {event.title}
+                    {event.rejection_reason && <small>Motif : {event.rejection_reason}</small>}
+                  </td>
                   <td>{event.organization_name}</td>
                   <td>{event.type}</td>
                   <td><span className={`admin-status status-${event.status}`}>{statusLabel(event.status)}</span></td>
@@ -90,7 +109,9 @@ export default function AdminEventsPage() {
                   <td>{Number(event.votes).toLocaleString('fr-FR')}</td>
                   <td>{Number(event.tickets_sold).toLocaleString('fr-FR')}</td>
                   <td>
-                    {['live', 'upcoming', 'suspended'].includes(event.status) && (
+                    {event.status === 'pending' ? (
+                      <a className="admin-row-link" href={`/admin/evenements/${encodeURIComponent(event.id)}`}>Examiner</a>
+                    ) : ['live', 'upcoming', 'suspended'].includes(event.status) && (
                       <button
                         type="button"
                         className={`admin-button ${event.status === 'suspended' ? '' : 'is-danger'}`}
@@ -104,7 +125,7 @@ export default function AdminEventsPage() {
                 </tr>
               ))}
               {loading && <tr><td colSpan={8} className="admin-empty">Chargement…</td></tr>}
-              {!loading && events.length === 0 && <tr><td colSpan={8} className="admin-empty">Aucun événement.</td></tr>}
+              {!loading && events.length === 0 && <tr><td colSpan={8} className="admin-empty">{status === 'pending' ? 'Aucun événement en attente.' : 'Aucun événement.'}</td></tr>}
             </tbody>
           </table>
         </div>

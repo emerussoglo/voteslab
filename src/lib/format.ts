@@ -48,6 +48,7 @@ export function statusLabel(status: string): string {
     ended: 'Terminé',
     draft: 'Brouillon',
     pending: 'En attente',
+    rejected: 'Refusé',
     suspended: 'Suspendu',
     valid: 'Valide',
     used: 'Déjà utilisé',

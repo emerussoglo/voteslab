@@ -66,7 +66,7 @@ export const AuthPage: React.FC<{
       .then((res) => {
         if (res.user) {
           onAuthed();
-          navigate(res.user.platform_role === 'super_admin' ? '/dashboard/admin' : '/dashboard');
+          navigate(res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard');
           return;
         }
         setNeedsBootstrap(res.needsAdminBootstrap);
@@ -103,7 +103,7 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email, password, name }),
         });
         onAuthed();
-        navigate('/dashboard/admin');
+        navigate('/admin');
       } else if (mode === 'register') {
         await apiFetch('/api/auth/register', {
           method: 'POST',
@@ -125,7 +125,7 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email, password }),
         });
         onAuthed();
-        navigate(res.role === 'super_admin' ? '/dashboard/admin' : '/dashboard');
+        navigate(res.role === 'super_admin' ? '/admin' : '/dashboard');
       }
     } catch (err) {
       setError((err as Error).message);

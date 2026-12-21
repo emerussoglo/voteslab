@@ -1,7 +1,7 @@
 import 'express-async-errors';
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { ADMIN_PASSCODE, DEFAULT_COUNTRIES, SITE_NAME } from './config.ts';
+import { ADMIN_PASSCODE, DEFAULT_COUNTRIES, PLATFORM_COMMISSION_BPS, SITE_NAME } from './config.ts';
 import {
   checkRateLimit,
   generateId,
@@ -247,15 +247,8 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
   const meta = JSON.parse((order.metadata_json as string) || '{}');
   const gross = Number(order.amount);
 
-  // Calculate financial ledger based on organizer's plan
-  const orgRes = await db.execute({
-    sql: `SELECT o.id, p.commission_bp, p.fixed_fee FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
-    args: [event.organization_id],
-  });
-  const commissionBp = Number(orgRes.rows[0]?.commission_bp ?? 1000);
-  const fixedFee = Number(orgRes.rows[0]?.fixed_fee ?? 0);
   const paymentFee = Math.round(gross * 0.025); // 2.5% Mobile Money aggregator fee
-  const platformCommission = Math.round((gross * commissionBp) / 10000) + fixedFee;
+  const platformCommission = Math.round((gross * PLATFORM_COMMISSION_BPS) / 10000);
   const organizerNet = Math.max(0, gross - paymentFee - platformCommission);
 
   await db.execute({
@@ -408,7 +401,7 @@ export function createApiRouter(): express.Router {
 
   // ================= PUBLIC CONFIG & HOME =================
   router.get('/config', async (_req, res) => {
-    const siteName = await getSetting<string>('site_name', SITE_NAME);
+    const siteName = SITE_NAME;
     const countries = await getSetting('countries', DEFAULT_COUNTRIES);
     const legal = await getSetting('legal_texts', {
       company: `${siteName} Afrique SAS`,
@@ -1494,7 +1487,7 @@ export function createApiRouter(): express.Router {
     }
 
     const userRes = await db.execute({
-      sql: `SELECT id, email, phone, name, COALESCE(country, 'BJ') as country, platform_role, status, two_factor_enabled FROM users WHERE id = ?`,
+      sql: `SELECT id, email, phone, name, COALESCE(country, 'BJ') as country, platform_role, status, two_factor_enabled, last_login_at FROM users WHERE id = ?`,
       args: [session.userId],
     });
     const user = userRes.rows[0];
@@ -1510,7 +1503,9 @@ export function createApiRouter(): express.Router {
               FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
         args: [session.orgId],
       });
-      organization = (orgRes.rows[0] as unknown as Record<string, unknown>) || null;
+      organization = orgRes.rows[0]
+        ? { ...(orgRes.rows[0] as unknown as Record<string, unknown>), commission_bp: PLATFORM_COMMISSION_BPS }
+        : null;
     }
 
     res.json({ user, organization, needsAdminBootstrap });
@@ -1666,6 +1661,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'Ce compte est suspendu.' });
       return;
     }
+
+    await db.execute({
+      sql: `UPDATE users SET last_login_at = ? WHERE id = ?`,
+      args: [new Date().toISOString(), user.id],
+    });
 
     const memRes = await db.execute({
       sql: `SELECT organization_id FROM organization_members WHERE user_id = ? LIMIT 1`,
@@ -1852,7 +1852,7 @@ export function createApiRouter(): express.Router {
 
     res.json({
       user: userRes.rows[0] || null,
-      organization: org,
+      organization: org ? { ...org, commission_bp: PLATFORM_COMMISSION_BPS } : org,
       kycStatus,
       kycData,
       kycRequest,
@@ -2105,11 +2105,7 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const orgRes = await db.execute({
-      sql: `SELECT o.id, p.commission_bp FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
-      args: [ev.organization_id],
-    });
-    const commissionBp = Number(orgRes.rows[0]?.commission_bp ?? 850);
+    const commissionBp = PLATFORM_COMMISSION_BPS;
 
     const settings = (await db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [eventId] })).rows[0];
     const categories = (await db.execute({ sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order ASC`, args: [eventId] })).rows;
@@ -2860,7 +2856,9 @@ export function createApiRouter(): express.Router {
     const withdrawn = Number(paidOut.rows[0]?.total ?? 0);
 
     res.json({
-      organization: orgRes.rows[0],
+      organization: orgRes.rows[0]
+        ? { ...orgRes.rows[0], commission_bp: PLATFORM_COMMISSION_BPS }
+        : orgRes.rows[0],
       summary: {
         gross: Number(totals.rows[0]?.gross ?? 0),
         paymentFee: Number(totals.rows[0]?.payment_fee ?? 0),
@@ -3199,6 +3197,13 @@ export function createApiRouter(): express.Router {
     res.json({ requests: result.rows });
   });
 
+  router.get('/admin/kyc/pending-count', requireSuperAdmin, async (_req, res) => {
+    const result = await db.execute(
+      `SELECT COUNT(*) AS count FROM kyc_requests WHERE status = 'en_attente'`,
+    );
+    res.json({ count: Number(result.rows[0]?.count ?? 0) });
+  });
+
   router.get('/admin/kyc/:id', requireSuperAdmin, async (req, res) => {
     const requestId = sanitizeText(req.params.id, 100);
     const result = await db.execute({
@@ -3335,69 +3340,37 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.get('/admin/overview', requireSuperAdmin, async (req, res) => {
-    const totals = await db.execute(
-      `SELECT COALESCE(SUM(gross_amount), 0) as gmv,
-              COALESCE(SUM(platform_commission), 0) as commissions,
-              COALESCE(SUM(organizer_net), 0) as org_net
-       FROM transactions_ledger`
-    );
-    const voteCount = await db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`);
-    const events = (
-      await db.execute(
-        `SELECT e.*, o.name as org_name,
-          (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes
-         FROM events e JOIN organizations o ON e.organization_id = o.id ORDER BY e.created_at DESC`
-      )
-    ).rows;
-    const plans = (await db.execute(`SELECT * FROM plans ORDER BY commission_bp DESC`)).rows;
-    const orgs = (
-      await db.execute(
-        `SELECT o.*, p.name as plan_name, p.commission_bp,
-                (SELECT COUNT(*) FROM events e WHERE e.organization_id = o.id) as event_count
-         FROM organizations o JOIN plans p ON o.plan_id = p.id ORDER BY o.created_at DESC`
-      )
-    ).rows;
-    const payouts = (
-      await db.execute(
-        `SELECT py.*, o.name as org_name FROM payouts py JOIN organizations o ON py.organization_id = o.id ORDER BY py.requested_at DESC`
-      )
-    ).rows;
-    const auditLogs = (await db.execute(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 40`)).rows;
-    const siteName = await getSetting('site_name', SITE_NAME);
-    const countries = await getSetting('countries', DEFAULT_COUNTRIES);
-    const search = sanitizeText(req.query.search, 100);
-    const globalMetricsRes = await db.execute(
-      `SELECT
-         (SELECT COUNT(*) FROM users) AS total_users,
-         (SELECT COUNT(*) FROM users WHERE date(created_at) >= date('now', '-7 days')) AS new_users_7d,
-         (SELECT COUNT(*) FROM users WHERE date(created_at) >= date('now', '-30 days')) AS new_users_30d,
-         (SELECT COUNT(*) FROM users WHERE platform_role = 'organizer') AS organizers,
-         (SELECT COUNT(*) FROM kyc_requests WHERE status = 'en_attente') AS kyc_pending,
-         (SELECT COUNT(*) FROM kyc_requests WHERE status = 'approuvé') AS kyc_approved,
-         (SELECT COUNT(*) FROM kyc_requests WHERE status = 'refusé') AS kyc_rejected,
-         (SELECT COUNT(*) FROM events WHERE status = 'draft') AS events_draft,
-         (SELECT COUNT(*) FROM events WHERE status IN ('live', 'upcoming')) AS events_published,
-         (SELECT COUNT(*) FROM events WHERE status IN ('ended', 'closed')) AS events_closed,
-         (SELECT COALESCE(SUM(quantity), 0) FROM votes WHERE cancelled = 0) AS total_votes,
-         (SELECT COUNT(*) FROM tickets WHERE status != 'cancelled') AS tickets_sold`,
-    );
-    const signupSeriesRes = await db.execute(
-      `SELECT date(created_at) AS day, COUNT(*) AS count
-       FROM users
-       WHERE date(created_at) >= date('now', '-29 days')
-       GROUP BY date(created_at)
-       ORDER BY day ASC`,
-    );
-    const recentUsersRes = await db.execute({
-      sql: `SELECT u.id, u.name, u.email, u.platform_role AS role, u.created_at,
+  router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
+    const [counts, financials] = await Promise.all([
+      db.execute(
+        `SELECT
+           (SELECT COUNT(*) FROM users) AS users,
+           (SELECT COUNT(*) FROM organizations) AS organizations,
+           (SELECT COUNT(*) FROM events WHERE status = 'draft') AS events_draft,
+           (SELECT COUNT(*) FROM events WHERE status IN ('live', 'upcoming')) AS events_published,
+           (SELECT COUNT(*) FROM events WHERE status IN ('ended', 'closed')) AS events_closed,
+           (SELECT COALESCE(SUM(quantity), 0) FROM votes WHERE cancelled = 0) AS votes,
+           (SELECT COUNT(*) FROM tickets WHERE status != 'cancelled') AS tickets_sold`,
+      ),
+      db.execute(
+        `SELECT currency,
+                COALESCE(SUM(gross_amount), 0) AS gross,
+                COALESCE(SUM(platform_commission), 0) AS commission
+         FROM transactions_ledger
+         GROUP BY currency
+         ORDER BY currency`,
+      ),
+    ]);
+    res.json({ counts: counts.rows[0], financials: financials.rows });
+  });
+
+  router.get('/admin/users', requireSuperAdmin, async (req, res) => {
+    const search = sanitizeText(req.query.search, 100).toLowerCase();
+    const result = await db.execute({
+      sql: `SELECT u.id, u.name, u.email, u.phone, u.platform_role AS role,
+                   u.status, u.created_at, u.last_login_at,
                    COALESCE(
-                     (SELECT CASE kr.status
-                        WHEN 'en_attente' THEN 'en_attente'
-                        WHEN 'approuvé' THEN 'approuvé'
-                        WHEN 'refusé' THEN 'refusé'
-                      END
-                      FROM kyc_requests kr WHERE kr.user_id = u.id
+                     (SELECT kr.status FROM kyc_requests kr WHERE kr.user_id = u.id
                       ORDER BY kr.requested_at DESC LIMIT 1),
                      CASE o.kyc_status
                        WHEN 'pending' THEN 'en_attente'
@@ -3409,155 +3382,168 @@ export function createApiRouter(): express.Router {
             FROM users u
             LEFT JOIN organization_members om ON om.user_id = u.id AND om.role = 'owner'
             LEFT JOIN organizations o ON o.id = om.organization_id
-            WHERE ? = '' OR instr(lower(u.name), lower(?)) > 0 OR instr(lower(u.email), lower(?)) > 0
-            ORDER BY u.created_at DESC LIMIT 50`,
-      args: [search, search, search],
+            WHERE ? = ''
+               OR instr(lower(u.name), ?) > 0
+               OR instr(lower(u.email), ?) > 0
+               OR instr(lower(COALESCE(u.phone, '')), ?) > 0
+            GROUP BY u.id
+            ORDER BY u.created_at DESC
+            LIMIT 200`,
+      args: [search, search, search, search],
     });
+    res.json({ users: result.rows });
+  });
 
+  router.get('/admin/users/:id', requireSuperAdmin, async (req, res) => {
+    const userId = sanitizeText(req.params.id, 100);
+    if (!userId) {
+      res.status(400).json({ error: 'Identifiant utilisateur invalide.' });
+      return;
+    }
+
+    const userResult = await db.execute({
+      sql: `SELECT id, name, email, phone, country, platform_role AS role,
+                   status, created_at, last_login_at
+            FROM users WHERE id = ?`,
+      args: [userId],
+    });
+    const user = userResult.rows[0];
+    if (!user) {
+      res.status(404).json({ error: 'Utilisateur introuvable.' });
+      return;
+    }
+
+    const [organizations, kycHistory, events, activities] = await Promise.all([
+      db.execute({
+        sql: `SELECT o.id, o.name, o.status, o.kyc_status, om.role
+              FROM organization_members om JOIN organizations o ON o.id = om.organization_id
+              WHERE om.user_id = ? ORDER BY o.created_at DESC`,
+        args: [userId],
+      }),
+      db.execute({
+        sql: `SELECT id, status, document_type, full_name, country, phone,
+                     rejection_reason, requested_at, decided_at, decided_by
+              FROM kyc_requests WHERE user_id = ? ORDER BY requested_at DESC LIMIT 50`,
+        args: [userId],
+      }),
+      db.execute({
+        sql: `SELECT e.id, e.title, e.type, e.status, e.starts_at, e.ends_at, e.currency,
+                     o.name AS organization_name,
+                     (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v
+                      WHERE v.event_id = e.id AND v.cancelled = 0) AS votes,
+                     (SELECT COUNT(*) FROM tickets t
+                      WHERE t.event_id = e.id AND t.status != 'cancelled') AS tickets_sold,
+                     (SELECT COALESCE(SUM(l.gross_amount), 0) FROM transactions_ledger l
+                      JOIN orders ord ON ord.id = l.order_id WHERE ord.event_id = e.id) AS gross,
+                     (SELECT COALESCE(SUM(l.platform_commission), 0) FROM transactions_ledger l
+                      JOIN orders ord ON ord.id = l.order_id WHERE ord.event_id = e.id) AS commission
+              FROM events e
+              JOIN organizations o ON o.id = e.organization_id
+              JOIN organization_members om ON om.organization_id = o.id
+              WHERE om.user_id = ?
+              GROUP BY e.id
+              ORDER BY e.created_at DESC LIMIT 200`,
+        args: [userId],
+      }),
+      db.execute({
+        sql: `SELECT id, action, target, details_json, created_at
+              FROM audit_logs WHERE actor = ? OR target = ?
+              ORDER BY created_at DESC LIMIT 30`,
+        args: [userId, userId],
+      }),
+    ]);
     res.json({
-      metrics: {
-        gmv: Number(totals.rows[0]?.gmv ?? 0),
-        commissions: Number(totals.rows[0]?.commissions ?? 0),
-        organizerNet: Number(totals.rows[0]?.org_net ?? 0),
-        totalVotes: Number(voteCount.rows[0]?.cnt ?? 0),
-        eventsCount: events.length,
-        orgsCount: orgs.length,
-      },
-      events,
-      plans,
-      organizations: orgs,
-      payouts,
-      auditLogs,
-      settings: { siteName, countries },
-      globalMetrics: globalMetricsRes.rows[0],
-      signupSeries: signupSeriesRes.rows,
-      recentUsers: recentUsersRes.rows,
+      user,
+      organizations: organizations.rows,
+      kycHistory: kycHistory.rows,
+      events: events.rows,
+      activities: activities.rows,
     });
   });
 
-  router.post('/admin/plans', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const { name, commissionBp, fixedFee, earlyPayout, maxEvents, teamMembers, isCustom } = req.body || {};
-    if (!name) {
-      res.status(400).json({ error: 'Nom du plan requis.' });
-      return;
-    }
-    const id = generateId('plan');
-    await db.execute({
-      sql: `INSERT INTO plans (id, name, commission_bp, fixed_fee, options_json, is_custom, active) VALUES (?, ?, ?, ?, ?, ?, 1)`,
-      args: [
-        id,
-        sanitizeText(name, 60),
-        Math.max(0, Math.min(5000, Number(commissionBp ?? 1000))),
-        Math.max(0, Number(fixedFee ?? 0)),
-        JSON.stringify({
-          earlyPayout: Boolean(earlyPayout),
-          maxEvents: Number(maxEvents ?? 10),
-          teamMembers: Number(teamMembers ?? 5),
-        }),
-        isCustom ? 1 : 0,
-      ],
-    });
-    await logAudit(req.session!.userId, 'CREATE_PLAN', id, { name, commissionBp });
-    res.status(201).json({ ok: true, id });
-  });
-
-  router.put('/admin/plans/:id', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const planId = sanitizeText(req.params.id);
-    const { name, commissionBp, fixedFee, optionsJson, active } = req.body || {};
-    await db.execute({
-      sql: `UPDATE plans SET name = COALESCE(NULLIF(?, ''), name), commission_bp = ?, fixed_fee = ?, options_json = COALESCE(?, options_json), active = ? WHERE id = ?`,
-      args: [
-        sanitizeText(name, 60),
-        Math.max(0, Math.min(5000, Number(commissionBp ?? 1000))),
-        Math.max(0, Number(fixedFee ?? 0)),
-        optionsJson ? JSON.stringify(optionsJson) : null,
-        active === false ? 0 : 1,
-        planId,
-      ],
-    });
-    await logAudit(req.session!.userId, 'UPDATE_PLAN', planId, { commissionBp });
-    res.json({ ok: true });
-  });
-
-  router.put('/admin/organizations/:id/plan', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const orgId = sanitizeText(req.params.id);
-    const { planId, status } = req.body || {};
-    if (planId) {
-      await db.execute({ sql: `UPDATE organizations SET plan_id = ? WHERE id = ?`, args: [sanitizeText(planId), orgId] });
-    }
-    if (status && ['active', 'blocked'].includes(status)) {
-      await db.execute({ sql: `UPDATE organizations SET status = ? WHERE id = ?`, args: [status, orgId] });
-    }
-    await logAudit(req.session!.userId, 'UPDATE_ORG_PLAN', orgId, { planId, status });
-    res.json({ ok: true });
-  });
-
-  router.put('/admin/events/:id/review', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const eventId = sanitizeText(req.params.id);
-    const { status, isFeatured } = req.body || {};
-    if (status && ['live', 'upcoming', 'ended', 'suspended', 'draft'].includes(status)) {
-      await db.execute({ sql: `UPDATE events SET status = ? WHERE id = ?`, args: [status, eventId] });
-    }
-    if (isFeatured !== undefined) {
-      if (isFeatured) {
-        await db.execute(`UPDATE events SET is_featured = 0`);
-      }
-      await db.execute({ sql: `UPDATE events SET is_featured = ? WHERE id = ?`, args: [isFeatured ? 1 : 0, eventId] });
-    }
-    await logAudit(req.session!.userId, 'ADMIN_REVIEW_EVENT', eventId, { status, isFeatured });
-    res.json({ ok: true });
-  });
-
-  router.put('/admin/payouts/:id', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const payoutId = sanitizeText(req.params.id);
-    const { status, reference } = req.body || {};
-    if (!['approved', 'paid', 'rejected'].includes(status)) {
-      res.status(400).json({ error: 'Statut invalide.' });
-      return;
-    }
-    const paidAt = status === 'paid' ? new Date().toISOString() : null;
-    await db.execute({
-      sql: `UPDATE payouts SET status = ?, reference = COALESCE(NULLIF(?, ''), reference), paid_at = COALESCE(?, paid_at) WHERE id = ?`,
-      args: [status, sanitizeText(reference, 80), paidAt, payoutId],
-    });
-    await logAudit(req.session!.userId, 'PROCESS_PAYOUT', payoutId, { status, reference });
-    res.json({ ok: true });
-  });
-
-  router.put('/admin/settings', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const { siteName, countries } = req.body || {};
-    if (siteName) {
-      await db.execute({
-        sql: `INSERT OR REPLACE INTO platform_settings (key, value_json) VALUES ('site_name', ?)`,
-        args: [JSON.stringify(sanitizeText(siteName, 40))],
-      });
-    }
-    if (Array.isArray(countries)) {
-      await db.execute({
-        sql: `INSERT OR REPLACE INTO platform_settings (key, value_json) VALUES ('countries', ?)`,
-        args: [JSON.stringify(countries)],
-      });
-    }
-    await logAudit(req.session!.userId, 'UPDATE_PLATFORM_SETTINGS', 'platform', { siteName });
-    res.json({ ok: true });
-  });
-
-  router.post('/admin/reconcile', requireSuperAdmin, async (req: AuthedRequest, res) => {
-    const staleRes = await db.execute(
-      `SELECT id, aggregator_ref FROM orders WHERE status = 'pending' AND created_at < ?`,
-      [new Date(Date.now() - 15 * 60_000).toISOString()]
+  router.get('/admin/events', requireSuperAdmin, async (_req, res) => {
+    const result = await db.execute(
+      `SELECT e.id, e.title, e.type, e.status, e.starts_at, e.ends_at, e.currency,
+              o.name AS organization_name,
+              (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v
+               WHERE v.event_id = e.id AND v.cancelled = 0) AS votes,
+              (SELECT COUNT(*) FROM tickets t
+               WHERE t.event_id = e.id AND t.status != 'cancelled') AS tickets_sold
+       FROM events e JOIN organizations o ON o.id = e.organization_id
+       ORDER BY e.created_at DESC LIMIT 500`,
     );
-    const provider = getPaymentProvider();
-    let reconciled = 0;
-    for (const row of staleRes.rows) {
-      const st = await provider.reconcileStatus(String(row.aggregator_ref));
-      if (st === 'paid') {
-        await processConfirmedPayment(String(row.id), 'payment.succeeded');
-        reconciled += 1;
-      }
+    res.json({ events: result.rows });
+  });
+
+  router.put('/admin/events/:id/status', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const action = req.body?.action;
+    if (!eventId || !['suspend', 'reactivate'].includes(action)) {
+      res.status(400).json({ error: 'Action de modération invalide.' });
+      return;
     }
-    await logAudit(req.session!.userId, 'RECONCILE_PENDING_ORDERS', 'orders', { checked: staleRes.rows.length, reconciled });
-    res.json({ checked: staleRes.rows.length, reconciled });
+
+    const eventResult = await db.execute({
+      sql: `SELECT id, status FROM events WHERE id = ?`,
+      args: [eventId],
+    });
+    const event = eventResult.rows[0];
+    if (!event) {
+      res.status(404).json({ error: 'Événement introuvable.' });
+      return;
+    }
+
+    let nextStatus = '';
+    let auditAction = '';
+    let details: Record<string, unknown> = {};
+    if (action === 'suspend') {
+      const currentStatus = String(event.status);
+      if (!['live', 'upcoming'].includes(currentStatus)) {
+        res.status(409).json({ error: 'Seuls les événements publiés peuvent être suspendus.' });
+        return;
+      }
+      nextStatus = 'suspended';
+      auditAction = 'ADMIN_SUSPEND_EVENT';
+      details = { previousStatus: currentStatus };
+    } else {
+      if (event.status !== 'suspended') {
+        res.status(409).json({ error: 'Cet événement n’est pas suspendu.' });
+        return;
+      }
+      const suspensionResult = await db.execute({
+        sql: `SELECT details_json FROM audit_logs
+              WHERE target = ? AND action = 'ADMIN_SUSPEND_EVENT'
+              ORDER BY created_at DESC LIMIT 1`,
+        args: [eventId],
+      });
+      try {
+        const suspensionDetails = JSON.parse(String(suspensionResult.rows[0]?.details_json || '{}')) as {
+          previousStatus?: string;
+        };
+        nextStatus = ['live', 'upcoming'].includes(String(suspensionDetails.previousStatus))
+          ? String(suspensionDetails.previousStatus)
+          : '';
+      } catch {
+        nextStatus = '';
+      }
+      if (!nextStatus) {
+        res.status(409).json({ error: 'Le statut initial de cet événement est introuvable.' });
+        return;
+      }
+      auditAction = 'ADMIN_REACTIVATE_EVENT';
+      details = { restoredStatus: nextStatus };
+    }
+
+    const update = await db.execute({
+      sql: `UPDATE events SET status = ? WHERE id = ? AND status = ?`,
+      args: [nextStatus, eventId, event.status],
+    });
+    if (update.rowsAffected !== 1) {
+      res.status(409).json({ error: 'Le statut de l’événement a changé. Actualisez la page.' });
+      return;
+    }
+    await logAudit(req.session!.userId, auditAction, eventId, details);
+    res.json({ ok: true, status: nextStatus });
   });
 
   return router;

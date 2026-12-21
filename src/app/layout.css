@@ -1263,7 +1263,7 @@
   }
 }
 
-/* Legacy compat for EventManagerPanel & SuperAdminDashboard */
+/* Legacy compatibility for EventManagerPanel */
 .dash-topbar {
   display: flex;
   flex-wrap: wrap;

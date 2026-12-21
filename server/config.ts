@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 
 export const SITE_NAME = process.env.SITE_NAME || 'VotesLab';
 
+const commissionBasisPoints = Number(process.env.PLATFORM_COMMISSION_BPS ?? 1200);
+if (!Number.isInteger(commissionBasisPoints) || commissionBasisPoints < 0 || commissionBasisPoints > 10000) {
+  throw new Error('PLATFORM_COMMISSION_BPS must be an integer between 0 and 10000.');
+}
+export const PLATFORM_COMMISSION_BPS = commissionBasisPoints;
+
 // In production, set SESSION_SECRET and use explicit service keys when external integrations require them.
 const ephemeralSecret = crypto.randomBytes(32).toString('hex');
 

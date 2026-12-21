@@ -841,7 +841,7 @@ export const OrganizerDashboard: React.FC<{
             </button>
           ))}
           {userRole === 'super_admin' && (
-            <button type="button" className="dash-nav-btn" onClick={() => navigate('/dashboard/admin')}>
+            <button type="button" className="dash-nav-btn" onClick={() => navigate('/admin')}>
               <span className="dash-nav-btn-inner">
                 <Icon name="lock" size={17} />
                 <span>Super Admin</span>

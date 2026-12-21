@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { verifySessionToken } from '../../../server/crypto.ts';
 import { db } from '../../../server/db.ts';
+import { AdminNavigation } from './AdminNavigation';
 import './admin.css';
 
 export default async function AdminLayout({
@@ -18,5 +19,10 @@ export default async function AdminLayout({
   });
   if (!user.rows[0]) redirect('/connexion');
 
-  return children;
+  return (
+    <div className="admin-layout">
+      <AdminNavigation />
+      {children}
+    </div>
+  );
 }

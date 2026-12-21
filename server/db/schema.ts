@@ -18,6 +18,7 @@ export const users = sqliteTable('users', {
   status: text('status').notNull().default('active'),
   twoFactorEnabled: integer('two_factor_enabled').notNull().default(0),
   createdAt: text('created_at').notNull(),
+  lastLoginAt: text('last_login_at'),
 });
 
 export const plans = sqliteTable('plans', {

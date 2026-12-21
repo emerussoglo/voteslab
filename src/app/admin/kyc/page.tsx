@@ -27,7 +27,7 @@ const dateText = (value: string) =>
   new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 
 export default function AdminKycListPage() {
-  const [status, setStatus] = useState<'all' | KycStatus>('en_attente');
+  const [status, setStatus] = useState<KycStatus>('en_attente');
   const [requests, setRequests] = useState<KycRequest[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -36,8 +36,9 @@ export default function AdminKycListPage() {
     setLoading(true);
     setError('');
     try {
-      const query = status === 'all' ? '' : `?status=${encodeURIComponent(status)}`;
-      const result = await apiFetch<{ requests: KycRequest[] }>(`/api/admin/kyc${query}`);
+      const result = await apiFetch<{ requests: KycRequest[] }>(
+        `/api/admin/kyc?status=${encodeURIComponent(status)}`,
+      );
       setRequests(result.requests);
     } catch (err) {
       setError((err as Error).message);
@@ -50,18 +51,13 @@ export default function AdminKycListPage() {
 
   return (
     <main className="admin-page">
-      <header className="admin-header">
+      <div className="admin-page-heading">
         <div>
-          <p className="admin-eyebrow">VotesLab · Administration</p>
+          <p className="admin-eyebrow">Administration</p>
           <h1>Vérification d’identité</h1>
           <p className="admin-muted">Consultez et traitez les demandes des organisateurs.</p>
         </div>
-        <nav className="admin-nav" aria-label="Administration">
-          <a href="/admin">Vue d’ensemble</a>
-          <a className="is-active" href="/admin/kyc">Demandes KYC</a>
-          <a href="/dashboard/admin">Gestion plateforme</a>
-        </nav>
-      </header>
+      </div>
       {error && <div className="admin-alert" role="alert">{error}</div>}
       <section className="admin-panel">
         <div className="admin-panel-heading">
@@ -71,11 +67,10 @@ export default function AdminKycListPage() {
           </div>
           <label className="admin-filter">
             <span className="admin-sr-only">Filtrer les demandes</span>
-            <select value={status} onChange={(event) => setStatus(event.target.value as 'all' | KycStatus)}>
+            <select value={status} onChange={(event) => setStatus(event.target.value as KycStatus)}>
               <option value="en_attente">En attente</option>
               <option value="approuvé">Approuvées</option>
               <option value="refusé">Refusées</option>
-              <option value="all">Toutes</option>
             </select>
           </label>
         </div>

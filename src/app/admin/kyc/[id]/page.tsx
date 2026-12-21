@@ -69,16 +69,12 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
 
   return (
     <main className="admin-page">
-      <header className="admin-header">
+      <div className="admin-page-heading">
         <div>
-          <p className="admin-eyebrow"><a href="/admin/kyc">Demandes KYC</a> · Détail</p>
+          <p className="admin-eyebrow"><a href="/admin/kyc">KYC</a> · Détail</p>
           <h1>Revue de dossier</h1>
         </div>
-        <nav className="admin-nav" aria-label="Administration">
-          <a href="/admin">Vue d’ensemble</a>
-          <a className="is-active" href="/admin/kyc">Demandes KYC</a>
-        </nav>
-      </header>
+      </div>
       {error && <div className="admin-alert" role="alert">{error}</div>}
       {loading ? <section className="admin-panel admin-empty">Chargement du dossier…</section> : request && (
         <>

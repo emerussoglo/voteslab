@@ -15,6 +15,13 @@ export const EVENT_CATEGORIES = [
   'Autre',
 ];
 
+const FieldError: React.FC<{ id: string; message?: string }> = ({ id, message }) =>
+  message ? (
+    <p id={id} role="alert" style={{ color: 'var(--danger)', fontSize: '0.77rem', fontWeight: 600, marginTop: 4 }}>
+      {message}
+    </p>
+  ) : null;
+
 export function toDatetimeLocal(iso?: string | null, fallbackOffsetDays = 0): string {
   const d = iso ? new Date(iso) : new Date(Date.now() + fallbackOffsetDays * 86400_000);
   if (Number.isNaN(d.getTime())) return '';
@@ -28,8 +35,9 @@ export const ImageDropzone: React.FC<{
   value: string;
   onChange: (next: string) => void;
   onPendingChange?: (pending: boolean) => void;
+  validationError?: string;
   aspectHeight?: number;
-}> = ({ label, helper = 'JPG, PNG ou WebP, 4 Mo maximum', value, onChange, onPendingChange, aspectHeight = 190 }) => {
+}> = ({ label, helper = 'JPG, PNG ou WebP, 4 Mo maximum', value, onChange, onPendingChange, validationError, aspectHeight = 190 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadErr, setUploadErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,6 +69,7 @@ export const ImageDropzone: React.FC<{
     if (!pendingFile) return;
     setUploadErr('');
     setBusy(true);
+    onPendingChange?.(true);
     try {
       const { url } = await uploadPublicImage(pendingFile);
       if (!url) throw new Error('Le serveur n’a pas renvoyé l’URL publique de l’image.');
@@ -72,6 +81,7 @@ export const ImageDropzone: React.FC<{
       setUploadErr((err as Error).message);
     } finally {
       setBusy(false);
+      onPendingChange?.(false);
     }
   };
 
@@ -176,6 +186,10 @@ export const ImageDropzone: React.FC<{
       {uploadErr && (
         <div style={{ fontSize: '0.77rem', color: 'var(--danger)', fontWeight: 600, marginTop: 4 }}>{uploadErr}</div>
       )}
+      <FieldError
+        id={`${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-validation-error`}
+        message={validationError}
+      />
 
     </div>
   );
@@ -222,29 +236,40 @@ export const VoteFormPage: React.FC<{
   const [logoUploading, setLogoUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!title.trim()) {
-      setError('Veuillez saisir le titre du vote.');
-      return;
-    }
-    if (!coverImage) {
-      setError('Choisissez une image et envoyez-la vers le stockage avant de créer le vote.');
-      return;
-    }
-    if (coverUploading || logoUploading) {
-      setError('Attendez la fin de l’envoi des images avant d’enregistrer.');
-      return;
-    }
+    const errors: Record<string, string> = {};
+    if (!title.trim()) errors.title = 'Le titre du vote est obligatoire.';
+    if (!coverImage) errors.coverImage = 'La couverture doit être envoyée vers R2 avant la création.';
+    if (coverUploading) errors.coverImage = 'Attendez la fin de l’envoi de la couverture, puis réessayez.';
+    if (logoUploading) errors.logoImage = 'Attendez la fin de l’envoi du logo, puis réessayez.';
     const startMs = new Date(startsAt).getTime();
     const endMs = new Date(endsAt).getTime();
-    if (!startsAt || !endsAt || Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
-      setError('La date de clôture doit être postérieure à l’ouverture des votes.');
+    if (!startsAt || Number.isNaN(startMs)) errors.startsAt = 'Saisissez une date de début valide.';
+    if (!endsAt || Number.isNaN(endMs)) errors.endsAt = 'Saisissez une date de clôture valide.';
+    else if (!Number.isNaN(startMs) && endMs <= startMs) errors.endsAt = 'La clôture doit être postérieure à l’ouverture.';
+    const parsedPrice = Number(votePrice);
+    if (voteMode !== 'free' && (!Number.isInteger(parsedPrice) || parsedPrice < 50)) {
+      errors.votePrice = 'Le prix d’un vote payant doit être un nombre entier d’au moins 50.';
+    }
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setError('Corrigez les champs signalés avant de créer le vote.');
       return;
     }
-    const numericPrice = voteMode === 'free' ? 0 : Math.max(50, Math.floor(Number(votePrice || 100)));
+    const numericPrice = voteMode === 'free' ? 0 : parsedPrice;
 
     setLoading(true);
     try {
@@ -285,7 +310,7 @@ export const VoteFormPage: React.FC<{
   };
 
   return (
-    <form onSubmit={handleSubmit} className="dash-animate-in">
+    <form noValidate onSubmit={handleSubmit} className="dash-animate-in">
       <button type="button" className="dash-back-link" onClick={onCancel}>
         ← {mode === 'edit' ? 'Retour au vote' : 'Votes'}
       </button>
@@ -301,6 +326,8 @@ export const VoteFormPage: React.FC<{
 
       {error && (
         <div
+          role="alert"
+          aria-live="assertive"
           style={{
             padding: '11px 15px',
             borderRadius: 14,
@@ -326,10 +353,17 @@ export const VoteFormPage: React.FC<{
               id="vl-vote-title"
               required
               className="vl-input"
+              aria-invalid={Boolean(fieldErrors.title)}
+              aria-describedby={fieldErrors.title ? 'vl-vote-title-error' : undefined}
               placeholder="Ex. : Miss Tech 2026 — Prix du public"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                clearFieldError('title');
+                setError('');
+              }}
             />
+            <FieldError id="vl-vote-title-error" message={fieldErrors.title} />
           </div>
 
           <div className="vl-field">
@@ -354,9 +388,16 @@ export const VoteFormPage: React.FC<{
                 type="datetime-local"
                 required
                 className="vl-input"
+                aria-invalid={Boolean(fieldErrors.startsAt)}
+                aria-describedby={fieldErrors.startsAt ? 'vl-vote-start-error' : undefined}
                 value={startsAt}
-                onChange={(e) => setStartsAt(e.target.value)}
+                onChange={(e) => {
+                  setStartsAt(e.target.value);
+                  clearFieldError('startsAt');
+                  setError('');
+                }}
               />
+              <FieldError id="vl-vote-start-error" message={fieldErrors.startsAt} />
             </div>
             <div className="vl-field">
               <label className="vl-label" htmlFor="vl-vote-end">Clôture des votes</label>
@@ -365,9 +406,16 @@ export const VoteFormPage: React.FC<{
                 type="datetime-local"
                 required
                 className="vl-input"
+                aria-invalid={Boolean(fieldErrors.endsAt)}
+                aria-describedby={fieldErrors.endsAt ? 'vl-vote-end-error' : undefined}
                 value={endsAt}
-                onChange={(e) => setEndsAt(e.target.value)}
+                onChange={(e) => {
+                  setEndsAt(e.target.value);
+                  clearFieldError('endsAt');
+                  setError('');
+                }}
               />
+              <FieldError id="vl-vote-end-error" message={fieldErrors.endsAt} />
             </div>
           </div>
 
@@ -437,9 +485,16 @@ export const VoteFormPage: React.FC<{
                   min={50}
                   required
                   className="vl-input tabular-nums"
+                  aria-invalid={Boolean(fieldErrors.votePrice)}
+                  aria-describedby={fieldErrors.votePrice ? 'vl-vote-price-error' : undefined}
                   value={votePrice}
-                  onChange={(e) => setVotePrice(e.target.value)}
+                  onChange={(e) => {
+                    setVotePrice(e.target.value);
+                    clearFieldError('votePrice');
+                    setError('');
+                  }}
                 />
+                <FieldError id="vl-vote-price-error" message={fieldErrors.votePrice} />
               </div>
             )}
           </div>
@@ -473,6 +528,7 @@ export const VoteFormPage: React.FC<{
               value={coverImage}
               onChange={setCoverImage}
               onPendingChange={setCoverUploading}
+              validationError={fieldErrors.coverImage}
               aspectHeight={190}
             />
             <ImageDropzone
@@ -481,6 +537,7 @@ export const VoteFormPage: React.FC<{
               value={logoImage}
               onChange={setLogoImage}
               onPendingChange={setLogoUploading}
+              validationError={fieldErrors.logoImage}
               aspectHeight={120}
             />
           </div>
@@ -489,9 +546,9 @@ export const VoteFormPage: React.FC<{
             <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={onCancel}>
               Annuler
             </button>
-            <button type="submit" className="btn btn-dark" disabled={loading || coverUploading || logoUploading}>
+            <button type="submit" className="btn btn-dark" disabled={loading}>
               {loading && <span className="btn-spinner" />}
-              {mode === 'edit' ? 'Enregistrer les modifications' : 'Créer le vote'}
+              {loading ? 'Enregistrement...' : mode === 'edit' ? 'Enregistrer les modifications' : 'Créer le vote'}
             </button>
           </div>
         </div>
@@ -545,26 +602,33 @@ export const TicketEventFormPage: React.FC<{
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!title.trim()) {
-      setError('Le titre de l’événement est requis.');
-      return;
-    }
-    if (!coverImage) {
-      setError('Choisissez une image et envoyez-la vers le stockage avant de créer la billetterie.');
-      return;
-    }
-    if (coverUploading || logoUploading) {
-      setError('Attendez la fin de l’envoi des images avant d’enregistrer.');
-      return;
-    }
+    const errors: Record<string, string> = {};
+    if (!title.trim()) errors.title = 'Le titre de l’événement est obligatoire.';
+    if (!coverImage) errors.coverImage = 'La couverture doit être envoyée vers R2 avant la création.';
+    if (coverUploading) errors.coverImage = 'Attendez la fin de l’envoi de la couverture, puis réessayez.';
+    if (logoUploading) errors.logoImage = 'Attendez la fin de l’envoi du logo, puis réessayez.';
     const startMs = new Date(startsAt).getTime();
     const endMs = new Date(endsAt).getTime();
-    if (!startsAt || !endsAt || Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
-      setError('La date de fin doit être postérieure à la date de début.');
+    if (!startsAt || Number.isNaN(startMs)) errors.startsAt = 'Saisissez une date de début valide.';
+    if (!endsAt || Number.isNaN(endMs)) errors.endsAt = 'Saisissez une date de fin valide.';
+    else if (!Number.isNaN(startMs) && endMs <= startMs) errors.endsAt = 'La fin doit être postérieure au début.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setError('Corrigez les champs signalés avant de créer la billetterie.');
       return;
     }
 
@@ -608,7 +672,7 @@ export const TicketEventFormPage: React.FC<{
   };
 
   return (
-    <form onSubmit={handleSubmit} className="dash-animate-in">
+    <form noValidate onSubmit={handleSubmit} className="dash-animate-in">
       <button type="button" className="dash-back-link" onClick={onCancel}>
         ← {mode === 'edit' ? 'Retour à l’événement' : 'Mes événements'}
       </button>
@@ -624,6 +688,8 @@ export const TicketEventFormPage: React.FC<{
 
       {error && (
         <div
+          role="alert"
+          aria-live="assertive"
           style={{
             padding: '11px 15px',
             borderRadius: 14,
@@ -649,10 +715,17 @@ export const TicketEventFormPage: React.FC<{
               id="vl-ev-title"
               required
               className="vl-input"
+              aria-invalid={Boolean(fieldErrors.title)}
+              aria-describedby={fieldErrors.title ? 'vl-ticket-title-error' : undefined}
               placeholder="Ex. : Nuit du Design 2026"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                clearFieldError('title');
+                setError('');
+              }}
             />
+            <FieldError id="vl-ticket-title-error" message={fieldErrors.title} />
           </div>
 
           <div className="vl-field">
@@ -724,9 +797,16 @@ export const TicketEventFormPage: React.FC<{
                 type="datetime-local"
                 required
                 className="vl-input"
+                aria-invalid={Boolean(fieldErrors.startsAt)}
+                aria-describedby={fieldErrors.startsAt ? 'vl-ticket-start-error' : undefined}
                 value={startsAt}
-                onChange={(e) => setStartsAt(e.target.value)}
+                onChange={(e) => {
+                  setStartsAt(e.target.value);
+                  clearFieldError('startsAt');
+                  setError('');
+                }}
               />
+              <FieldError id="vl-ticket-start-error" message={fieldErrors.startsAt} />
             </div>
             <div className="vl-field">
               <label className="vl-label" htmlFor="vl-ev-end">Fin</label>
@@ -735,9 +815,16 @@ export const TicketEventFormPage: React.FC<{
                 type="datetime-local"
                 required
                 className="vl-input"
+                aria-invalid={Boolean(fieldErrors.endsAt)}
+                aria-describedby={fieldErrors.endsAt ? 'vl-ticket-end-error' : undefined}
                 value={endsAt}
-                onChange={(e) => setEndsAt(e.target.value)}
+                onChange={(e) => {
+                  setEndsAt(e.target.value);
+                  clearFieldError('endsAt');
+                  setError('');
+                }}
               />
+              <FieldError id="vl-ticket-end-error" message={fieldErrors.endsAt} />
             </div>
           </div>
         </div>
@@ -752,6 +839,7 @@ export const TicketEventFormPage: React.FC<{
               value={coverImage}
               onChange={setCoverImage}
               onPendingChange={setCoverUploading}
+              validationError={fieldErrors.coverImage}
               aspectHeight={164}
             />
             <ImageDropzone
@@ -760,6 +848,7 @@ export const TicketEventFormPage: React.FC<{
               value={logoImage}
               onChange={setLogoImage}
               onPendingChange={setLogoUploading}
+              validationError={fieldErrors.logoImage}
               aspectHeight={120}
             />
           </div>
@@ -837,9 +926,9 @@ export const TicketEventFormPage: React.FC<{
             <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={onCancel}>
               Annuler
             </button>
-            <button type="submit" className="btn btn-dark" disabled={loading || coverUploading || logoUploading}>
+            <button type="submit" className="btn btn-dark" disabled={loading}>
               {loading && <span className="btn-spinner" />}
-              {mode === 'edit' ? 'Enregistrer' : '+ Créer l’événement'}
+              {loading ? 'Enregistrement...' : mode === 'edit' ? 'Enregistrer' : '+ Créer l’événement'}
             </button>
           </div>
         </div>

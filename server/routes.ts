@@ -19,6 +19,7 @@ import { db } from './db.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
 import {
   getPublicR2Url,
+  getPrivateR2ObjectMetadata,
   privateR2ObjectExists,
   signPrivateR2Object,
   uploadR2Object,
@@ -3511,13 +3512,18 @@ export function createApiRouter(): express.Router {
 
     try {
       const objectKey = String(key);
-      const contentType = /\.pdf$/i.test(objectKey)
+      const object = await getPrivateR2ObjectMetadata(objectKey);
+      if (!object) {
+        res.status(404).json({ error: 'Le document référencé dans Turso est absent du bucket privé R2.' });
+        return;
+      }
+      const contentType = object.contentType || (/\.pdf$/i.test(objectKey)
         ? 'application/pdf'
         : /\.png$/i.test(objectKey)
           ? 'image/png'
           : /\.webp$/i.test(objectKey)
             ? 'image/webp'
-            : 'image/jpeg';
+            : 'image/jpeg');
       const signedUrl = await signPrivateR2Object(objectKey, contentType);
       res.setHeader('Cache-Control', 'private, no-store');
       if (req.query.format === 'json') {
@@ -3526,8 +3532,18 @@ export function createApiRouter(): express.Router {
         res.redirect(302, signedUrl);
       }
     } catch (error) {
-      console.error('Failed to prepare private KYC document:', error);
-      res.status(502).json({ error: 'Impossible de charger ce document KYC. Réessayez plus tard.' });
+      const errorName =
+        typeof error === 'object' && error !== null && 'name' in error
+          ? String(error.name)
+          : 'R2Error';
+      const statusCode =
+        typeof error === 'object' && error !== null && '$metadata' in error
+          ? (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
+          : undefined;
+      console.error('Failed to prepare private KYC document:', { errorName, statusCode });
+      res.status(502).json({
+        error: `R2 n’a pas pu préparer ce document (${errorName}${statusCode ? `, HTTP ${statusCode}` : ''}). Vérifiez la configuration du bucket privé et ses autorisations.`,
+      });
     }
   });
 

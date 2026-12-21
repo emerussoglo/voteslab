@@ -33,6 +33,7 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
   const [documentVersion, setDocumentVersion] = useState(0);
   const [imageScale, setImageScale] = useState(1);
   const [documentError, setDocumentError] = useState(false);
+  const [documentErrorMessage, setDocumentErrorMessage] = useState('');
   const [loadingDocument, setLoadingDocument] = useState(false);
 
   const load = useCallback(async () => {
@@ -71,6 +72,7 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
   const openDocument = async (document: KycDocument) => {
     setLoadingDocument(true);
     setDocumentError(false);
+    setDocumentErrorMessage('');
     try {
       const freshDocument = await getFreshDocument(document);
       if (freshDocument.contentType === 'application/pdf') {
@@ -81,7 +83,9 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
         setViewingDocument(freshDocument);
       }
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      setError(message);
+      setDocumentErrorMessage(message);
       setDocumentError(true);
     } finally {
       setLoadingDocument(false);
@@ -92,12 +96,15 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
     if (!viewingDocument) return;
     setLoadingDocument(true);
     setDocumentError(false);
+    setDocumentErrorMessage('');
     try {
       const freshDocument = await getFreshDocument(viewingDocument);
       setViewingDocument(freshDocument);
       setDocumentVersion((version) => version + 1);
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      setError(message);
+      setDocumentErrorMessage(message);
       setDocumentError(true);
     } finally {
       setLoadingDocument(false);
@@ -246,7 +253,10 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
             <div className="admin-document-viewer-content">
               {documentError ? (
                 <div className="admin-document-viewer-error" role="alert">
-                  <p>Impossible de charger cette image. Le lien temporaire a peut-être expiré.</p>
+                  <p>
+                    {documentErrorMessage ||
+                      'R2 a refusé le chargement : le lien a expiré, le document est absent ou le bucket privé est inaccessible.'}
+                  </p>
                   <button type="button" className="admin-button" disabled={loadingDocument} onClick={() => void reloadDocument()}>
                     {loadingDocument ? 'Chargement…' : 'Régénérer le lien'}
                   </button>
@@ -257,7 +267,10 @@ export default function AdminKycDetailPage({ params }: { params: Promise<{ id: s
                   src={viewingDocument.url}
                   alt={`${viewingDocument.label} fourni`}
                   style={{ transform: `scale(${imageScale})` }}
-                  onError={() => setDocumentError(true)}
+                  onError={() => {
+                    setDocumentErrorMessage('R2 a refusé le chargement de l’image. Le lien a peut-être expiré ou le bucket privé est inaccessible.');
+                    setDocumentError(true);
+                  }}
                 />
               )}
             </div>

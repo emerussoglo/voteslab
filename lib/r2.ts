@@ -61,17 +61,23 @@ export async function uploadR2Object(
 }
 
 export async function privateR2ObjectExists(key: string): Promise<boolean> {
+  return (await getPrivateR2ObjectMetadata(key)) !== null;
+}
+
+export async function getPrivateR2ObjectMetadata(
+  key: string,
+): Promise<{ contentType?: string } | null> {
   try {
-    await getR2Client().send(
+    const result = await getR2Client().send(
       new HeadObjectCommand({ Bucket: getPrivateBucketName(), Key: key }),
     );
-    return true;
+    return { contentType: result.ContentType };
   } catch (error) {
     const statusCode =
       typeof error === 'object' && error !== null && '$metadata' in error
         ? (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
         : undefined;
-    if (statusCode === 404) return false;
+    if (statusCode === 404) return null;
     throw error;
   }
 }

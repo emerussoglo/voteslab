@@ -283,6 +283,7 @@ export const OrganizerDashboard: React.FC<{
   const [finances, setFinances] = useState<FinancesPayload | null>(null);
   const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [dashboardError, setDashboardError] = useState('');
+  const [createSuccess, setCreateSuccess] = useState('');
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedInitialSubTab, setSelectedInitialSubTab] = useState<string | undefined>(undefined);
@@ -537,6 +538,7 @@ export const OrganizerDashboard: React.FC<{
   };
 
   const openCreatePage = (kind: 'vote' | 'ticket') => {
+    setCreateSuccess('');
     setCreateMenuOpen(false);
     setMobileDrawerOpen(false);
     setSelectedEventId(null);
@@ -1121,6 +1123,7 @@ export const OrganizerDashboard: React.FC<{
             <div className="dash-page-head no-print">
               <div>
                 {dashboardError && <p role="alert" style={{ color: '#b42318', marginTop: 8 }}>{dashboardError}</p>}
+                {createSuccess && <p role="status" style={{ color: 'var(--ok)', marginTop: 8 }}>{createSuccess}</p>}
                 <div className="dash-eyebrow">{pageMeta[tab].eyebrow}</div>
                 <h1>{pageMeta[tab].title}</h1>
               </div>
@@ -1230,11 +1233,12 @@ export const OrganizerDashboard: React.FC<{
                 setCreateMode(null);
                 setTab('votes');
                 setSelectedInitialSubTab(undefined);
-                setSelectedEventId(saved.id);
+                setSelectedEventId(null);
+                setCreateSuccess('Vote créé en brouillon. Vous le retrouverez dans la liste des votes.');
                 if (window.location.pathname === '/dashboard/creer') {
                   window.history.replaceState({}, '', '/dashboard?tab=votes');
                 }
-                loadAll();
+                void loadAll();
               }}
             />
           ) : createMode === 'ticket' ? (
@@ -1251,12 +1255,13 @@ export const OrganizerDashboard: React.FC<{
               onSaved={(saved) => {
                 setCreateMode(null);
                 setTab('ticketing');
-                setSelectedInitialSubTab('details');
-                setSelectedEventId(saved.id);
+                setSelectedInitialSubTab(undefined);
+                setSelectedEventId(null);
+                setCreateSuccess('Billetterie créée en brouillon. Vous la retrouverez dans la liste des événements.');
                 if (window.location.pathname === '/dashboard/creer') {
                   window.history.replaceState({}, '', '/dashboard?tab=ticketing');
                 }
-                loadAll();
+                void loadAll();
               }}
             />
           ) : selectedEventId ? (

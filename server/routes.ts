@@ -1760,11 +1760,6 @@ export function createApiRouter(): express.Router {
       args: [orgId],
     });
 
-    const userRes = await db.execute({
-      sql: `SELECT id, email, phone, name, COALESCE(country, 'BJ') as country, platform_role, two_factor_enabled FROM users WHERE id = ?`,
-      args: [req.session!.userId],
-    });
-
     const paidOutRes = await db.execute({
       sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
       args: [orgId],
@@ -1851,7 +1846,6 @@ export function createApiRouter(): express.Router {
     }
 
     res.json({
-      user: userRes.rows[0] || null,
       organization: org ? { ...org, commission_bp: PLATFORM_COMMISSION_BPS } : org,
       kycStatus,
       kycData,
@@ -3048,6 +3042,10 @@ export function createApiRouter(): express.Router {
   });
 
   router.get('/dashboard/kyc', requireAuth, async (req: AuthedRequest, res) => {
+    if (req.session?.role !== 'organizer' || !req.session.orgId) {
+      res.status(403).json({ error: 'Une organisation est requise pour consulter le statut KYC.' });
+      return;
+    }
     const request = await db.execute({
       sql: `SELECT id, status, document_type AS documentType, full_name AS fullName, country, phone,
                    rejection_reason AS rejectionReason, requested_at AS requestedAt, decided_at AS decidedAt
@@ -3137,38 +3135,54 @@ export function createApiRouter(): express.Router {
       holderName: sanitizeText(body.holderName, 120) || fullName,
     };
 
-    await db.batch(
-      [
-        {
-          sql: `INSERT INTO kyc_requests
-                (id, user_id, status, document_type, full_name, country, phone, recto_key, verso_key, selfie_key, proof_key, rejection_reason, requested_at)
-                VALUES (?, ?, 'en_attente', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-          args: [
-            requestId,
-            session.userId,
-            documentType,
-            fullName,
-            country,
-            phone,
-            rectoKey,
-            versoKey,
-            selfieKey,
-            proofKey || null,
-            now,
-          ],
-        },
-        {
-          sql: `UPDATE organizations SET kyc_status = 'pending', kyc_data_json = ?, payout_method = ?, payout_account = ? WHERE id = ?`,
-          args: [JSON.stringify(kycData), kycData.network, kycData.payoutNumber, session.orgId],
-        },
-        {
-          sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
-                VALUES (?, ?, 'SUBMIT_KYC', ?, ?, ?)`,
-          args: [generateId('aud'), session.userId, requestId, JSON.stringify({ country, documentType }), now],
-        },
-      ],
-      'write',
-    );
+    const transaction = await db.transaction('write');
+    try {
+      const latestRequest = await transaction.execute({
+        sql: `SELECT status FROM kyc_requests WHERE user_id = ? ORDER BY requested_at DESC LIMIT 1`,
+        args: [session.userId],
+      });
+      if (latestRequest.rows[0]?.status === 'en_attente' || latestRequest.rows[0]?.status === 'approuvé') {
+        await transaction.rollback();
+        res.status(409).json({ error: 'Une demande est déjà en cours ou votre identité est déjà approuvée.' });
+        return;
+      }
+
+      await transaction.batch(
+        [
+          {
+            sql: `INSERT INTO kyc_requests
+                  (id, user_id, status, document_type, full_name, country, phone, recto_key, verso_key, selfie_key, proof_key, rejection_reason, requested_at)
+                  VALUES (?, ?, 'en_attente', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+            args: [
+              requestId,
+              session.userId,
+              documentType,
+              fullName,
+              country,
+              phone,
+              rectoKey,
+              versoKey,
+              selfieKey,
+              proofKey || null,
+              now,
+            ],
+          },
+          {
+            sql: `UPDATE organizations SET kyc_status = 'pending', kyc_data_json = ?, payout_method = ?, payout_account = ? WHERE id = ?`,
+            args: [JSON.stringify(kycData), kycData.network, kycData.payoutNumber, session.orgId],
+          },
+          {
+            sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
+                  VALUES (?, ?, 'SUBMIT_KYC', ?, ?, ?)`,
+            args: [generateId('aud'), session.userId, requestId, JSON.stringify({ country, documentType }), now],
+          },
+        ],
+      );
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
     res.status(201).json({ ok: true, requestId, status: 'en_attente' });
   });
 

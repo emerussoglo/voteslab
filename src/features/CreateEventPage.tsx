@@ -3,6 +3,7 @@ import { apiFetch } from '../lib/api';
 import { CountryFlag } from '../components/CountryFlag';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
+import { useDashboardUser } from '../app/dashboard/DashboardUserContext';
 
 const COVER_PRESETS = [
   { label: 'Cérémonie Awards', url: '/src/assets/images/hero_awards_stage_1796410276820.jpg' },
@@ -18,6 +19,7 @@ export const CreateEventPage: React.FC<{
   initialType?: 'vote' | 'ticket' | 'both';
   navigate: (path: string) => void;
 }> = ({ config, initialType = 'vote', navigate }) => {
+  const dashboardUser = useDashboardUser();
   const [stepIdx, setStepIdx] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -80,28 +82,20 @@ export const CreateEventPage: React.FC<{
   }, [initialType]);
 
   useEffect(() => {
-    apiFetch<{ user: { country?: string } | null }>('/api/dashboard/overview')
-      .then((res) => {
-        if (!res.user) {
-          navigate('/connexion');
-          return;
-        }
-        const userCountry = res.user.country || 'BJ';
-        setCountry(userCountry);
-        const defaultCities: Record<string, string> = {
-          BJ: 'Cotonou',
-          BF: 'Ouagadougou',
-          CI: 'Abidjan',
-          CM: 'Douala',
-          SN: 'Dakar',
-          TG: 'Lomé',
-        };
-        setCity(defaultCities[userCountry] || '');
-        const found = config.countries.find((c) => c.code === userCountry);
-        if (found) setCurrency(found.currency);
-      })
-      .catch(() => navigate('/connexion'));
-  }, [config.countries, navigate]);
+    const userCountry = dashboardUser.country || 'BJ';
+    setCountry(userCountry);
+    const defaultCities: Record<string, string> = {
+      BJ: 'Cotonou',
+      BF: 'Ouagadougou',
+      CI: 'Abidjan',
+      CM: 'Douala',
+      SN: 'Dakar',
+      TG: 'Lomé',
+    };
+    setCity(defaultCities[userCountry] || '');
+    const found = config.countries.find((c) => c.code === userCountry);
+    if (found) setCurrency(found.currency);
+  }, [config.countries, dashboardUser.country]);
 
   const steps: { id: StepId; label: string }[] =
     type === 'ticket'

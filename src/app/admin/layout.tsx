@@ -13,11 +13,31 @@ export default async function AdminLayout({
   if (!session) redirect('/connexion');
   if (session.role !== 'super_admin') redirect('/dashboard');
 
-  const user = await db.execute({
-    sql: `SELECT id FROM users WHERE id = ? AND platform_role = 'super_admin' AND status = 'active'`,
-    args: [session.userId],
-  });
-  if (!user.rows[0]) redirect('/connexion');
+  let authorized = false;
+  try {
+    const user = await db.execute({
+      sql: `SELECT id FROM users WHERE id = ? AND platform_role = 'super_admin' AND status = 'active'`,
+      args: [session.userId],
+    });
+    authorized = Boolean(user.rows[0]);
+  } catch (error) {
+    console.error('Failed to verify admin access:', error);
+    return (
+      <div className="admin-layout">
+        <main className="admin-page" role="alert">
+          <section className="admin-panel">
+            <p className="admin-eyebrow">Administration</p>
+            <h1>Vérification indisponible</h1>
+            <p className="admin-muted">
+              La base de données ne permet pas de vérifier votre accès. Réessayez dans quelques instants.
+            </p>
+            <a className="admin-link" href="/admin">Réessayer</a>
+          </section>
+        </main>
+      </div>
+    );
+  }
+  if (!authorized) redirect('/connexion');
 
   return (
     <div className="admin-layout">

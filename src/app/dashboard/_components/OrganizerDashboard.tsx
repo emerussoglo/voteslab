@@ -8,16 +8,7 @@ import { Icon, type IconName } from '../../../components/Icons';
 import { PegtopLoader } from '../../../components/PegtopLoader';
 import type { AppConfig } from '../../../components/PublicLayout';
 import { uploadPrivateKycFile } from '../../../lib/upload';
-
-interface DashboardUser {
-  id: string;
-  email: string;
-  phone: string;
-  name: string;
-  country: string;
-  platform_role: string;
-  two_factor_enabled: number;
-}
+import { useDashboardUser } from '../DashboardUserContext';
 
 interface DashboardNotification {
   id: string;
@@ -44,7 +35,6 @@ interface DashboardOrder {
 }
 
 interface OverviewPayload {
-  user: DashboardUser | null;
   kycStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
   kycRequest: {
     id: string;
@@ -201,7 +191,6 @@ export const DASHBOARD_SECTION_TABS: Record<string, DashTab> = {
 };
 
 const EMPTY_OVERVIEW: OverviewPayload = {
-  user: null,
   kycStatus: 'unverified',
   kycRequest: null,
   kycData: {},
@@ -268,6 +257,7 @@ export const OrganizerDashboard: React.FC<{
   navigate: (path: string) => void;
   onLogout: () => void;
 }> = ({ config, userRole, initialTab, initialCreateMode = null, navigate, onLogout }) => {
+  const dashboardUser = useDashboardUser();
   const [tab, setTab] = useState<DashTab>(() => {
     if (initialTab) return initialTab;
     if (initialCreateMode === 'ticket') return 'ticketing';
@@ -279,6 +269,10 @@ export const OrganizerDashboard: React.FC<{
     return qTab && valid.includes(qTab as DashTab) ? (qTab as DashTab) : 'home';
   });
   const [overview, setOverview] = useState<OverviewPayload>(EMPTY_OVERVIEW);
+  const [kycStatusLoading, setKycStatusLoading] = useState(tab === 'kyc');
+  const [kycStatusError, setKycStatusError] = useState('');
+  const [kycResubmissionOpen, setKycResubmissionOpen] = useState(false);
+  const kycStatusFetched = useRef(false);
   const [finances, setFinances] = useState<FinancesPayload | null>(null);
   const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [dashboardError, setDashboardError] = useState('');
@@ -331,9 +325,9 @@ export const OrganizerDashboard: React.FC<{
   const [kycNetwork, setKycNetwork] = useState('wave');
   const [kycPayoutNumber, setKycPayoutNumber] = useState('');
   const [kycHolderName, setKycHolderName] = useState('');
-  const [kycFullName, setKycFullName] = useState('');
-  const [kycCountry, setKycCountry] = useState('BJ');
-  const [kycContactPhone, setKycContactPhone] = useState('');
+  const [kycFullName, setKycFullName] = useState(dashboardUser.name);
+  const [kycCountry, setKycCountry] = useState(dashboardUser.country || 'BJ');
+  const [kycContactPhone, setKycContactPhone] = useState(dashboardUser.phone || '');
   const [kycRectoKey, setKycRectoKey] = useState('');
   const [kycVersoKey, setKycVersoKey] = useState('');
   const [kycSelfieKey, setKycSelfieKey] = useState('');
@@ -343,7 +337,6 @@ export const OrganizerDashboard: React.FC<{
   const [kycVersoName, setKycVersoName] = useState('');
   const [kycSelfieName, setKycSelfieName] = useState('');
   const [kycSaving, setKycSaving] = useState(false);
-  const [kycMsg, setKycMsg] = useState('');
   const [kycErr, setKycErr] = useState('');
 
   // Team invite
@@ -352,10 +345,11 @@ export const OrganizerDashboard: React.FC<{
   const [inviteRole, setInviteRole] = useState('scanner');
 
   // Security & Profile forms
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [profilePhone, setProfilePhone] = useState('');
-  const [profileCountry, setProfileCountry] = useState('BJ');
+  const [firstName, setFirstName] = useState(() => splitFullName(dashboardUser.name).firstName);
+  const [lastName, setLastName] = useState(() => splitFullName(dashboardUser.name).lastName);
+  const [displayUserName, setDisplayUserName] = useState(dashboardUser.name);
+  const [profilePhone, setProfilePhone] = useState(dashboardUser.phone || '');
+  const [profileCountry, setProfileCountry] = useState(dashboardUser.country || 'BJ');
   const [profileMsg, setProfileMsg] = useState('');
   const [profileErr, setProfileErr] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
@@ -370,36 +364,27 @@ export const OrganizerDashboard: React.FC<{
   const [pwdErr, setPwdErr] = useState('');
   const [pwdSaving, setPwdSaving] = useState(false);
 
-  const [twoFactor, setTwoFactor] = useState(false);
+  const [twoFactor, setTwoFactor] = useState(Boolean(dashboardUser.two_factor_enabled));
   const [accountPayoutMethod, setAccountPayoutMethod] = useState('wave');
   const [accountPayoutPhone, setAccountPayoutPhone] = useState('');
   const [accountMsg, setAccountMsg] = useState('');
   const [accountSaving, setAccountSaving] = useState(false);
-  const [profileLoading, setProfileLoading] = useState(initialTab === 'security');
   const [walletLoading, setWalletLoading] = useState(initialTab === 'wallet');
+  const updateOverview = useCallback((next: OverviewPayload) => {
+    setOverview((current) => kycStatusFetched.current
+      ? { ...next, kycStatus: current.kycStatus, kycRequest: current.kycRequest }
+      : next);
+  }, []);
   const loadAll = useCallback(() => {
     setDashboardError('');
     const req = apiFetch<OverviewPayload>('/api/dashboard/overview');
     req
       .then((res) => {
-        setOverview(res);
+        updateOverview(res);
         setPayoutMethod(res.organization.payout_method || 'wave');
         setPayoutAccount(res.organization.payout_account || '');
         setAccountPayoutMethod(res.organization.payout_method || 'wave');
         setAccountPayoutPhone(res.organization.payout_account || '');
-        if (res.user) {
-          setTwoFactor(Boolean(res.user.two_factor_enabled));
-          const parts = splitFullName(res.user.name || '');
-          setFirstName(parts.firstName);
-          setLastName(parts.lastName);
-          setProfilePhone(res.user.phone || '');
-          setProfileCountry(res.user.country || 'BJ');
-          setKycFullName((prev) => prev || res.user?.name || '');
-          setKycCountry(res.user.country || 'BJ');
-          setKycContactPhone((prev) => prev || res.user?.phone || '');
-          setKycHolderName((prev) => prev || res.user?.name || '');
-          setKycPayoutNumber((prev) => prev || res.user?.phone || res.organization.payout_account || '');
-        }
         if (res.kycRequest) {
           setKycFullName(res.kycRequest.fullName);
           setKycCountry(res.kycRequest.country);
@@ -428,11 +413,51 @@ export const OrganizerDashboard: React.FC<{
     apiFetch<{ members: typeof members }>('/api/dashboard/team')
       .then((r) => setMembers(r.members))
       .catch(() => setDashboardError('Impossible de charger les membres de l’équipe.'));
-  }, [navigate]);
+  }, [updateOverview]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  const loadKycStatus = useCallback(async () => {
+    setKycStatusLoading(true);
+    setKycStatusError('');
+    try {
+      const { request } = await apiFetch<{
+        request: OverviewPayload['kycRequest'];
+      }>('/api/dashboard/kyc');
+      const status = request?.status === 'en_attente'
+        ? 'pending'
+        : request?.status === 'approuvé'
+          ? 'verified'
+          : request?.status === 'refusé'
+            ? 'rejected'
+            : 'unverified';
+      kycStatusFetched.current = true;
+      setOverview((current) => ({ ...current, kycRequest: request, kycStatus: status }));
+      if (status !== 'rejected') setKycResubmissionOpen(false);
+    } catch (error) {
+      setKycStatusError((error as Error).message);
+    } finally {
+      setKycStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'kyc') return;
+    void loadKycStatus();
+    const interval = window.setInterval(() => void loadKycStatus(), 30_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void loadKycStatus();
+    };
+    window.addEventListener('focus', onVisibilityChange);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onVisibilityChange);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [tab, loadKycStatus]);
 
   const refreshWallet = useCallback(() => {
     setDashboardError('');
@@ -478,18 +503,14 @@ export const OrganizerDashboard: React.FC<{
     if (initialTab) {
       setTab(initialTab);
       if (initialTab === 'wallet') refreshWallet();
-      if (initialTab === 'security') {
-        withMinDelay(
-          apiFetch<OverviewPayload>('/api/dashboard/overview')
-            .then(setOverview)
-            .catch(() => setDashboardError('Impossible de charger le profil.')),
-          700,
-        ).finally(() => setProfileLoading(false));
-      }
     }
   }, [initialTab, refreshWallet]);
 
   const switchTab = (next: DashTab) => {
+    if (next === 'kyc') {
+      setKycStatusLoading(true);
+      setKycStatusError('');
+    }
     setTab(next);
     setSelectedEventId(null);
     setSelectedInitialSubTab(undefined);
@@ -504,20 +525,12 @@ export const OrganizerDashboard: React.FC<{
     } else if (next === 'reports') {
       void Promise.all([
         apiFetch<OverviewPayload>('/api/dashboard/overview')
-          .then(setOverview)
+          .then(updateOverview)
           .catch(() => setDashboardError('Impossible de charger les données du tableau de bord.')),
         apiFetch<FinancesPayload>('/api/dashboard/finances')
           .then(setFinances)
           .catch(() => setDashboardError('Impossible de charger les données financières.')),
       ]);
-    } else if (next === 'security') {
-      setProfileLoading(true);
-      withMinDelay(
-        apiFetch<OverviewPayload>('/api/dashboard/overview')
-          .then((res) => setOverview(res))
-          .catch(() => setDashboardError('Impossible de charger le profil.')),
-        2000
-      ).finally(() => setProfileLoading(false));
     }
   };
 
@@ -624,7 +637,6 @@ export const OrganizerDashboard: React.FC<{
   const handleKycSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setKycErr('');
-    setKycMsg('');
     if (!kycRectoKey || !kycVersoKey || !kycSelfieKey) {
       setKycErr('Téléversez le recto, le verso et le selfie avant d’envoyer votre demande.');
       return;
@@ -651,8 +663,9 @@ export const OrganizerDashboard: React.FC<{
           holderName: kycHolderName,
         }),
       });
-      setKycMsg('Votre demande a été envoyée et est en attente de vérification.');
-      loadAll();
+      await loadKycStatus();
+      setKycResubmissionOpen(false);
+      navigate(DASHBOARD_TAB_PATHS.kyc);
     } catch (err) {
       setKycErr((err as Error).message);
     } finally {
@@ -673,6 +686,7 @@ export const OrganizerDashboard: React.FC<{
         }),
         2000
       );
+      setDisplayUserName([firstName.trim(), lastName.trim()].filter(Boolean).join(' '));
       setProfileMsg('Profil mis à jour avec succès.');
       loadAll();
       setTimeout(() => setProfileMsg(''), 3000);
@@ -708,8 +722,8 @@ export const OrganizerDashboard: React.FC<{
     }
   };
 
-  const currentUserName = overview.user?.name || overview.organization.name || 'Organisateur';
-  const currentUserEmail = overview.user?.email || '';
+  const currentUserName = displayUserName || overview.organization.name || 'Organisateur';
+  const currentUserEmail = dashboardUser.email;
   const userFirstName = splitFullName(currentUserName).firstName || currentUserName;
   const userInitials = getInitials(currentUserName);
   const displayBalance = finances?.summary.availableBalance ?? overview.availableBalance ?? 0;
@@ -1203,7 +1217,7 @@ export const OrganizerDashboard: React.FC<{
             <VoteFormPage
               mode="create"
               config={config}
-              defaultCountry={overview.user?.country || 'BJ'}
+              defaultCountry={dashboardUser.country || 'BJ'}
               onCancel={() => {
                 setCreateMode(null);
                 if (window.location.pathname === '/dashboard/creer') {
@@ -1225,7 +1239,7 @@ export const OrganizerDashboard: React.FC<{
             <TicketEventFormPage
               mode="create"
               config={config}
-              defaultCountry={overview.user?.country || 'BJ'}
+              defaultCountry={dashboardUser.country || 'BJ'}
               onCancel={() => {
                 setCreateMode(null);
                 if (window.location.pathname === '/dashboard/creer') {
@@ -2123,7 +2137,7 @@ export const OrganizerDashboard: React.FC<{
                           onClick={() => {
                             setReportPeriod(p.id);
                             apiFetch<OverviewPayload>('/api/dashboard/overview')
-                              .then(setOverview)
+                              .then(updateOverview)
                               .catch(() => setDashboardError('Impossible de charger les rapports.'));
                           }}
                         >
@@ -2299,20 +2313,49 @@ export const OrganizerDashboard: React.FC<{
                     </div>
                   </div>
 
-                  {/* Right KYC Form */}
-                  {kycStatus === 'pending' || kycStatus === 'verified' ? (
+                  {/* KYC status is refreshed from the server whenever this tab is visited. */}
+                  {kycStatusLoading ? (
+                    <div className="dash-card" style={{ padding: 24 }} aria-busy="true">
+                      Chargement du statut de votre demande…
+                    </div>
+                  ) : kycStatusError ? (
+                    <div className="dash-card" style={{ padding: 24 }} role="alert">
+                      <h3>Statut indisponible</h3>
+                      <p className="text-soft" style={{ marginTop: 10 }}>{kycStatusError}</p>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadKycStatus()}>
+                        Réessayer
+                      </button>
+                    </div>
+                  ) : kycStatus === 'pending' ? (
                     <div className="dash-card" style={{ padding: 24 }}>
-                      <h3>{kycStatus === 'verified' ? 'Identité approuvée' : 'Demande en cours de vérification'}</h3>
+                      <h3>Demande en attente</h3>
                       <p className="text-soft" style={{ marginTop: 10 }}>
-                        {kycStatus === 'verified'
-                          ? 'Votre compte organisateur est vérifié. Vous pouvez publier vos événements.'
-                          : 'Votre demande a bien été reçue. Vous pourrez déposer une nouvelle demande si elle est refusée.'}
+                        Votre demande a été envoyée le {overview.kycRequest?.requestedAt
+                          ? formatDateShort(overview.kycRequest.requestedAt)
+                          : '—'} et attend sa vérification.
                       </p>
-                      {overview.kycRequest?.rejectionReason && (
-                        <div style={{ marginTop: 12, padding: 12, borderRadius: 12, background: 'var(--danger-tint)', color: 'var(--danger)' }}>
-                          Motif de refus : {overview.kycRequest.rejectionReason}
-                        </div>
-                      )}
+                    </div>
+                  ) : kycStatus === 'verified' ? (
+                    <div className="dash-card" style={{ padding: 24 }}>
+                      <h3>Compte validé</h3>
+                      <p className="text-soft" style={{ marginTop: 10 }}>
+                        Votre identité est approuvée. Vous pouvez publier vos événements.
+                      </p>
+                    </div>
+                  ) : kycStatus === 'rejected' && !kycResubmissionOpen ? (
+                    <div className="dash-card" style={{ padding: 24 }}>
+                      <h3>Demande refusée</h3>
+                      <p className="text-soft" style={{ marginTop: 10 }}>
+                        Motif du refus : {overview.kycRequest?.rejectionReason || 'Aucun motif communiqué.'}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn-dark"
+                        style={{ marginTop: 16 }}
+                        onClick={() => setKycResubmissionOpen(true)}
+                      >
+                        Soumettre une nouvelle demande
+                      </button>
                     </div>
                   ) : (
                   <form onSubmit={handleKycSubmit} className="dash-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -2320,17 +2363,12 @@ export const OrganizerDashboard: React.FC<{
 
                     {kycStatus === 'rejected' && overview.kycRequest?.rejectionReason && (
                       <div style={{ padding: '10px 14px', borderRadius: 12, backgroundColor: 'var(--danger-tint)', color: 'var(--danger)', fontSize: '0.82rem' }}>
-                        Votre demande précédente a été refusée : {overview.kycRequest.rejectionReason}. Vous pouvez envoyer une nouvelle demande.
+                        Demande précédente refusée : {overview.kycRequest.rejectionReason}
                       </div>
                     )}
                     {kycErr && (
                       <div style={{ padding: '10px 14px', borderRadius: 12, backgroundColor: 'var(--danger-tint)', color: 'var(--danger)', fontSize: '0.82rem' }}>
                         {kycErr}
-                      </div>
-                    )}
-                    {kycMsg && (
-                      <div style={{ padding: '10px 14px', borderRadius: 12, backgroundColor: 'var(--ok-tint)', color: 'var(--ok)', fontSize: '0.82rem', fontWeight: 600 }}>
-                        {kycMsg}
                       </div>
                     )}
 
@@ -2523,11 +2561,6 @@ export const OrganizerDashboard: React.FC<{
 
               {/* ============ SÉCURITÉ & PROFIL ============ */}
               {tab === 'security' && (
-                profileLoading ? (
-                  <div className="dash-card" style={{ padding: 48, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 280 }}>
-                    <PegtopLoader label="Chargement du profil..." />
-                  </div>
-                ) : (
                 <div className="dash-profile-grid">
                   {/* Informations personnelles */}
                   <form onSubmit={handleProfileSave} className="dash-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -2707,7 +2740,6 @@ export const OrganizerDashboard: React.FC<{
                     </form>
                   </div>
                 </div>
-                )
               )}
 
               {/* ============ NOTIFICATIONS (UNIQUEMENT QUAND IL Y EN A) ============ */}

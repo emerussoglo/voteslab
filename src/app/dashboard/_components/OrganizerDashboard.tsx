@@ -7,6 +7,7 @@ import { EventManagerPanel } from './EventManagerPanel';
 import { Icon, type IconName } from '../../../components/Icons';
 import { PegtopLoader } from '../../../components/PegtopLoader';
 import type { AppConfig } from '../../../components/PublicLayout';
+import { uploadPrivateKycFile } from '../../../lib/upload';
 
 interface DashboardUser {
   id: string;
@@ -45,6 +46,17 @@ interface DashboardOrder {
 interface OverviewPayload {
   user: DashboardUser | null;
   kycStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
+  kycRequest: {
+    id: string;
+    status: 'en_attente' | 'approuvé' | 'refusé';
+    documentType: string;
+    fullName: string;
+    country: string;
+    phone: string;
+    rejectionReason: string | null;
+    requestedAt: string;
+    decidedAt: string | null;
+  } | null;
   kycData: {
     entityType?: 'particulier' | 'entreprise' | 'association';
     idType?: string;
@@ -191,6 +203,7 @@ export const DASHBOARD_SECTION_TABS: Record<string, DashTab> = {
 const EMPTY_OVERVIEW: OverviewPayload = {
   user: null,
   kycStatus: 'unverified',
+  kycRequest: null,
   kycData: {},
   availableBalance: 0,
   notifications: [],
@@ -318,6 +331,14 @@ export const OrganizerDashboard: React.FC<{
   const [kycNetwork, setKycNetwork] = useState('wave');
   const [kycPayoutNumber, setKycPayoutNumber] = useState('');
   const [kycHolderName, setKycHolderName] = useState('');
+  const [kycFullName, setKycFullName] = useState('');
+  const [kycCountry, setKycCountry] = useState('BJ');
+  const [kycContactPhone, setKycContactPhone] = useState('');
+  const [kycRectoKey, setKycRectoKey] = useState('');
+  const [kycVersoKey, setKycVersoKey] = useState('');
+  const [kycSelfieKey, setKycSelfieKey] = useState('');
+  const [kycProofKey, setKycProofKey] = useState('');
+  const [kycProofName, setKycProofName] = useState('');
   const [kycRectoName, setKycRectoName] = useState('');
   const [kycVersoName, setKycVersoName] = useState('');
   const [kycSelfieName, setKycSelfieName] = useState('');
@@ -373,8 +394,17 @@ export const OrganizerDashboard: React.FC<{
           setLastName(parts.lastName);
           setProfilePhone(res.user.phone || '');
           setProfileCountry(res.user.country || 'BJ');
+          setKycFullName((prev) => prev || res.user?.name || '');
+          setKycCountry(res.user.country || 'BJ');
+          setKycContactPhone((prev) => prev || res.user?.phone || '');
           setKycHolderName((prev) => prev || res.user?.name || '');
           setKycPayoutNumber((prev) => prev || res.user?.phone || res.organization.payout_account || '');
+        }
+        if (res.kycRequest) {
+          setKycFullName(res.kycRequest.fullName);
+          setKycCountry(res.kycRequest.country);
+          setKycContactPhone(res.kycRequest.phone);
+          setKycIdType(res.kycRequest.documentType);
         }
         if (res.kycData) {
           if (res.kycData.entityType) setKycEntityType(res.kycData.entityType);
@@ -560,29 +590,68 @@ export const OrganizerDashboard: React.FC<{
     }
   };
 
+  const uploadKycDocument = async (
+    file: File | undefined,
+    setKey: React.Dispatch<React.SetStateAction<string>>,
+    setName: React.Dispatch<React.SetStateAction<string>>,
+  ) => {
+    if (!file) return;
+    setKycErr('');
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type)) {
+      setKycErr('Format non accepté. Choisissez un fichier JPEG, PNG, WebP ou PDF.');
+      setKey('');
+      setName('');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setKycErr('Le document dépasse la taille maximale de 5 Mo.');
+      setKey('');
+      setName('');
+      return;
+    }
+    setKey('');
+    setName('Envoi du document…');
+    try {
+      const uploaded = await uploadPrivateKycFile(file);
+      setKey(uploaded.key);
+      setName(file.name);
+    } catch (err) {
+      setName('');
+      setKycErr((err as Error).message);
+    }
+  };
+
   const handleKycSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setKycErr('');
     setKycMsg('');
+    if (!kycRectoKey || !kycVersoKey || !kycSelfieKey) {
+      setKycErr('Téléversez le recto, le verso et le selfie avant d’envoyer votre demande.');
+      return;
+    }
     setKycSaving(true);
     try {
       await apiFetch('/api/dashboard/kyc', {
         method: 'POST',
         body: JSON.stringify({
+          documentType: kycIdType,
+          fullName: kycFullName,
+          country: kycCountry,
+          phone: kycContactPhone,
+          rectoKey: kycRectoKey,
+          versoKey: kycVersoKey,
+          selfieKey: kycSelfieKey,
+          proofKey: kycProofKey || undefined,
           entityType: kycEntityType,
-          idType: kycIdType,
           birthDate: kycBirthDate,
           city: kycCity,
           address: kycAddress,
           network: kycNetwork,
           payoutNumber: kycPayoutNumber,
           holderName: kycHolderName,
-          rectoName: kycRectoName,
-          versoName: kycVersoName,
-          selfieName: kycSelfieName,
         }),
       });
-      setKycMsg('Dossier KYC envoyé ! Notre équipe le vérifie sous 24 h ouvrées.');
+      setKycMsg('Votre demande a été envoyée et est en attente de vérification.');
       loadAll();
     } catch (err) {
       setKycErr((err as Error).message);
@@ -2231,9 +2300,29 @@ export const OrganizerDashboard: React.FC<{
                   </div>
 
                   {/* Right KYC Form */}
+                  {kycStatus === 'pending' || kycStatus === 'verified' ? (
+                    <div className="dash-card" style={{ padding: 24 }}>
+                      <h3>{kycStatus === 'verified' ? 'Identité approuvée' : 'Demande en cours de vérification'}</h3>
+                      <p className="text-soft" style={{ marginTop: 10 }}>
+                        {kycStatus === 'verified'
+                          ? 'Votre compte organisateur est vérifié. Vous pouvez publier vos événements.'
+                          : 'Votre demande a bien été reçue. Vous pourrez déposer une nouvelle demande si elle est refusée.'}
+                      </p>
+                      {overview.kycRequest?.rejectionReason && (
+                        <div style={{ marginTop: 12, padding: 12, borderRadius: 12, background: 'var(--danger-tint)', color: 'var(--danger)' }}>
+                          Motif de refus : {overview.kycRequest.rejectionReason}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
                   <form onSubmit={handleKycSubmit} className="dash-card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
                     <h3>Pièce d&apos;identité</h3>
 
+                    {kycStatus === 'rejected' && overview.kycRequest?.rejectionReason && (
+                      <div style={{ padding: '10px 14px', borderRadius: 12, backgroundColor: 'var(--danger-tint)', color: 'var(--danger)', fontSize: '0.82rem' }}>
+                        Votre demande précédente a été refusée : {overview.kycRequest.rejectionReason}. Vous pouvez envoyer une nouvelle demande.
+                      </div>
+                    )}
                     {kycErr && (
                       <div style={{ padding: '10px 14px', borderRadius: 12, backgroundColor: 'var(--danger-tint)', color: 'var(--danger)', fontSize: '0.82rem' }}>
                         {kycErr}
@@ -2265,6 +2354,22 @@ export const OrganizerDashboard: React.FC<{
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
                       <div className="vl-field">
+                        <label className="vl-label">Nom complet</label>
+                        <input className="vl-input" required minLength={2} maxLength={120} value={kycFullName} onChange={(e) => setKycFullName(e.target.value)} />
+                      </div>
+                      <div className="vl-field">
+                        <label className="vl-label">Pays</label>
+                        <select className="vl-select" required value={kycCountry} onChange={(e) => setKycCountry(e.target.value)}>
+                          {config.countries.map((entry) => (
+                            <option key={entry.code} value={entry.code}>{entry.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="vl-field">
+                        <label className="vl-label">Téléphone de contact</label>
+                        <input className="vl-input" type="tel" required minLength={7} maxLength={20} value={kycContactPhone} onChange={(e) => setKycContactPhone(e.target.value)} />
+                      </div>
+                      <div className="vl-field">
                         <label className="vl-label">Type de pièce</label>
                         <select className="vl-select" value={kycIdType} onChange={(e) => setKycIdType(e.target.value)}>
                           <option value="Carte nationale d'identité">Carte nationale d&apos;identité</option>
@@ -2280,18 +2385,20 @@ export const OrganizerDashboard: React.FC<{
 
                     <div className="dash-upload-grid">
                       {[
-                        { label: 'Recto', sub: 'JPG, PNG ou PDF, 8 Mo max', icon: 'upload' as const, file: kycRectoName, setFile: setKycRectoName },
-                        { label: 'Verso', sub: 'JPG, PNG ou PDF, 8 Mo max', icon: 'upload' as const, file: kycVersoName, setFile: setKycVersoName },
-                        { label: 'Selfie avec la pièce', sub: 'JPG ou PNG, 8 Mo max', icon: 'camera' as const, file: kycSelfieName, setFile: setKycSelfieName },
+                        { label: 'Recto', sub: 'JPG, PNG, WebP ou PDF · 5 Mo max', icon: 'upload' as const, file: kycRectoName, setFile: setKycRectoName, setKey: setKycRectoKey },
+                        { label: 'Verso', sub: 'JPG, PNG, WebP ou PDF · 5 Mo max', icon: 'upload' as const, file: kycVersoName, setFile: setKycVersoName, setKey: setKycVersoKey },
+                        { label: 'Selfie avec la pièce', sub: 'JPG, PNG, WebP ou PDF · 5 Mo max', icon: 'camera' as const, file: kycSelfieName, setFile: setKycSelfieName, setKey: setKycSelfieKey },
+                        { label: 'Justificatif complémentaire (facultatif)', sub: 'JPG, PNG, WebP ou PDF · 5 Mo max', icon: 'upload' as const, file: kycProofName, setFile: setKycProofName, setKey: setKycProofKey },
                       ].map((slot) => (
-                        <label key={slot.label} className="dash-upload-box">
+                        <div key={slot.label} className="dash-upload-box">
                           <input
                             type="file"
-                            accept="image/*,.pdf"
+                            accept="image/jpeg,image/png,image/webp,application/pdf"
                             style={{ display: 'none' }}
                             onChange={(e) => {
                               const f = e.target.files?.[0];
-                              if (f) slot.setFile(f.name);
+                              void uploadKycDocument(f, slot.setKey, slot.setFile);
+                              e.target.value = '';
                             }}
                           />
                           <span className="dash-upload-icon">
@@ -2301,7 +2408,13 @@ export const OrganizerDashboard: React.FC<{
                           <div style={{ fontSize: '0.71rem', color: slot.file ? '#8A4CF3' : '#6B7280', fontWeight: slot.file ? 600 : 400 }}>
                             {slot.file || slot.sub}
                           </div>
-                        </label>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={(event) => {
+                            const input = event.currentTarget.parentElement?.querySelector('input[type="file"]');
+                            if (input instanceof HTMLInputElement) input.click();
+                          }}>
+                            {slot.file ? 'Remplacer' : 'Choisir'}
+                          </button>
+                        </div>
                       ))}
                     </div>
 
@@ -2352,6 +2465,7 @@ export const OrganizerDashboard: React.FC<{
                       </button>
                     </div>
                   </form>
+                  )}
                 </div>
               )}
 

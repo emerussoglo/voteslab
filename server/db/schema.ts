@@ -44,6 +44,31 @@ export const organizations = sqliteTable('organizations', {
   createdAt: text('created_at').notNull(),
 });
 
+export const kycRequests = sqliteTable(
+  'kyc_requests',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    status: text('status').notNull().default('en_attente'),
+    documentType: text('document_type').notNull(),
+    fullName: text('full_name').notNull(),
+    country: text('country').notNull(),
+    phone: text('phone').notNull(),
+    rectoKey: text('recto_key').notNull(),
+    versoKey: text('verso_key').notNull(),
+    selfieKey: text('selfie_key').notNull(),
+    proofKey: text('proof_key'),
+    rejectionReason: text('rejection_reason'),
+    requestedAt: text('requested_at').notNull(),
+    decidedAt: text('decided_at'),
+    decidedBy: text('decided_by'),
+  },
+  (table) => [
+    index('idx_kyc_requests_user_requested').on(table.userId, table.requestedAt),
+    index('idx_kyc_requests_status_requested').on(table.status, table.requestedAt),
+  ],
+);
+
 export const organizationMembers = sqliteTable(
   'organization_members',
   {

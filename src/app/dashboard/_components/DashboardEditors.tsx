@@ -1,16 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../../lib/api';
-import { compressImageFile } from '../../../lib/imageUpload';
+import { uploadPublicImage } from '../../../lib/upload';
 import { CountryFlag } from '../../../components/CountryFlag';
 import { Icon } from '../../../components/Icons';
 import type { AppConfig } from '../../../components/PublicLayout';
-
-export const COVER_PRESETS = [
-  { label: 'Cérémonie Awards', url: '/src/assets/images/hero_awards_stage_1796410276820.jpg' },
-  { label: 'Concert & Scène', url: '/src/assets/images/event_music_awards_1796410277761.jpg' },
-  { label: 'Mode & Gala', url: '/src/assets/images/event_fashion_festival_1796410277112.jpg' },
-  { label: 'Tech & Sommet', url: '/src/assets/images/event_tech_summit_1796410278121.jpg' },
-];
 
 export const EVENT_CATEGORIES = [
   'Conférence',
@@ -34,21 +27,47 @@ export const ImageDropzone: React.FC<{
   helper?: string;
   value: string;
   onChange: (next: string) => void;
-  maxDim?: number;
+  onPendingChange?: (pending: boolean) => void;
   aspectHeight?: number;
-  showPresets?: boolean;
-}> = ({ label, helper = 'JPG, PNG ou WebP, 5 Mo maximum', value, onChange, maxDim = 1280, aspectHeight = 190, showPresets = false }) => {
+}> = ({ label, helper = 'JPG, PNG ou WebP, 4 Mo maximum', value, onChange, onPendingChange, aspectHeight = 190 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadErr, setUploadErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
 
-  const handleFile = async (file?: File | null) => {
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  const handleFile = (file?: File | null) => {
     if (!file) return;
+    setUploadErr('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setUploadErr('Format non accepté. Choisissez une image JPEG, PNG ou WebP.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setUploadErr('L’image dépasse la taille maximale de 4 Mo.');
+      return;
+    }
+    setPreviewUrl(URL.createObjectURL(file));
+    setPendingFile(file);
+    onPendingChange?.(true);
+    onChange('');
+  };
+
+  const sendFile = async () => {
+    if (!pendingFile) return;
     setUploadErr('');
     setBusy(true);
     try {
-      const dataUrl = await compressImageFile(file, maxDim);
-      onChange(dataUrl);
+      const { url } = await uploadPublicImage(pendingFile);
+      if (!url) throw new Error('Le serveur n’a pas renvoyé l’URL publique de l’image.');
+      onChange(url);
+      setPendingFile(null);
+      setPreviewUrl('');
+      onPendingChange?.(false);
     } catch (err) {
       setUploadErr((err as Error).message);
     } finally {
@@ -56,7 +75,7 @@ export const ImageDropzone: React.FC<{
     }
   };
 
-  const hasPreview = Boolean(value && !value.startsWith('svg:'));
+  const hasPreview = Boolean(previewUrl || (value && !value.startsWith('svg:')));
 
   return (
     <div className="vl-field">
@@ -75,25 +94,41 @@ export const ImageDropzone: React.FC<{
       {hasPreview ? (
         <div className="dash-dropzone-preview" style={{ height: aspectHeight }}>
           <img
-            src={value}
+            src={previewUrl || value}
             alt={label}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
           <div className="dash-dropzone-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              style={{ backgroundColor: 'rgba(255,255,255,0.95)', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }}
-              onClick={() => fileRef.current?.click()}
-              disabled={busy}
-            >
-              Remplacer
-            </button>
+            {pendingFile ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={sendFile}
+                disabled={busy}
+              >
+                {busy ? 'Envoi vers R2...' : 'Envoyer cette image'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ backgroundColor: 'rgba(255,255,255,0.95)', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }}
+                onClick={() => fileRef.current?.click()}
+                disabled={busy}
+              >
+                Remplacer
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               style={{ backgroundColor: 'rgba(10,12,16,0.88)', color: '#FFFFFF', borderColor: 'transparent' }}
-              onClick={() => onChange('')}
+              onClick={() => {
+                setPendingFile(null);
+                setPreviewUrl('');
+                onPendingChange?.(false);
+                onChange('');
+              }}
             >
               Retirer
             </button>
@@ -121,7 +156,7 @@ export const ImageDropzone: React.FC<{
             <Icon name="image" size={18} />
           </span>
           <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--ink)' }}>
-            {busy ? 'Traitement de l’image...' : 'Choisir une image'}
+            {pendingFile ? 'Image prête à être envoyée' : 'Choisir une image'}
           </div>
           <div style={{ fontSize: '0.73rem', color: '#6B7280' }}>{helper}</div>
           <button
@@ -142,21 +177,6 @@ export const ImageDropzone: React.FC<{
         <div style={{ fontSize: '0.77rem', color: 'var(--danger)', fontWeight: 600, marginTop: 4 }}>{uploadErr}</div>
       )}
 
-      {showPresets && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-          {COVER_PRESETS.map((p) => (
-            <button
-              key={p.url}
-              type="button"
-              className={`dash-filter-pill ${value === p.url ? 'is-active' : ''}`}
-              style={{ fontSize: '0.72rem', padding: '4px 10px', border: '1px solid #E5E7EB' }}
-              onClick={() => onChange(p.url)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 };
@@ -173,6 +193,7 @@ export interface VoteFormInitial {
   country?: string;
   currency?: string;
   cover_image?: string;
+  logo_image?: string;
   hideRanking?: boolean;
 }
 
@@ -196,6 +217,9 @@ export const VoteFormPage: React.FC<{
   const [votePrice, setVotePrice] = useState<string>(String(initial?.vote_price ?? 100));
   const [hideRanking, setHideRanking] = useState(Boolean(initial?.hideRanking));
   const [coverImage, setCoverImage] = useState(initial?.cover_image || '');
+  const [logoImage, setLogoImage] = useState(initial?.logo_image || '');
+  const [coverUploading, setCoverUploading] = useState(false);
+  const [logoUploading, setLogoUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -204,6 +228,14 @@ export const VoteFormPage: React.FC<{
     setError('');
     if (!title.trim()) {
       setError('Veuillez saisir le titre du vote.');
+      return;
+    }
+    if (!coverImage) {
+      setError('Choisissez une image et envoyez-la vers le stockage avant de créer le vote.');
+      return;
+    }
+    if (coverUploading || logoUploading) {
+      setError('Attendez la fin de l’envoi des images avant d’enregistrer.');
       return;
     }
     const startMs = new Date(startsAt).getTime();
@@ -228,7 +260,8 @@ export const VoteFormPage: React.FC<{
         country,
         currency,
         hideRanking,
-        coverImage: coverImage || COVER_PRESETS[0].url,
+        coverImage,
+        logoImage,
       };
 
       if (mode === 'edit' && initial?.id) {
@@ -436,10 +469,19 @@ export const VoteFormPage: React.FC<{
             <h3>Visuel</h3>
             <ImageDropzone
               label="Couverture"
+              helper="JPG, PNG ou WebP, 4 Mo maximum · Format paysage recommandé"
               value={coverImage}
               onChange={setCoverImage}
+              onPendingChange={setCoverUploading}
               aspectHeight={190}
-              showPresets
+            />
+            <ImageDropzone
+              label="Logo de l’événement (facultatif)"
+              helper="JPG, PNG ou WebP, 4 Mo maximum"
+              value={logoImage}
+              onChange={setLogoImage}
+              onPendingChange={setLogoUploading}
+              aspectHeight={120}
             />
           </div>
 
@@ -447,7 +489,7 @@ export const VoteFormPage: React.FC<{
             <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={onCancel}>
               Annuler
             </button>
-            <button type="submit" className="btn btn-dark" disabled={loading}>
+            <button type="submit" className="btn btn-dark" disabled={loading || coverUploading || logoUploading}>
               {loading && <span className="btn-spinner" />}
               {mode === 'edit' ? 'Enregistrer les modifications' : 'Créer le vote'}
             </button>
@@ -468,6 +510,7 @@ export interface TicketEventFormInitial {
   starts_at?: string;
   ends_at?: string;
   cover_image?: string;
+  logo_image?: string;
   venue?: string;
   address?: string;
   city?: string;
@@ -490,6 +533,9 @@ export const TicketEventFormPage: React.FC<{
   const [startsAt, setStartsAt] = useState(() => toDatetimeLocal(initial?.starts_at, 1));
   const [endsAt, setEndsAt] = useState(() => toDatetimeLocal(initial?.ends_at, 2));
   const [coverImage, setCoverImage] = useState(initial?.cover_image || '');
+  const [logoImage, setLogoImage] = useState(initial?.logo_image || '');
+  const [coverUploading, setCoverUploading] = useState(false);
+  const [logoUploading, setLogoUploading] = useState(false);
   const [venue, setVenue] = useState(initial?.venue || '');
   const [address, setAddress] = useState(initial?.address || '');
   const [city, setCity] = useState(initial?.city || '');
@@ -505,6 +551,14 @@ export const TicketEventFormPage: React.FC<{
     setError('');
     if (!title.trim()) {
       setError('Le titre de l’événement est requis.');
+      return;
+    }
+    if (!coverImage) {
+      setError('Choisissez une image et envoyez-la vers le stockage avant de créer la billetterie.');
+      return;
+    }
+    if (coverUploading || logoUploading) {
+      setError('Attendez la fin de l’envoi des images avant d’enregistrer.');
       return;
     }
     const startMs = new Date(startsAt).getTime();
@@ -524,7 +578,8 @@ export const TicketEventFormPage: React.FC<{
         visibility,
         startsAt: new Date(startsAt).toISOString(),
         endsAt: new Date(endsAt).toISOString(),
-        coverImage: coverImage || COVER_PRESETS[1].url,
+        coverImage,
+        logoImage,
         venue: venue.trim(),
         address: address.trim(),
         city: city.trim(),
@@ -693,11 +748,19 @@ export const TicketEventFormPage: React.FC<{
             <h3>Visuel</h3>
             <ImageDropzone
               label="Couverture"
-              helper="JPG, PNG ou WebP, 5 Mo maximum · Format paysage recommandé"
+              helper="JPG, PNG ou WebP, 4 Mo maximum · Format paysage recommandé"
               value={coverImage}
               onChange={setCoverImage}
+              onPendingChange={setCoverUploading}
               aspectHeight={164}
-              showPresets
+            />
+            <ImageDropzone
+              label="Logo de l’événement (facultatif)"
+              helper="JPG, PNG ou WebP, 4 Mo maximum"
+              value={logoImage}
+              onChange={setLogoImage}
+              onPendingChange={setLogoUploading}
+              aspectHeight={120}
             />
           </div>
 
@@ -774,7 +837,7 @@ export const TicketEventFormPage: React.FC<{
             <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={onCancel}>
               Annuler
             </button>
-            <button type="submit" className="btn btn-dark" disabled={loading}>
+            <button type="submit" className="btn btn-dark" disabled={loading || coverUploading || logoUploading}>
               {loading && <span className="btn-spinner" />}
               {mode === 'edit' ? 'Enregistrer' : '+ Créer l’événement'}
             </button>
@@ -808,12 +871,17 @@ export const CandidateFormModal: React.FC<{
   const [number, setNumber] = useState(initial?.number || defaultNumber);
   const [bio, setBio] = useState(initial?.bio || '');
   const [photo, setPhoto] = useState(initial?.photo && !initial.photo.startsWith('svg:') ? initial.photo : '');
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [categoryId, setCategoryId] = useState(initial?.category_id || categories[0]?.id || '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (photoUploading) {
+      setError('Attendez la fin de l’envoi de la photo avant d’enregistrer.');
+      return;
+    }
     if (!name.trim()) {
       setError('Le nom du candidat est requis.');
       return;
@@ -918,10 +986,10 @@ export const CandidateFormModal: React.FC<{
 
           <ImageDropzone
             label="Photo (facultatif)"
-            helper="JPG, PNG ou WebP, 5 Mo maximum"
+            helper="JPG, PNG ou WebP, 4 Mo maximum"
             value={photo}
             onChange={setPhoto}
-            maxDim={760}
+            onPendingChange={setPhotoUploading}
             aspectHeight={176}
           />
 
@@ -929,7 +997,7 @@ export const CandidateFormModal: React.FC<{
             <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={onClose}>
               Annuler
             </button>
-            <button type="submit" className="btn btn-dark" disabled={loading}>
+            <button type="submit" className="btn btn-dark" disabled={loading || photoUploading}>
               {loading && <span className="btn-spinner" />}
               {isEdit ? 'Enregistrer' : 'Ajouter'}
             </button>

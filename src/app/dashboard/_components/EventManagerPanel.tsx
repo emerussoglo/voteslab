@@ -32,6 +32,7 @@ interface ManageEventPayload {
     starts_at: string;
     ends_at: string;
     cover_image: string;
+    logo_image?: string;
     venue?: string;
     address?: string;
     city: string;
@@ -372,6 +373,7 @@ export const EventManagerPanel: React.FC<{
             starts_at: event.starts_at,
             ends_at: event.ends_at,
             cover_image: event.cover_image,
+            logo_image: event.logo_image,
             venue: event.venue,
             address: event.address,
             city: event.city,
@@ -402,6 +404,7 @@ export const EventManagerPanel: React.FC<{
           country: event.country,
           currency: event.currency,
           cover_image: event.cover_image,
+          logo_image: event.logo_image,
           hideRanking: settings.results_timing === 'after_close' || settings.ranking_mode === 'none',
         }}
         onCancel={() => setEditingPage(false)}

@@ -1,4 +1,5 @@
 import 'express-async-errors';
+import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { ADMIN_PASSCODE, DEFAULT_COUNTRIES, SITE_NAME } from './config.ts';
 import {
@@ -16,6 +17,12 @@ import {
 } from './crypto.ts';
 import { db } from './db.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
+import {
+  getPublicR2Url,
+  privateR2ObjectExists,
+  signPrivateR2Object,
+  uploadR2Object,
+} from '../lib/r2.ts';
 
 interface AuthedRequest extends Request {
   session?: SessionPayload;
@@ -108,7 +115,19 @@ function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction
       res.status(403).json({ error: 'Accès réservé au super administrateur.' });
       return;
     }
-    next();
+    void db
+      .execute({
+        sql: `SELECT id FROM users WHERE id = ? AND platform_role = 'super_admin' AND status = 'active'`,
+        args: [req.session.userId],
+      })
+      .then((result) => {
+        if (!result.rows[0]) {
+          res.status(403).json({ error: 'Compte administrateur inactif ou non autorisé.' });
+          return;
+        }
+        next();
+      })
+      .catch(next);
   });
 }
 
@@ -121,23 +140,54 @@ function sanitizeText(val: unknown, maxLen = 500): string {
   return val.trim().slice(0, maxLen);
 }
 
+function isPublicR2ImageUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const publicBase = process.env.R2_PUBLIC_URL?.trim().replace(/\/+$/, '');
+  return Boolean(publicBase && value.startsWith(`${publicBase}/`));
+}
+
 function sanitizeImageUrl(val: unknown): string {
   if (typeof val !== 'string') return '';
   const trimmed = val.trim();
   if (!trimmed) return '';
-  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-    return trimmed.slice(0, 2_500_000);
-  }
-  if (
-    trimmed.startsWith('/src/') ||
-    trimmed.startsWith('/assets/') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('svg:')
-  ) {
-    return trimmed.slice(0, 500);
-  }
+  if (trimmed.startsWith('svg:')) return trimmed.slice(0, 500);
+  if (isPublicR2ImageUrl(trimmed)) return trimmed.slice(0, 1000);
   return '';
+}
+
+function getUploadType(contentType: string): { extension: string; isValid: (body: Buffer) => boolean } | null {
+  const imageTypes: Record<string, { extension: string; isValid: (body: Buffer) => boolean }> = {
+    'image/jpeg': {
+      extension: 'jpg',
+      isValid: (body) => body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff,
+    },
+    'image/png': {
+      extension: 'png',
+      isValid: (body) => body.length >= 8 && body.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+    },
+    'image/webp': {
+      extension: 'webp',
+      isValid: (body) => body.length >= 12 && body.toString('ascii', 0, 4) === 'RIFF' && body.toString('ascii', 8, 12) === 'WEBP',
+    },
+    'application/pdf': {
+      extension: 'pdf',
+      isValid: (body) => body.length >= 5 && body.toString('ascii', 0, 5) === '%PDF-',
+    },
+  };
+  return imageTypes[contentType] || null;
+}
+
+function isOwnedKycObjectKey(key: string, userId: string): boolean {
+  const safeUserId = userId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^kyc/${safeUserId}/[0-9a-f-]{36}\\.(jpg|png|webp|pdf)$`, 'i').test(key);
+}
+
+async function organizationHasApprovedKyc(orgId: string): Promise<boolean> {
+  const result = await db.execute({
+    sql: `SELECT kyc_status FROM organizations WHERE id = ?`,
+    args: [orgId],
+  });
+  return result.rows[0]?.kyc_status === 'verified';
 }
 
 async function logAudit(actor: string, action: string, target: string, details: Record<string, unknown> = {}) {
@@ -283,6 +333,73 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
 
 export function createApiRouter(): express.Router {
   const router = express.Router();
+
+  router.post(
+    '/upload',
+    requireAuth,
+    express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '4mb' }),
+    async (req: AuthedRequest, res) => {
+      if (!req.session?.orgId) {
+        res.status(403).json({ error: 'Un compte organisateur est requis pour envoyer une image.' });
+        return;
+      }
+      const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const uploadType = getUploadType(contentType);
+      const body = req.body;
+      if (!uploadType || !Buffer.isBuffer(body) || body.length === 0 || !uploadType.isValid(body)) {
+        res.status(400).json({ error: 'Image invalide. Formats autorisés : JPEG, PNG et WebP.' });
+        return;
+      }
+      if (body.length > 4 * 1024 * 1024) {
+        res.status(413).json({ error: 'L’image dépasse la taille maximale de 4 Mo.' });
+        return;
+      }
+
+      const key = `images/${req.session.orgId}/${randomUUID()}.${uploadType.extension}`;
+      try {
+        await uploadR2Object(key, body, contentType);
+        res.status(201).json({ key, url: getPublicR2Url(key) });
+      } catch (error) {
+        console.error('Public R2 image upload failed:', error);
+        res.status(502).json({ error: 'Impossible d’envoyer l’image vers le stockage. Réessayez.' });
+      }
+    },
+  );
+
+  router.post(
+    '/upload/kyc',
+    requireAuth,
+    express.raw({
+      type: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+      limit: '5mb',
+    }),
+    async (req: AuthedRequest, res) => {
+      if (!req.session?.orgId) {
+        res.status(403).json({ error: 'Un compte organisateur est requis pour envoyer un document KYC.' });
+        return;
+      }
+      const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const uploadType = getUploadType(contentType);
+      const body = req.body;
+      if (!uploadType || !Buffer.isBuffer(body) || body.length === 0 || !uploadType.isValid(body)) {
+        res.status(400).json({ error: 'Fichier invalide. Formats autorisés : JPEG, PNG, WebP et PDF.' });
+        return;
+      }
+      if (body.length > 5 * 1024 * 1024) {
+        res.status(413).json({ error: 'Le document dépasse la taille maximale de 5 Mo.' });
+        return;
+      }
+
+      const key = `kyc/${req.session.userId}/${randomUUID()}.${uploadType.extension}`;
+      try {
+        await uploadR2Object(key, body, contentType, true);
+        res.status(201).json({ key });
+      } catch (error) {
+        console.error('Private R2 KYC upload failed:', error);
+        res.status(502).json({ error: 'Impossible de stocker le document de vérification. Réessayez.' });
+      }
+    },
+  );
 
   router.get('/health', async (_req, res) => {
     await db.execute('SELECT 1');
@@ -1702,12 +1819,43 @@ export function createApiRouter(): express.Router {
     } catch {
       kycData = {};
     }
+    const kycRequestRes = await db.execute({
+      sql: `SELECT id, status, document_type AS documentType, full_name AS fullName, country, phone,
+                   rejection_reason AS rejectionReason, requested_at AS requestedAt, decided_at AS decidedAt
+            FROM kyc_requests WHERE user_id = ? ORDER BY requested_at DESC LIMIT 1`,
+      args: [req.session!.userId],
+    });
+    const kycRequest = kycRequestRes.rows[0] || null;
+    const dashboardNotificationsRes = await db.execute({
+      sql: `SELECT id, payload_json, created_at FROM notifications
+            WHERE recipient = ? AND channel = 'dashboard' ORDER BY created_at DESC LIMIT 8`,
+      args: [req.session!.userId],
+    });
+    for (const notification of dashboardNotificationsRes.rows) {
+      try {
+        const payload = JSON.parse(String(notification.payload_json)) as {
+          title?: string;
+          message?: string;
+          type?: 'info' | 'success' | 'warn';
+        };
+        notifications.unshift({
+          id: String(notification.id),
+          title: sanitizeText(payload.title, 120),
+          message: sanitizeText(payload.message, 500),
+          type: payload.type === 'success' || payload.type === 'warn' ? payload.type : 'info',
+          createdAt: String(notification.created_at),
+        });
+      } catch {
+        console.error('Ignoring invalid dashboard notification payload:', notification.id);
+      }
+    }
 
     res.json({
       user: userRes.rows[0] || null,
       organization: org,
       kycStatus,
       kycData,
+      kycRequest,
       availableBalance,
       notifications: notifications.slice(0, 8),
       kpis: {
@@ -1736,9 +1884,36 @@ export function createApiRouter(): express.Router {
     }
 
     const body = req.body || {};
+    const submittedCandidates = Array.isArray(body.candidates) ? body.candidates : [];
+    if (body.publishNow && req.session?.role !== 'super_admin' && !(await organizationHasApprovedKyc(orgId))) {
+      res.status(403).json({ error: 'Votre identité doit être approuvée avant de publier un événement. Vous pouvez toujours enregistrer un brouillon.' });
+      return;
+    }
     const title = sanitizeText(body.title, 160);
     if (!title) {
       res.status(400).json({ error: 'Le titre est obligatoire.' });
+      return;
+    }
+    if (!isPublicR2ImageUrl(body.coverImage)) {
+      res.status(400).json({ error: 'Envoyez d’abord une image de couverture JPEG, PNG ou WebP vers R2.' });
+      return;
+    }
+    if (body.logoImage && !isPublicR2ImageUrl(body.logoImage)) {
+      res.status(400).json({ error: 'Envoyez d’abord le logo de l’événement vers R2.' });
+      return;
+    }
+    if (
+      submittedCandidates.some((candidate: Record<string, unknown>) => {
+        const photo = candidate.photo;
+        return (
+          photo !== undefined &&
+          photo !== '' &&
+          !(typeof photo === 'string' && photo.startsWith('svg:')) &&
+          !isPublicR2ImageUrl(photo)
+        );
+      })
+    ) {
+      res.status(400).json({ error: 'Les photos de candidats doivent être envoyées vers R2 avant la création.' });
       return;
     }
 
@@ -1767,15 +1942,12 @@ export function createApiRouter(): express.Router {
     const currency = sanitizeText(body.currency, 5) || 'XOF';
     const hideRanking = Boolean(body.hideRanking);
 
-    const coverImage =
-      sanitizeImageUrl(body.coverImage) ||
-      (evType === 'ticket'
-        ? '/src/assets/images/event_music_awards_1796410277761.jpg'
-        : '/src/assets/images/hero_awards_stage_1796410276820.jpg');
+    const coverImage = sanitizeImageUrl(body.coverImage);
+    const logoImage = body.logoImage ? sanitizeImageUrl(body.logoImage) : '';
 
     await db.execute({
       sql: `INSERT INTO events (id, organization_id, slug, title, description, country, city, category_tag, type, status, starts_at, ends_at, cover_image, logo_image, accent_choice, vote_price, currency, is_featured, stage_mode, current_stage, jury_weight_pct, visibility, vote_mode, rules_text, venue, address, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '#2F5BFF', ?, ?, 0, ?, 'finale', ?, ?, ?, ?, ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '#2F5BFF', ?, ?, 0, ?, 'finale', ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         eventId,
         orgId,
@@ -1790,6 +1962,7 @@ export function createApiRouter(): express.Router {
         startsAt,
         endsAt,
         coverImage,
+        logoImage,
         votePrice,
         currency,
         body.stageMode === 'multi_stage' ? 'multi_stage' : 'single',
@@ -2075,6 +2248,14 @@ export function createApiRouter(): express.Router {
       return;
     }
     const b = req.body || {};
+    if (
+      ['live', 'upcoming'].includes(String(b.status)) &&
+      req.session?.role !== 'super_admin' &&
+      !(await organizationHasApprovedKyc(String(ev.organization_id)))
+    ) {
+      res.status(403).json({ error: 'Votre identité doit être approuvée avant de publier un événement.' });
+      return;
+    }
     const startsAt = b.startsAt ? new Date(String(b.startsAt)).toISOString() : String(ev.starts_at);
     const endsAt = b.endsAt ? new Date(String(b.endsAt)).toISOString() : String(ev.ends_at);
     if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
@@ -2085,15 +2266,29 @@ export function createApiRouter(): express.Router {
     const voteMode = ['free', 'paid', 'mixed'].includes(b.voteMode) ? b.voteMode : String(ev.vote_mode || 'paid');
     const votePrice = voteMode === 'free' ? 0 : b.votePrice !== undefined ? Math.max(0, Number(b.votePrice)) : Number(ev.vote_price);
     const visibility = b.visibility === 'unlisted' ? 'unlisted' : b.visibility === 'public' ? 'public' : String(ev.visibility || 'public');
+    const sanitizedCover = sanitizeImageUrl(b.coverImage);
     const coverImage =
-      b.coverImage !== undefined
-        ? sanitizeImageUrl(b.coverImage) || '/src/assets/images/hero_awards_stage_1796410276820.jpg'
-        : String(ev.cover_image);
+      b.coverImage === undefined
+        ? String(ev.cover_image)
+        : sanitizedCover || (String(b.coverImage) === String(ev.cover_image) ? String(ev.cover_image) : '');
+    if (!coverImage) {
+      res.status(400).json({ error: 'La couverture doit être envoyée vers R2 avant l’enregistrement.' });
+      return;
+    }
+    const sanitizedLogo = sanitizeImageUrl(b.logoImage);
+    const logoImage =
+      b.logoImage === undefined
+        ? String(ev.logo_image || '')
+        : sanitizedLogo || (String(b.logoImage) === String(ev.logo_image || '') ? String(ev.logo_image || '') : '');
+    if (b.logoImage && !logoImage) {
+      res.status(400).json({ error: 'Le logo doit être envoyé vers R2 avant l’enregistrement.' });
+      return;
+    }
 
     await db.execute({
       sql: `UPDATE events SET
               title = ?, description = ?, rules_text = ?, category_tag = ?, visibility = ?, vote_mode = ?, vote_price = ?, currency = ?,
-              starts_at = ?, ends_at = ?, venue = ?, address = ?, city = ?, country = ?, cover_image = ?,
+              starts_at = ?, ends_at = ?, venue = ?, address = ?, city = ?, country = ?, cover_image = ?, logo_image = ?,
               status = ?, current_stage = ?, jury_weight_pct = ?
             WHERE id = ?`,
       args: [
@@ -2112,6 +2307,7 @@ export function createApiRouter(): express.Router {
         b.city !== undefined ? sanitizeText(b.city, 80) : ev.city,
         b.country !== undefined ? sanitizeText(b.country, 4) || ev.country : ev.country,
         coverImage,
+        logoImage,
         allowedStatus,
         sanitizeText(b.current_stage, 32) || ev.current_stage,
         Number(b.jury_weight_pct ?? ev.jury_weight_pct),
@@ -2153,6 +2349,13 @@ export function createApiRouter(): express.Router {
     const ev = evRes.rows[0];
     if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
       res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (
+      req.session?.role !== 'super_admin' &&
+      !(await organizationHasApprovedKyc(String(ev.organization_id)))
+    ) {
+      res.status(403).json({ error: 'Votre identité doit être approuvée avant de publier un événement. Vos brouillons restent accessibles.' });
       return;
     }
     if (ev.type === 'vote' || ev.type === 'both') {
@@ -2226,6 +2429,14 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Le nom du candidat est requis.' });
       return;
     }
+    if (
+      photo &&
+      !(typeof photo === 'string' && photo.startsWith('svg:')) &&
+      !isPublicR2ImageUrl(photo)
+    ) {
+      res.status(400).json({ error: 'Envoyez d’abord la photo du candidat vers R2.' });
+      return;
+    }
     let resolvedCatId = sanitizeText(categoryId, 80);
     if (!resolvedCatId) {
       const firstCat = (await db.execute({ sql: `SELECT id FROM categories WHERE event_id = ? LIMIT 1`, args: [eventId] })).rows[0];
@@ -2276,6 +2487,15 @@ export function createApiRouter(): express.Router {
     const cand = candRes.rows[0];
     if (!cand || (req.session?.role !== 'super_admin' && cand.organization_id !== req.session?.orgId)) {
       res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+    if (
+      photo &&
+      String(photo) !== String(cand.photo) &&
+      !String(photo).startsWith('svg:') &&
+      !isPublicR2ImageUrl(photo)
+    ) {
+      res.status(400).json({ error: 'Envoyez d’abord la photo du candidat vers R2.' });
       return;
     }
     const updatedName = sanitizeText(name, 120) || String(cand.name);
@@ -2829,56 +3049,293 @@ export function createApiRouter(): express.Router {
     res.json({ ok: true });
   });
 
+  router.get('/dashboard/kyc', requireAuth, async (req: AuthedRequest, res) => {
+    const request = await db.execute({
+      sql: `SELECT id, status, document_type AS documentType, full_name AS fullName, country, phone,
+                   rejection_reason AS rejectionReason, requested_at AS requestedAt, decided_at AS decidedAt
+            FROM kyc_requests WHERE user_id = ? ORDER BY requested_at DESC LIMIT 1`,
+      args: [req.session!.userId],
+    });
+    res.json({ request: request.rows[0] || null });
+  });
+
   router.post('/dashboard/kyc', requireAuth, async (req: AuthedRequest, res) => {
-    const orgId = req.session?.orgId;
-    if (!orgId) {
-      res.status(400).json({ error: 'Organisation requise.' });
+    const session = req.session!;
+    if (session.role !== 'organizer' || !session.orgId) {
+      res.status(403).json({ error: 'Une organisation est requise pour déposer une demande KYC.' });
       return;
     }
+
     const body = req.body || {};
-    const entityType = ['particulier', 'entreprise', 'association'].includes(body.entityType) ? body.entityType : 'particulier';
-    const idType = sanitizeText(body.idType, 80) || "Carte nationale d'identité";
-    const birthDate = sanitizeText(body.birthDate, 20);
-    const city = sanitizeText(body.city, 80);
-    const address = sanitizeText(body.address, 180);
-    const network = sanitizeText(body.network, 40) || 'wave';
-    const payoutNumber = sanitizePhone(String(body.payoutNumber || ''));
-    const holderName = sanitizeText(body.holderName, 120);
-    const rectoName = sanitizeText(body.rectoName, 140);
-    const versoName = sanitizeText(body.versoName, 140);
-    const selfieName = sanitizeText(body.selfieName, 140);
+    const documentType = sanitizeText(body.documentType, 80);
+    const fullName = sanitizeText(body.fullName, 120);
+    const country = sanitizeText(body.country, 4).toUpperCase();
+    const phone = sanitizePhone(String(body.phone || ''));
+    const rectoKey = sanitizeText(body.rectoKey, 240);
+    const versoKey = sanitizeText(body.versoKey, 240);
+    const selfieKey = sanitizeText(body.selfieKey, 240);
+    const proofKey = sanitizeText(body.proofKey, 240);
+    const supportedDocumentTypes = [
+      "Carte nationale d'identité",
+      'Passeport',
+      'Permis de conduire',
+    ];
+    const entityType = sanitizeText(body.entityType, 20);
+    const birthDate = sanitizeText(body.birthDate, 10);
+    const validBirthDate =
+      !birthDate ||
+      (/^\d{4}-\d{2}-\d{2}$/.test(birthDate) &&
+        !Number.isNaN(Date.parse(`${birthDate}T00:00:00Z`)) &&
+        new Date(`${birthDate}T00:00:00Z`).toISOString().slice(0, 10) === birthDate);
+    const availableCountries = await getSetting('countries', DEFAULT_COUNTRIES);
 
-    if (!city || !payoutNumber || !holderName) {
-      res.status(400).json({ error: 'Veuillez renseigner la ville, le numéro de retrait et le nom du titulaire.' });
+    if (
+      !fullName ||
+      fullName.length < 2 ||
+      !supportedDocumentTypes.includes(documentType) ||
+      !['particulier', 'entreprise', 'association'].includes(entityType) ||
+      !validBirthDate ||
+      !availableCountries.some((entry) => entry.code === country && entry.active) ||
+      phone.length < 7 ||
+      !isOwnedKycObjectKey(rectoKey, session.userId) ||
+      !isOwnedKycObjectKey(versoKey, session.userId) ||
+      !isOwnedKycObjectKey(selfieKey, session.userId) ||
+      (proofKey && !isOwnedKycObjectKey(proofKey, session.userId))
+    ) {
+      res.status(400).json({ error: 'Renseignez une identité valide et téléversez les documents requis.' });
       return;
     }
 
+    const existing = await db.execute({
+      sql: `SELECT status FROM kyc_requests WHERE user_id = ? ORDER BY requested_at DESC LIMIT 1`,
+      args: [session.userId],
+    });
+    if (existing.rows[0]?.status === 'en_attente' || existing.rows[0]?.status === 'approuvé') {
+      res.status(409).json({ error: 'Une demande est déjà en cours ou votre identité est déjà approuvée.' });
+      return;
+    }
+
+    const keys = [rectoKey, versoKey, selfieKey, ...(proofKey ? [proofKey] : [])];
+    const existingObjects = await Promise.all(keys.map((key) => privateR2ObjectExists(key)));
+    if (existingObjects.some((exists) => !exists)) {
+      res.status(400).json({ error: 'Un document téléversé est introuvable. Veuillez le sélectionner à nouveau.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const requestId = generateId('kyc');
     const kycData = {
       entityType,
-      idType,
+      idType: documentType,
       birthDate,
-      city,
-      address,
-      network,
-      payoutNumber,
-      holderName,
-      rectoName,
-      versoName,
-      selfieName,
-      submittedAt: new Date().toISOString(),
+      fullName,
+      country,
+      phone,
+      submittedAt: now,
+      city: sanitizeText(body.city, 80),
+      address: sanitizeText(body.address, 180),
+      network: sanitizeText(body.network, 40) || 'wave',
+      payoutNumber: sanitizePhone(String(body.payoutNumber || phone)),
+      holderName: sanitizeText(body.holderName, 120) || fullName,
     };
 
-    await db.execute({
-      sql: `UPDATE organizations SET kyc_status = 'pending', kyc_data_json = ?, payout_method = ?, payout_account = ? WHERE id = ?`,
-      args: [JSON.stringify(kycData), network, payoutNumber, orgId],
-    });
-
-    await logAudit(req.session!.userId, 'SUBMIT_KYC', orgId, { entityType, idType, city });
-    res.json({ ok: true, kycStatus: 'pending', kycData });
+    await db.batch(
+      [
+        {
+          sql: `INSERT INTO kyc_requests
+                (id, user_id, status, document_type, full_name, country, phone, recto_key, verso_key, selfie_key, proof_key, rejection_reason, requested_at)
+                VALUES (?, ?, 'en_attente', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+          args: [
+            requestId,
+            session.userId,
+            documentType,
+            fullName,
+            country,
+            phone,
+            rectoKey,
+            versoKey,
+            selfieKey,
+            proofKey || null,
+            now,
+          ],
+        },
+        {
+          sql: `UPDATE organizations SET kyc_status = 'pending', kyc_data_json = ?, payout_method = ?, payout_account = ? WHERE id = ?`,
+          args: [JSON.stringify(kycData), kycData.network, kycData.payoutNumber, session.orgId],
+        },
+        {
+          sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
+                VALUES (?, ?, 'SUBMIT_KYC', ?, ?, ?)`,
+          args: [generateId('aud'), session.userId, requestId, JSON.stringify({ country, documentType }), now],
+        },
+      ],
+      'write',
+    );
+    res.status(201).json({ ok: true, requestId, status: 'en_attente' });
   });
 
   // ================= SUPER ADMIN (/api/admin/*) =================
-  router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
+  router.get('/admin/kyc', requireSuperAdmin, async (req, res) => {
+    const status = sanitizeText(req.query.status, 20);
+    if (status && !['en_attente', 'approuvé', 'refusé'].includes(status)) {
+      res.status(400).json({ error: 'Filtre KYC invalide.' });
+      return;
+    }
+    const args = status ? [status] : [];
+    const where = status ? 'WHERE kr.status = ?' : '';
+    const result = await db.execute({
+      sql: `SELECT kr.id, kr.status, kr.document_type, kr.full_name, kr.country, kr.phone,
+                   kr.rejection_reason, kr.requested_at, kr.decided_at,
+                   u.email, o.name AS organization_name
+            FROM kyc_requests kr
+            JOIN users u ON u.id = kr.user_id
+            LEFT JOIN organization_members om ON om.user_id = u.id AND om.role = 'owner'
+            LEFT JOIN organizations o ON o.id = om.organization_id
+            ${where}
+            ORDER BY CASE kr.status WHEN 'en_attente' THEN 0 ELSE 1 END, kr.requested_at DESC
+            LIMIT 200`,
+      args,
+    });
+    res.json({ requests: result.rows });
+  });
+
+  router.get('/admin/kyc/:id', requireSuperAdmin, async (req, res) => {
+    const requestId = sanitizeText(req.params.id, 100);
+    const result = await db.execute({
+      sql: `SELECT kr.*, u.email,
+                   (SELECT o.name FROM organization_members om
+                    JOIN organizations o ON o.id = om.organization_id
+                    WHERE om.user_id = u.id AND om.role = 'owner' LIMIT 1) AS organization_name
+            FROM kyc_requests kr JOIN users u ON u.id = kr.user_id
+            WHERE kr.id = ?`,
+      args: [requestId],
+    });
+    const request = result.rows[0];
+    if (!request) {
+      res.status(404).json({ error: 'Demande KYC introuvable.' });
+      return;
+    }
+
+    try {
+      const documentEntries = [
+        ['recto', 'Recto', request.recto_key],
+        ['verso', 'Verso', request.verso_key],
+        ['selfie', 'Selfie', request.selfie_key],
+        ['proof', 'Justificatif complémentaire', request.proof_key],
+      ] as const;
+      const documents = await Promise.all(
+        documentEntries
+          .filter((entry): entry is (typeof documentEntries)[number] & { 2: string } => Boolean(entry[2]))
+          .map(async ([type, label, key]) => ({
+            type,
+            label,
+            url: await signPrivateR2Object(String(key)),
+          })),
+      );
+      const {
+        recto_key: _rectoKey,
+        verso_key: _versoKey,
+        selfie_key: _selfieKey,
+        proof_key: _proofKey,
+        ...publicRequest
+      } = request;
+      res.json({ request: publicRequest, documents });
+    } catch (error) {
+      console.error('Failed to sign private KYC document links:', error);
+      res.status(502).json({ error: 'Impossible de préparer les liens temporaires des pièces KYC.' });
+    }
+  });
+
+  router.post('/admin/kyc/:id/decision', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const requestId = sanitizeText(req.params.id, 100);
+    const decision = req.body?.status;
+    const reason = sanitizeText(req.body?.reason, 1000);
+    if (decision !== 'approuvé' && decision !== 'refusé') {
+      res.status(400).json({ error: 'Décision invalide.' });
+      return;
+    }
+    if (decision === 'refusé' && !reason) {
+      res.status(400).json({ error: 'Le motif est obligatoire pour refuser une demande.' });
+      return;
+    }
+
+    const transaction = await db.transaction('write');
+    try {
+      const requestResult = await transaction.execute({
+        sql: `SELECT user_id, status FROM kyc_requests WHERE id = ?`,
+        args: [requestId],
+      });
+      const request = requestResult.rows[0];
+      if (!request) {
+        await transaction.rollback();
+        res.status(404).json({ error: 'Demande KYC introuvable.' });
+        return;
+      }
+      if (request.status !== 'en_attente') {
+        await transaction.rollback();
+        res.status(409).json({ error: 'Cette demande a déjà été traitée.' });
+        return;
+      }
+
+      const userId = String(request.user_id);
+      const now = new Date().toISOString();
+      const orgResult = await transaction.execute({
+        sql: `SELECT organization_id FROM organization_members WHERE user_id = ? AND role = 'owner' LIMIT 1`,
+        args: [userId],
+      });
+      const orgId = String(orgResult.rows[0]?.organization_id || '');
+      if (!orgId) {
+        await transaction.rollback();
+        res.status(409).json({ error: 'Aucune organisation organisateur n’est associée à cette demande.' });
+        return;
+      }
+
+      await transaction.execute({
+        sql: `UPDATE kyc_requests
+              SET status = ?, rejection_reason = ?, decided_at = ?, decided_by = ?
+              WHERE id = ? AND status = 'en_attente'`,
+        args: [decision, decision === 'refusé' ? reason : null, now, req.session!.userId, requestId],
+      });
+      await transaction.execute({
+        sql: `UPDATE organizations SET kyc_status = ? WHERE id = ?`,
+        args: [decision === 'approuvé' ? 'verified' : 'rejected', orgId],
+      });
+      const title = decision === 'approuvé' ? 'Identité vérifiée' : 'Demande KYC refusée';
+      const message =
+        decision === 'approuvé'
+          ? 'Votre identité a été approuvée. Vous pouvez maintenant publier vos événements.'
+          : `Votre demande KYC a été refusée : ${reason}`;
+      await transaction.execute({
+        sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at)
+              VALUES (?, ?, 'dashboard', 'kyc_decision', ?, 'unread', ?)`,
+        args: [
+          generateId('ntf'),
+          userId,
+          JSON.stringify({ title, message, type: decision === 'approuvé' ? 'success' : 'warn' }),
+          now,
+        ],
+      });
+      await transaction.execute({
+        sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [
+          generateId('aud'),
+          req.session!.userId,
+          decision === 'approuvé' ? 'APPROVE_KYC' : 'REJECT_KYC',
+          requestId,
+          JSON.stringify({ userId, reason: decision === 'refusé' ? reason : undefined }),
+          now,
+        ],
+      });
+      await transaction.commit();
+      res.json({ ok: true, status: decision });
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+  });
+
+  router.get('/admin/overview', requireSuperAdmin, async (req, res) => {
     const totals = await db.execute(
       `SELECT COALESCE(SUM(gross_amount), 0) as gmv,
               COALESCE(SUM(platform_commission), 0) as commissions,
@@ -2909,6 +3366,53 @@ export function createApiRouter(): express.Router {
     const auditLogs = (await db.execute(`SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 40`)).rows;
     const siteName = await getSetting('site_name', SITE_NAME);
     const countries = await getSetting('countries', DEFAULT_COUNTRIES);
+    const search = sanitizeText(req.query.search, 100);
+    const globalMetricsRes = await db.execute(
+      `SELECT
+         (SELECT COUNT(*) FROM users) AS total_users,
+         (SELECT COUNT(*) FROM users WHERE date(created_at) >= date('now', '-7 days')) AS new_users_7d,
+         (SELECT COUNT(*) FROM users WHERE date(created_at) >= date('now', '-30 days')) AS new_users_30d,
+         (SELECT COUNT(*) FROM users WHERE platform_role = 'organizer') AS organizers,
+         (SELECT COUNT(*) FROM kyc_requests WHERE status = 'en_attente') AS kyc_pending,
+         (SELECT COUNT(*) FROM kyc_requests WHERE status = 'approuvé') AS kyc_approved,
+         (SELECT COUNT(*) FROM kyc_requests WHERE status = 'refusé') AS kyc_rejected,
+         (SELECT COUNT(*) FROM events WHERE status = 'draft') AS events_draft,
+         (SELECT COUNT(*) FROM events WHERE status IN ('live', 'upcoming')) AS events_published,
+         (SELECT COUNT(*) FROM events WHERE status IN ('ended', 'closed')) AS events_closed,
+         (SELECT COALESCE(SUM(quantity), 0) FROM votes WHERE cancelled = 0) AS total_votes,
+         (SELECT COUNT(*) FROM tickets WHERE status != 'cancelled') AS tickets_sold`,
+    );
+    const signupSeriesRes = await db.execute(
+      `SELECT date(created_at) AS day, COUNT(*) AS count
+       FROM users
+       WHERE date(created_at) >= date('now', '-29 days')
+       GROUP BY date(created_at)
+       ORDER BY day ASC`,
+    );
+    const recentUsersRes = await db.execute({
+      sql: `SELECT u.id, u.name, u.email, u.platform_role AS role, u.created_at,
+                   COALESCE(
+                     (SELECT CASE kr.status
+                        WHEN 'en_attente' THEN 'en_attente'
+                        WHEN 'approuvé' THEN 'approuvé'
+                        WHEN 'refusé' THEN 'refusé'
+                      END
+                      FROM kyc_requests kr WHERE kr.user_id = u.id
+                      ORDER BY kr.requested_at DESC LIMIT 1),
+                     CASE o.kyc_status
+                       WHEN 'pending' THEN 'en_attente'
+                       WHEN 'verified' THEN 'approuvé'
+                       WHEN 'rejected' THEN 'refusé'
+                       ELSE 'non_verifie'
+                     END
+                   ) AS kyc_status
+            FROM users u
+            LEFT JOIN organization_members om ON om.user_id = u.id AND om.role = 'owner'
+            LEFT JOIN organizations o ON o.id = om.organization_id
+            WHERE ? = '' OR instr(lower(u.name), lower(?)) > 0 OR instr(lower(u.email), lower(?)) > 0
+            ORDER BY u.created_at DESC LIMIT 50`,
+      args: [search, search, search],
+    });
 
     res.json({
       metrics: {
@@ -2925,6 +3429,9 @@ export function createApiRouter(): express.Router {
       payouts,
       auditLogs,
       settings: { siteName, countries },
+      globalMetrics: globalMetricsRes.rows[0],
+      signupSeries: signupSeriesRes.rows,
+      recentUsers: recentUsersRes.rows,
     });
   });
 

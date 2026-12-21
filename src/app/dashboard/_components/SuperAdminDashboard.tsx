@@ -168,6 +168,9 @@ export const SuperAdminDashboard: React.FC<{
             {loadError && <p role="alert" style={{ color: '#b42318', marginTop: 8 }}>{loadError}</p>}
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/admin')}>
+              Vue d’ensemble
+            </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/dashboard')}>
               Espace Organisateur
             </button>

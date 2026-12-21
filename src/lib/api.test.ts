@@ -17,7 +17,7 @@ describe('apiFetch', () => {
       requestOptions = init;
       return new Response(JSON.stringify({ siteName: 'VotesLab' }), {
         status: 200,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' }, 
       });
     };
 

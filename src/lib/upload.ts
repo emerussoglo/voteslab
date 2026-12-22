@@ -11,7 +11,7 @@ async function uploadFile(
 ): Promise<UploadResult> {
   const response = await fetch(endpoint, {
     method: 'POST',
-    credentials: 'include',
+    credentials: 'include', 
     headers: { 
       'Content-Type': file.type,
       'X-Requested-With': 'VotesLab', 

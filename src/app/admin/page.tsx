@@ -36,6 +36,7 @@ export default function AdminOverviewPage() {
 
   const load = useCallback(async () => {
     setError('');
+    setLoading(true);
     try {
       setSummary(await apiFetch<AdminSummary>('/api/admin/overview'));
     } catch (err) {
@@ -55,22 +56,27 @@ export default function AdminOverviewPage() {
           <h1>Accueil admin</h1>
         </div>
       </div>
-      {error && <div className="admin-alert" role="alert">{error}</div>}
+      {error && (
+        <div className="admin-alert" role="alert">
+          {error}
+          <button type="button" className="admin-link" onClick={() => void load()}>Réessayer</button>
+        </div>
+      )}
       <section className="admin-metrics" aria-label="Indicateurs de la plateforme">
         {countCards.map(({ key, label }) => (
           <article className="admin-metric-card" key={key}>
             <span>{label}</span>
-            <strong>{loading ? '—' : Number(summary?.counts?.[key] || 0).toLocaleString('fr-FR')}</strong>
+            <strong>{loading || !summary ? '—' : Number(summary.counts[key] || 0).toLocaleString('fr-FR')}</strong>
           </article>
         ))}
         {(['gross', 'commission'] as const).map((metric) => (
           <article className="admin-metric-card" key={metric}>
             <span>{metric === 'gross' ? 'Volume brut' : 'Commissions générées'}</span>
-            {loading ? <strong>—</strong> : (
+            {loading || !summary ? <strong>—</strong> : (
               <div className="admin-money-list">
-                {(summary?.financials || []).length === 0
+                {summary.financials.length === 0
                   ? <strong>{amount(0, 'XOF')}</strong>
-                  : summary!.financials.map((row) => (
+                  : summary.financials.map((row) => (
                     <strong key={row.currency}>
                       {amount(metric === 'gross' ? row.gross : row.commission, row.currency)}
                     </strong>

@@ -4,6 +4,7 @@ import { countryName, formatDateShort, formatMoney, formatNumber, statusLabel } 
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
+import { PegtopLoader } from '../components/PegtopLoader';
 import { CandidateAvatar, OrgAvatar } from '../components/UiHelpers';
 import { VoteDrawer } from '../components/VoteDrawer';
 import { NotFoundPage } from './StaticPages';
@@ -106,6 +107,7 @@ export const EventDetailPage: React.FC<{
   navigate: (path: string) => void;
 }> = ({ slug, config, navigate }) => {
   const [data, setData] = useState<EventDetailPayload | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [tab, setTab] = useState<'candidates' | 'categories' | 'about' | 'tickets' | 'sponsors'>('candidates');
@@ -126,6 +128,7 @@ export const EventDetailPage: React.FC<{
 
   const load = useCallback(
     () => {
+      setLoading(true);
       const req = apiFetch<EventDetailPayload>(`/api/events/${slug}`);
       req
         .then((res) => {
@@ -144,7 +147,8 @@ export const EventDetailPage: React.FC<{
             return;
           }
           setError((err as Error).message);
-        });
+        })
+        .finally(() => setLoading(false));
     },
     [slug, config.siteName]
   );
@@ -154,6 +158,7 @@ export const EventDetailPage: React.FC<{
     if (isNewSlug) {
       loadedSlugRef.current = slug;
       setData(null);
+      setLoading(true);
       setError('');
       setNotFound(false);
       setTab('candidates');
@@ -198,6 +203,9 @@ export const EventDetailPage: React.FC<{
         <div className="container" style={{ textAlign: 'center', padding: 48 }}>
           <h2>Impossible de charger cet événement</h2>
           <p className="text-soft" style={{ marginTop: 8, marginBottom: 24 }}>{error}</p>
+          <button type="button" className="btn btn-secondary" style={{ marginRight: 10 }} onClick={load}>
+            Réessayer
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => navigate('/evenements')}>
             Voir tous les événements
           </button>
@@ -207,7 +215,11 @@ export const EventDetailPage: React.FC<{
   }
 
   if (!data) {
-    return <section className="section section-paper" style={{ minHeight: '68vh' }} />;
+    return (
+      <section className="section section-paper" style={{ minHeight: '68vh', display: 'grid', placeItems: 'center' }}>
+        <PegtopLoader label={loading ? 'Chargement de l’événement…' : 'Chargement en cours…'} />
+      </section>
+    );
   }
 
   const { event, settings, categories, candidates, leaderboard, votePacks, ticketTypes, sponsors, liveFeed } = data;

@@ -5,6 +5,7 @@ import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
 import { OrgAvatar, Reveal } from '../components/UiHelpers';
+import { PegtopLoader } from '../components/PegtopLoader';
 import { EventCard, type EventSummary } from './HomePage';
 import { NotFoundPage } from './StaticPages';
 
@@ -25,6 +26,8 @@ export const OrganizerProfilePage: React.FC<{
   navigate: (path: string) => void;
 }> = ({ organizerId, config, navigate }) => {
   const [data, setData] = useState<OrganizerPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [tab, setTab] = useState<'all' | 'vote' | 'ticket'>('all');
@@ -35,6 +38,7 @@ export const OrganizerProfilePage: React.FC<{
     setData(null);
     setError('');
     setNotFound(false);
+    setLoading(true);
     apiFetch<OrganizerPayload>(`/api/organizers/${encodeURIComponent(organizerId)}`)
       .then((res) => {
         if (!active) return;
@@ -48,11 +52,14 @@ export const OrganizerProfilePage: React.FC<{
           return;
         }
         setError((err as Error).message || 'Organisateur introuvable.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [organizerId, config.siteName]);
+  }, [organizerId, config.siteName, loadAttempt]);
 
   if (notFound) {
     return <NotFoundPage navigate={navigate} />;
@@ -64,6 +71,9 @@ export const OrganizerProfilePage: React.FC<{
         <div className="container" style={{ textAlign: 'center', padding: 48 }}>
           <h2>Organisateur introuvable</h2>
           <p className="text-soft" style={{ marginTop: 8, marginBottom: 24 }}>{error}</p>
+          <button type="button" className="btn btn-secondary" style={{ marginRight: 10 }} onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+            Réessayer
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => navigate('/evenements')}>
             Voir tous les événements
           </button>
@@ -73,7 +83,11 @@ export const OrganizerProfilePage: React.FC<{
   }
 
   if (!data) {
-    return <section className="section section-paper" style={{ minHeight: '65vh' }} />;
+    return (
+      <section className="section section-paper" style={{ minHeight: '65vh', display: 'grid', placeItems: 'center' }}>
+        <PegtopLoader label={loading ? 'Chargement du profil organisateur…' : 'Chargement en cours…'} />
+      </section>
+    );
   }
 
   const { organizer, events } = data;

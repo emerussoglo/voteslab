@@ -239,12 +239,15 @@ export const HomePage: React.FC<{
   const [data, setData] = useState<HomeData>(EMPTY_HOME_DATA);
   const [loadError, setLoadError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
   const [page, setPage] = useState(1);
   const pageSize = 3;
 
   useEffect(() => {
+    setIsLoading(true);
+    setLoadError('');
     apiFetch<HomeData>('/api/home')
       .then((response) => {
         setData(response);
@@ -252,7 +255,7 @@ export const HomePage: React.FC<{
       })
       .catch(() => setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.'))
       .finally(() => setIsLoading(false));
-  }, []);
+  }, [loadAttempt]);
 
   const liveEventsCount = data?.events.filter((e) => e.status === 'live').length || 0;
 
@@ -303,6 +306,8 @@ export const HomePage: React.FC<{
             >
               {isLoading ? (
                 <span role="status" aria-live="polite">Chargement des événements en direct…</span>
+              ) : loadError ? (
+                <span role="status">Événements en direct indisponibles</span>
               ) : (
                 <>
                   <span className="live-dot" />
@@ -425,6 +430,11 @@ export const HomePage: React.FC<{
               <p className="text-soft" style={{ marginTop: 6, marginBottom: 16 }}>
                 {loadError || 'Les événements à venir apparaîtront ici dès leur publication.'}
               </p>
+              {loadError && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+                  Réessayer
+                </button>
+              )}
               {!loadError && (filterType !== 'all' || filterCountry !== 'all') && (
                 <button
                   type="button"

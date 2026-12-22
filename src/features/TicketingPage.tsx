@@ -3,6 +3,7 @@ import { apiFetch, ApiError } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { DigitalTicketCard, type DigitalTicketData } from '../components/DigitalTicketCard';
 import { Icon } from '../components/Icons';
+import { PegtopLoader } from '../components/PegtopLoader';
 import type { AppConfig } from '../components/PublicLayout';
 import type { EventDetailPayload } from './EventDetailPage';
 
@@ -25,11 +26,18 @@ export const TicketingPage: React.FC<{
   const [instructions, setInstructions] = useState('');
   const [issuedTickets, setIssuedTickets] = useState<DigitalTicketData[]>([]);
   const [loading, setLoading] = useState(false);
+  const [eventLoading, setEventLoading] = useState(true);
+  const [eventLoadAttempt, setEventLoadAttempt] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
+    setData(null);
+    setError('');
+    setEventLoading(true);
     apiFetch<EventDetailPayload>(`/api/events/${slug}`)
       .then((res) => {
+        if (!active) return;
         setData(res);
         if (res.ticketTypes[0]) {
           setQuantities({ [res.ticketTypes[0].id]: 1 });
@@ -37,14 +45,21 @@ export const TicketingPage: React.FC<{
         const ops = config.countries.find((c) => c.code === res.event.country)?.operators;
         if (ops?.[0]) setPaymentMethod(ops[0].id);
       })
-      .catch((err) =>
+      .catch((err) => {
+        if (!active) return;
         setError(
           err instanceof ApiError && err.status === 404
             ? 'Cet événement ou sa billetterie n’est pas disponible.'
-            : 'Impossible de charger cette billetterie pour le moment. Réessayez plus tard.',
-        ),
-      );
-  }, [slug, config.countries]);
+            : 'Impossible de joindre le serveur pour charger cette billetterie.',
+        );
+      })
+      .finally(() => {
+        if (active) setEventLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug, config.countries, eventLoadAttempt]);
 
   if (!data) {
     if (error) {
@@ -54,6 +69,9 @@ export const TicketingPage: React.FC<{
             <div className="vl-card" style={{ maxWidth: 560, margin: '0 auto', padding: 32, textAlign: 'center' }}>
               <h2>Billetterie indisponible</h2>
               <p className="text-soft" style={{ marginTop: 8 }}>{error}</p>
+              <button type="button" className="btn btn-secondary" style={{ marginTop: 16 }} onClick={() => setEventLoadAttempt((attempt) => attempt + 1)}>
+                Réessayer
+              </button>
               <button type="button" className="btn btn-primary" style={{ marginTop: 20 }} onClick={() => navigate('/evenements')}>
                 Voir les événements
               </button>
@@ -62,7 +80,11 @@ export const TicketingPage: React.FC<{
         </section>
       );
     }
-    return <section className="section section-mist" style={{ minHeight: '75vh' }} />;
+    return (
+      <section className="section section-mist" style={{ minHeight: '75vh', display: 'grid', placeItems: 'center' }}>
+        <PegtopLoader label={eventLoading ? 'Chargement de la billetterie…' : 'Chargement en cours…'} />
+      </section>
+    );
   }
 
   const { event, ticketTypes } = data;

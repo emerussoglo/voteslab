@@ -12,6 +12,7 @@ export const EventsListPage: React.FC<{
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [loadError, setLoadError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [type, setType] = useState(initialQuery.get('type') || 'all');
   const [country, setCountry] = useState(initialQuery.get('country') || 'all');
   const [status, setStatus] = useState(initialQuery.get('status') || 'all');
@@ -30,6 +31,7 @@ export const EventsListPage: React.FC<{
 
     let active = true;
     setIsLoading(true);
+    setLoadError('');
     apiFetch<{ events: EventSummary[] }>(`/api/events?${params.toString()}`)
       .then((res) => {
         if (active) {
@@ -52,7 +54,7 @@ export const EventsListPage: React.FC<{
     return () => {
       active = false;
     };
-  }, [type, country, status, sort, q]);
+  }, [type, country, status, sort, q, loadAttempt]);
 
   const resetFilters = () => {
     setType('all');
@@ -166,6 +168,11 @@ export const EventsListPage: React.FC<{
                   ? 'Modifiez votre recherche ou réinitialisez les filtres.'
                   : 'Les événements à venir apparaîtront ici dès leur publication.')}
             </p>
+            {loadError && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+                Réessayer
+              </button>
+            )}
             {!loadError && (q || type !== 'all' || country !== 'all' || status !== 'all') && (
               <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}>
                 Réinitialiser les filtres

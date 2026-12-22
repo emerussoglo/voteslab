@@ -4,6 +4,7 @@ import { formatDateShort, formatMoney, formatNumber } from '../lib/format';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
 import { ShareModal } from '../components/ShareModal';
+import { PegtopLoader } from '../components/PegtopLoader';
 import { CandidateAvatar } from '../components/UiHelpers';
 import { NotFoundPage } from './StaticPages';
 
@@ -56,6 +57,7 @@ export const CandidateDetailPage: React.FC<{
   navigate: (path: string) => void;
 }> = ({ eventSlug, candidateSlug, config, navigate }) => {
   const [data, setData] = useState<CandidatePayload | null>(null);
+  const [pageLoading, setPageLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
@@ -84,6 +86,7 @@ export const CandidateDetailPage: React.FC<{
   const [freeSuccessMsg, setFreeSuccessMsg] = useState('');
 
   const load = useCallback(() => {
+    setPageLoading(true);
     apiFetch<CandidatePayload>(`/api/events/${eventSlug}/candidates/${candidateSlug}`)
       .then((res) => {
         setData(res);
@@ -98,11 +101,13 @@ export const CandidateDetailPage: React.FC<{
           return;
         }
         setError((err as Error).message);
-      });
+      })
+      .finally(() => setPageLoading(false));
   }, [eventSlug, candidateSlug, config.siteName]);
 
   useEffect(() => {
     setData(null);
+    setPageLoading(true);
     setError('');
     setNotFound(false);
     load();
@@ -155,6 +160,9 @@ export const CandidateDetailPage: React.FC<{
         <div className="container" style={{ textAlign: 'center', padding: 48 }}>
           <h2>Impossible de charger ce candidat</h2>
           <p className="text-soft" style={{ marginTop: 8, marginBottom: 24 }}>{error}</p>
+          <button type="button" className="btn btn-secondary" style={{ marginRight: 10 }} onClick={load}>
+            Réessayer
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => navigate(`/e/${eventSlug}`)}>
             Retour à l’événement
           </button>
@@ -164,7 +172,11 @@ export const CandidateDetailPage: React.FC<{
   }
 
   if (!data) {
-    return <section className="section section-mist" style={{ minHeight: '78vh' }} />;
+    return (
+      <section className="section section-mist" style={{ minHeight: '78vh', display: 'grid', placeItems: 'center' }}>
+        <PegtopLoader label={pageLoading ? 'Chargement du candidat…' : 'Chargement en cours…'} />
+      </section>
+    );
   }
 
   const { event, settings, candidate, votePacks } = data;

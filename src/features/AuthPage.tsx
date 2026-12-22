@@ -3,6 +3,7 @@ import { apiFetch } from '../lib/api';
 import { CountryFlag, getCountryMeta } from '../components/CountryFlag';
 import { Icon } from '../components/Icons';
 import { Reveal } from '../components/UiHelpers';
+import { PegtopLoader } from '../components/PegtopLoader';
 import type { AppConfig } from '../components/PublicLayout';
 
 interface AuthMeResponse {
@@ -31,6 +32,7 @@ export const AuthPage: React.FC<{
   const countryWrapRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -62,8 +64,10 @@ export const AuthPage: React.FC<{
   }, []);
 
   useEffect(() => {
+    let active = true;
     apiFetch<AuthMeResponse>('/api/auth/me')
       .then((res) => {
+        if (!active) return;
         if (res.user) {
           onAuthed();
           navigate(res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard');
@@ -72,7 +76,15 @@ export const AuthPage: React.FC<{
         setNeedsBootstrap(res.needsAdminBootstrap);
         if (res.needsAdminBootstrap) setMode('bootstrap');
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setError('Impossible de vérifier la session auprès du serveur. Vous pouvez réessayer de vous connecter.');
+      })
+      .finally(() => {
+        if (active) setCheckingSession(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [navigate, onAuthed]);
 
   const selectedCountry =
@@ -170,6 +182,12 @@ export const AuthPage: React.FC<{
                 : 'Bienvenue ! Veuillez saisir vos informations.'}
           </p>
         </div>
+
+        {checkingSession && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
+            <PegtopLoader label="Vérification de la session…" scale={0.28} />
+          </div>
+        )}
 
         {error && (
           <div

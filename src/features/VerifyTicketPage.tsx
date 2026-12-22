@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { apiFetch } from '../lib/api';
 import { formatDateShort } from '../lib/format';
 import { DigitalTicketCard, type DigitalTicketData } from '../components/DigitalTicketCard';
 import { Icon } from '../components/Icons';
+import { PegtopLoader } from '../components/PegtopLoader';
 import type { AppConfig } from '../components/PublicLayout';
 
 interface VerifyResult {
@@ -218,14 +219,22 @@ export const PublicTicketViewPage: React.FC<{
 }> = ({ code, config, navigate }) => {
   const [ticket, setTicket] = useState<DigitalTicketData | null>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
-  const load = () => {
+  const load = useCallback(() => {
+    setLoading(true);
+    setError('');
     apiFetch<{ ticket: DigitalTicketData }>(`/api/tickets/${encodeURIComponent(code)}`)
       .then((r) => setTicket(r.ticket))
-      .catch((e) => setError((e as Error).message));
-  };
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setLoading(false));
+  }, [code]);
 
-  useEffect(load, [code]);
+  useEffect(() => {
+    setTicket(null);
+    load();
+  }, [load, loadAttempt]);
 
   return (
     <section className="section section-mist" style={{ minHeight: '80vh' }}>
@@ -234,12 +243,17 @@ export const PublicTicketViewPage: React.FC<{
           <div className="vl-card" style={{ maxWidth: 480, margin: '0 auto', padding: 32, textAlign: 'center' }}>
             <h3>Billet introuvable</h3>
             <p className="text-soft" style={{ marginTop: 8, marginBottom: 20 }}>{error}</p>
+            <button type="button" className="btn btn-secondary" style={{ marginRight: 10 }} onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+              Réessayer
+            </button>
             <button type="button" className="btn btn-primary" onClick={() => navigate('/')}>
               Retour à l’accueil
             </button>
           </div>
         ) : !ticket ? (
-          <div style={{ minHeight: 320 }} />
+          <div style={{ minHeight: 320, display: 'grid', placeItems: 'center' }}>
+            <PegtopLoader label={loading ? 'Chargement du billet…' : 'Chargement en cours…'} />
+          </div>
         ) : (
           <DigitalTicketCard ticket={ticket} siteName={config.siteName} onUpdated={load} />
         )}

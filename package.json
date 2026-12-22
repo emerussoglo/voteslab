@@ -9,7 +9,7 @@
     "start": "tsx server.ts",
     "db:push": "drizzle-kit push",
     "db:migrate": "npm run db:push && tsx server/migrate.ts",
-    "test": "node --import tsx --test src/lib/api.test.ts",
+    "test": "node --import tsx --test src/lib/api.test.ts server/payouts.test.ts",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

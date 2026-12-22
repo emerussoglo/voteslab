@@ -12,9 +12,9 @@ async function uploadFile(
   const response = await fetch(endpoint, {
     method: 'POST',
     credentials: 'include',
-    headers: {
+    headers: { 
       'Content-Type': file.type,
-      'X-Requested-With': 'VotesLab',
+      'X-Requested-With': 'VotesLab', 
     },
     body: file,
   });

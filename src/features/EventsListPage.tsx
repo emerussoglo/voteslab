@@ -11,6 +11,7 @@ export const EventsListPage: React.FC<{
 }> = ({ config, initialQuery, navigate }) => {
   const [events, setEvents] = useState<EventSummary[]>([]);
   const [loadError, setLoadError] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
   const [type, setType] = useState(initialQuery.get('type') || 'all');
   const [country, setCountry] = useState(initialQuery.get('country') || 'all');
   const [status, setStatus] = useState(initialQuery.get('status') || 'all');
@@ -27,17 +28,30 @@ export const EventsListPage: React.FC<{
     if (sort) params.set('sort', sort);
     if (q.trim()) params.set('q', q.trim());
 
+    let active = true;
+    setIsLoading(true);
     apiFetch<{ events: EventSummary[] }>(`/api/events?${params.toString()}`)
       .then((res) => {
-        setEvents(res.events);
-        setLoadError('');
-        setPage(1);
+        if (active) {
+          setEvents(res.events);
+          setLoadError('');
+          setPage(1);
+        }
       })
       .catch(() => {
-        setEvents([]);
-        setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.');
-        setPage(1);
+        if (active) {
+          setEvents([]);
+          setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.');
+          setPage(1);
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
       });
+
+    return () => {
+      active = false;
+    };
   }, [type, country, status, sort, q]);
 
   const resetFilters = () => {
@@ -59,7 +73,7 @@ export const EventsListPage: React.FC<{
         <div style={{ marginBottom: 20 }}>
           <h1 style={{ fontSize: 'clamp(1.75rem, 3.5vw, 2.5rem)' }}>Tous les événements</h1>
           <p className="text-soft" style={{ marginTop: 6, fontSize: '0.94rem' }}>
-            {events.length} événement{events.length > 1 ? 's' : ''} disponible{events.length > 1 ? 's' : ''}.
+            {isLoading ? 'Chargement des événements…' : `${events.length} événement${events.length > 1 ? 's' : ''} disponible${events.length > 1 ? 's' : ''}.`}
           </p>
         </div>
 
@@ -133,7 +147,11 @@ export const EventsListPage: React.FC<{
           </div>
         </div>
 
-        {events.length === 0 ? (
+        {isLoading ? (
+          <div className="vl-card" role="status" aria-live="polite" style={{ padding: 36, textAlign: 'center' }}>
+            <p className="text-soft">Chargement des événements…</p>
+          </div>
+        ) : events.length === 0 ? (
           <div className="vl-card" style={{ padding: 36, textAlign: 'center' }}>
             <h3>
               {loadError

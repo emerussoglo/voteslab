@@ -70,6 +70,8 @@ interface OverviewPayload {
     fixed_fee: number;
     payout_method: string;
     payout_account: string;
+    payout_country: string;
+    payout_holder_name: string;
     options_json: string;
   };
   kpis: {
@@ -146,6 +148,10 @@ interface FinancesPayload {
     status: string;
     method: string;
     account_details: string;
+    payout_country: string;
+    account_holder: string;
+    commission_amount: number;
+    net_amount: number;
     reference: string;
     requested_at: string;
   }[];
@@ -205,6 +211,8 @@ const EMPTY_OVERVIEW: OverviewPayload = {
     fixed_fee: 0,
     payout_method: '',
     payout_account: '',
+    payout_country: 'BJ',
+    payout_holder_name: '',
     options_json: '{}',
   },
   kpis: {
@@ -253,6 +261,8 @@ export const OrganizerDashboard: React.FC<{
   onLogout: () => void;
 }> = ({ config, userRole, initialTab, initialCreateMode = null, initialKycRequest, navigate, onLogout }) => {
   const dashboardUser = useDashboardUser();
+  const dashboardUserName = dashboardUser.name;
+  const dashboardUserCountry = dashboardUser.country || 'BJ';
   const [tab, setTab] = useState<DashTab>(() => {
     if (initialTab) return initialTab;
     if (initialCreateMode === 'ticket') return 'ticketing';
@@ -280,7 +290,10 @@ export const OrganizerDashboard: React.FC<{
   const [kycStatusError, setKycStatusError] = useState('');
   const [kycResubmissionOpen, setKycResubmissionOpen] = useState(false);
   const kycStatusFetched = useRef(true);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overviewLoaded, setOverviewLoaded] = useState(false);
   const [finances, setFinances] = useState<FinancesPayload | null>(null);
+  const [financesLoading, setFinancesLoading] = useState(true);
   const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [dashboardError, setDashboardError] = useState('');
   const [createSuccess, setCreateSuccess] = useState('');
@@ -321,6 +334,9 @@ export const OrganizerDashboard: React.FC<{
   const [payoutAmount, setPayoutAmount] = useState('');
   const [payoutMethod, setPayoutMethod] = useState('wave');
   const [payoutAccount, setPayoutAccount] = useState('');
+  const [payoutCountry, setPayoutCountry] = useState(dashboardUser.country || 'BJ');
+  const [payoutHolderName, setPayoutHolderName] = useState(dashboardUser.name);
+  const [payoutSaving, setPayoutSaving] = useState(false);
   const [payoutMsg, setPayoutMsg] = useState('');
   const [payoutErr, setPayoutErr] = useState('');
 
@@ -375,9 +391,11 @@ export const OrganizerDashboard: React.FC<{
   const [twoFactor, setTwoFactor] = useState(Boolean(dashboardUser.two_factor_enabled));
   const [accountPayoutMethod, setAccountPayoutMethod] = useState('wave');
   const [accountPayoutPhone, setAccountPayoutPhone] = useState('');
+  const [accountPayoutCountry, setAccountPayoutCountry] = useState(dashboardUser.country || 'BJ');
+  const [accountPayoutHolderName, setAccountPayoutHolderName] = useState(dashboardUser.name);
   const [accountMsg, setAccountMsg] = useState('');
+  const [accountErr, setAccountErr] = useState('');
   const [accountSaving, setAccountSaving] = useState(false);
-  const [walletLoading, setWalletLoading] = useState(initialTab === 'wallet');
   const updateOverview = useCallback((next: OverviewPayload) => {
     setOverview((current) => kycStatusFetched.current
       ? { ...next, kycStatus: current.kycStatus, kycRequest: current.kycRequest }
@@ -389,10 +407,21 @@ export const OrganizerDashboard: React.FC<{
     req
       .then((res) => {
         updateOverview(res);
-        setPayoutMethod(res.organization.payout_method || 'wave');
+        setOverviewLoaded(true);
+        const savedCountry = res.organization.payout_country || dashboardUserCountry;
+        const savedMethod = res.organization.payout_method || '';
+        const savedOperators = config.countries.find((item) => item.code === savedCountry)?.operators || [];
+        const supportedMethod = savedOperators.some((operator) => operator.id === savedMethod)
+          ? savedMethod
+          : savedOperators[0]?.id || '';
+        setPayoutMethod(supportedMethod);
         setPayoutAccount(res.organization.payout_account || '');
-        setAccountPayoutMethod(res.organization.payout_method || 'wave');
+        setPayoutCountry(savedCountry);
+        setPayoutHolderName(res.organization.payout_holder_name || dashboardUserName);
+        setAccountPayoutMethod(supportedMethod);
         setAccountPayoutPhone(res.organization.payout_account || '');
+        setAccountPayoutCountry(savedCountry);
+        setAccountPayoutHolderName(res.organization.payout_holder_name || dashboardUserName);
         if (res.kycRequest) {
           setKycFullName(res.kycRequest.fullName);
           setKycCountry(res.kycRequest.country);
@@ -413,15 +442,17 @@ export const OrganizerDashboard: React.FC<{
           if (res.kycData.selfieName) setKycSelfieName(res.kycData.selfieName);
         }
       })
-      .catch(() => setDashboardError('Impossible de charger les données du tableau de bord.'));
+      .catch(() => setDashboardError('Impossible de charger les données du tableau de bord.'))
+      .finally(() => setOverviewLoading(false));
 
     apiFetch<FinancesPayload>('/api/dashboard/finances')
       .then(setFinances)
-      .catch(() => setDashboardError('Impossible de charger les données financières.'));
+      .catch(() => setDashboardError('Impossible de charger les données financières.'))
+      .finally(() => setFinancesLoading(false));
     apiFetch<{ members: typeof members }>('/api/dashboard/team')
       .then((r) => setMembers(r.members))
       .catch(() => setDashboardError('Impossible de charger les membres de l’équipe.'));
-  }, [updateOverview]);
+  }, [config.countries, dashboardUserCountry, dashboardUserName, updateOverview]);
 
   useEffect(() => {
     loadAll();
@@ -465,11 +496,11 @@ export const OrganizerDashboard: React.FC<{
 
   const refreshWallet = useCallback(() => {
     setDashboardError('');
-    setWalletLoading(true);
-    withMinDelay(apiFetch<FinancesPayload>('/api/dashboard/finances'), 700)
+    setFinancesLoading(true);
+    apiFetch<FinancesPayload>('/api/dashboard/finances')
       .then(setFinances)
       .catch(() => setDashboardError('Impossible de charger les données financières.'))
-      .finally(() => setWalletLoading(false));
+      .finally(() => setFinancesLoading(false));
   }, []);
 
   useEffect(() => {
@@ -506,7 +537,7 @@ export const OrganizerDashboard: React.FC<{
   useEffect(() => {
     if (initialTab) {
       setTab(initialTab);
-      if (initialTab === 'wallet') refreshWallet();
+      if (initialTab === 'wallet' || initialTab === 'payouts') refreshWallet();
     }
   }, [initialTab, refreshWallet]);
 
@@ -523,7 +554,7 @@ export const OrganizerDashboard: React.FC<{
     setUserMenuOpen(false);
     const nextPath = DASHBOARD_TAB_PATHS[next];
     if (window.location.pathname !== nextPath || window.location.search) navigate(nextPath);
-    if (next === 'wallet') {
+    if (next === 'wallet' || next === 'payouts') {
       refreshWallet();
     } else if (next === 'reports') {
       void Promise.all([
@@ -590,20 +621,27 @@ export const OrganizerDashboard: React.FC<{
     e.preventDefault();
     setPayoutErr('');
     setPayoutMsg('');
+    setPayoutSaving(true);
     try {
-      await apiFetch('/api/dashboard/payouts', {
+      const result = await apiFetch<{ commissionAmount: number; netAmount: number }>('/api/dashboard/payouts', {
         method: 'POST',
         body: JSON.stringify({
           amount: Number(payoutAmount),
           method: payoutMethod,
           accountDetails: payoutAccount,
+          country: payoutCountry,
+          accountHolder: payoutHolderName,
         }),
       });
       setPayoutAmount('');
-      setPayoutMsg('Demande de reversement enregistrée.');
+      setPayoutMsg(
+        `Demande enregistrée. Commission : ${formatMoney(result.commissionAmount, 'XOF')} · Versement net : ${formatMoney(result.netAmount, 'XOF')}.`
+      );
       loadAll();
     } catch (err) {
       setPayoutErr((err as Error).message);
+    } finally {
+      setPayoutSaving(false);
     }
   };
 
@@ -731,7 +769,6 @@ export const OrganizerDashboard: React.FC<{
   const userFirstName = splitFullName(currentUserName).firstName || currentUserName;
   const userInitials = dashboardUser.initials;
   const displayBalance = finances?.summary.availableBalance ?? overview.availableBalance ?? 0;
-  const commissionPct = (overview.organization.commission_bp / 100).toFixed(1);
   const kycStatus = overview.kycStatus;
   const notifications = overview.notifications || [];
 
@@ -742,8 +779,7 @@ export const OrganizerDashboard: React.FC<{
   // Sales breakdown summaries
   const paidSales = filteredSales.filter((s) => s.status === 'paid');
   const salesGross = paidSales.reduce((sum, s) => sum + Number(s.amount || 0), 0);
-  const salesCommission = Math.round((salesGross * overview.organization.commission_bp) / 10000);
-  const salesNet = Math.max(0, salesGross - Math.round(salesGross * 0.025) - salesCommission);
+  const salesNet = Math.max(0, salesGross - Math.round(salesGross * 0.025));
 
   const voteSalesTotal = paidSales.filter((s) => s.type !== 'ticket').reduce((sum, s) => sum + Number(s.amount || 0), 0);
   const ticketSalesTotal = paidSales.filter((s) => s.type === 'ticket').reduce((sum, s) => sum + Number(s.amount || 0), 0);
@@ -1118,6 +1154,25 @@ export const OrganizerDashboard: React.FC<{
         </header>
 
         <main className="dash-main">
+          {overviewLoading && !createMode && !selectedEventId ? (
+            <div className="dash-animate-in" role="status" aria-live="polite" aria-busy="true">
+              <p className="text-soft" style={{ marginBottom: 16 }}>Chargement du tableau de bord…</p>
+              <div className="dash-loading-cards">
+                <span className="dash-loading-block dash-loading-card" />
+                <span className="dash-loading-block dash-loading-card" />
+                <span className="dash-loading-block dash-loading-card" />
+              </div>
+              <span className="dash-loading-block dash-loading-panel" />
+            </div>
+          ) : !overviewLoaded && !createMode && !selectedEventId ? (
+            <div className="dash-card" role="alert" style={{ padding: 28, textAlign: 'center' }}>
+              <p>{dashboardError || 'Impossible de charger le tableau de bord.'}</p>
+              <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: 14 }} onClick={loadAll}>
+                Réessayer
+              </button>
+            </div>
+          ) : (
+          <>
           {/* Page Header (hidden when viewing event detail or full-page creator) */}
           {!selectedEventId && !createMode && (
             <div className="dash-page-head no-print">
@@ -1280,6 +1335,16 @@ export const OrganizerDashboard: React.FC<{
             </div>
           ) : (
             <div key={tab} className="dash-animate-in">
+              {(tab === 'wallet' || tab === 'payouts') && !finances && (
+                <div className="dash-card" role={financesLoading ? 'status' : 'alert'} aria-live="polite" style={{ padding: 28, textAlign: 'center' }}>
+                  {financesLoading ? 'Chargement des données financières…' : dashboardError || 'Impossible de charger les données financières.'}
+                  {!financesLoading && (
+                    <button type="button" className="btn btn-primary btn-sm" style={{ display: 'block', margin: '14px auto 0' }} onClick={refreshWallet}>
+                      Réessayer
+                    </button>
+                  )}
+                </div>
+              )}
               {/* ============ ACCUEIL (DASHBOARD HOME) ============ */}
               {tab === 'home' && (
                 <div>
@@ -1843,7 +1908,7 @@ export const OrganizerDashboard: React.FC<{
                     <div className="dash-kpi-card is-dark">
                       <div className="dash-kpi-label">Net encaissé</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(salesNet, 'XOF')}</div>
-                      <div className="dash-kpi-sub">après commission {config.siteName}</div>
+                      <div className="dash-kpi-sub">après frais de paiement</div>
                     </div>
                     <div className="dash-kpi-card">
                       <div className="dash-kpi-label">Chiffre d&apos;affaires brut</div>
@@ -1851,9 +1916,9 @@ export const OrganizerDashboard: React.FC<{
                       <div className="dash-kpi-sub">hors frais de service</div>
                     </div>
                     <div className="dash-kpi-card">
-                      <div className="dash-kpi-label">Commission {config.siteName}</div>
-                      <div className="dash-kpi-value tabular-nums">{formatMoney(salesCommission, 'XOF')}</div>
-                      <div className="dash-kpi-sub">selon votre plan ({commissionPct}%)</div>
+                      <div className="dash-kpi-label">Commission prélevée au retrait</div>
+                      <div className="dash-kpi-value tabular-nums">{formatMoney(finances?.summary.commission ?? 0, 'XOF')}</div>
+                      <div className="dash-kpi-sub">15 % votes · 10 % billets</div>
                     </div>
                     <div className="dash-kpi-card">
                       <div className="dash-kpi-label">Remboursements</div>
@@ -1900,15 +1965,15 @@ export const OrganizerDashboard: React.FC<{
                     </div>
 
                     <div className="dash-card">
-                      <h3 style={{ marginBottom: 10 }}>Vos taux de commission</h3>
+                      <h3 style={{ marginBottom: 10 }}>Commission au retrait</h3>
                       <div style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span className="text-soft">Plan actif</span>
-                          <strong>{overview.organization.plan_name}</strong>
+                          <span className="text-soft">Votes</span>
+                          <strong>15 %</strong>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span className="text-soft">Commission plateforme</span>
-                          <strong className="tabular-nums">{commissionPct}%</strong>
+                          <span className="text-soft">Billetterie</span>
+                          <strong>10 %</strong>
                         </div>
                       </div>
                     </div>
@@ -1986,7 +2051,7 @@ export const OrganizerDashboard: React.FC<{
               )}
 
               {/* ============ PORTEFEUILLE (WALLET) ============ */}
-              {tab === 'wallet' && (walletLoading ? (
+              {tab === 'wallet' && (financesLoading ? (
                 <div className="dash-card" style={{ padding: 48, display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 280 }}>
                   <PegtopLoader label="Chargement du portefeuille..." />
                 </div>
@@ -1997,9 +2062,9 @@ export const OrganizerDashboard: React.FC<{
                   <div className="dash-card-dark" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
                     <div>
                       <span className="pill-badge" style={{ backgroundColor: '#8A4CF3', color: '#FFFFFF' }}>
-                        Plan {finances.organization.plan_name} · {commissionPct}%
+                        Commission appliquée au retrait
                       </span>
-                      <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)', marginTop: 12 }}>Solde disponible pour retrait</div>
+                      <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)', marginTop: 12 }}>Solde disponible après clôture des événements</div>
                       <div className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '1.9rem', fontWeight: 800, marginTop: 2 }}>
                         {formatMoney(finances.summary.availableBalance, 'XOF')}
                       </div>
@@ -2060,9 +2125,9 @@ export const OrganizerDashboard: React.FC<{
                               <td style={{ fontWeight: 600 }}>{row.event_title}</td>
                               <td>{row.order_type === 'ticket' ? 'Billetterie' : 'Votes'}</td>
                               <td className="tabular-nums">{formatMoney(row.gross_amount, row.currency)}</td>
-                              <td className="tabular-nums">{formatMoney(row.payment_fee + row.platform_commission, row.currency)}</td>
+                              <td className="tabular-nums">{formatMoney(row.payment_fee, row.currency)}</td>
                               <td className="tabular-nums" style={{ fontWeight: 700, color: 'var(--ok)' }}>
-                                +{formatMoney(row.organizer_net, row.currency)}
+                                +{formatMoney(Math.max(0, row.gross_amount - row.payment_fee), row.currency)}
                               </td>
                               <td style={{ color: '#6B7280', fontSize: '0.78rem' }}>{formatDateShort(row.created_at)}</td>
                             </tr>
@@ -2094,19 +2159,41 @@ export const OrganizerDashboard: React.FC<{
                         <input type="number" required min={5000} className="vl-input tabular-nums" placeholder="Min. 5 000" value={payoutAmount} onChange={(e) => setPayoutAmount(e.target.value)} />
                       </div>
                       <div className="vl-field">
-                        <label className="vl-label">Réseau / Mode de versement</label>
-                        <select className="vl-select" value={payoutMethod} onChange={(e) => setPayoutMethod(e.target.value)}>
-                          <option value="wave">Wave</option>
-                          <option value="orange_money">Orange Money</option>
-                          <option value="mtn_momo">MTN MoMo</option>
-                          <option value="bank">Virement bancaire (IBAN)</option>
+                        <label className="vl-label">Pays du numéro</label>
+                        <select
+                          className="vl-select"
+                          value={payoutCountry}
+                          onChange={(e) => {
+                            const country = config.countries.find((item) => item.code === e.target.value);
+                            setPayoutCountry(e.target.value);
+                            setPayoutMethod(country?.operators[0]?.id || '');
+                          }}
+                        >
+                          {config.countries.map((country) => <option key={country.code} value={country.code}>{country.name}</option>)}
                         </select>
                       </div>
                       <div className="vl-field">
-                        <label className="vl-label">Numéro Mobile Money ou RIB</label>
-                        <input type="text" required className="vl-input" value={payoutAccount} onChange={(e) => setPayoutAccount(e.target.value)} />
+                        <label className="vl-label">Opérateur de paiement</label>
+                        <select className="vl-select" required value={payoutMethod} onChange={(e) => setPayoutMethod(e.target.value)}>
+                          {(config.countries.find((item) => item.code === payoutCountry)?.operators || []).map((operator) => (
+                            <option key={operator.id} value={operator.id}>{operator.label}</option>
+                          ))}
+                        </select>
                       </div>
-                      <button type="submit" className="btn btn-dark">Envoyer la demande</button>
+                      <div className="vl-field">
+                        <label className="vl-label">Numéro Mobile Money</label>
+                        <input type="tel" required className="vl-input" value={payoutAccount} onChange={(e) => setPayoutAccount(e.target.value)} />
+                      </div>
+                      <div className="vl-field">
+                        <label className="vl-label">Nom du titulaire du numéro</label>
+                        <input type="text" required className="vl-input" value={payoutHolderName} onChange={(e) => setPayoutHolderName(e.target.value)} />
+                      </div>
+                      <p className="text-soft" style={{ fontSize: '0.77rem' }}>
+                        Commission au retrait : 15 % sur la part des votes et 10 % sur la part des billets. Seuls les revenus d’événements clôturés sont retirables.
+                      </p>
+                      <button type="submit" className="btn btn-dark" disabled={payoutSaving}>
+                        {payoutSaving ? 'Envoi en cours…' : 'Envoyer la demande'}
+                      </button>
                     </form>
 
                     <div className="dash-card">
@@ -2123,6 +2210,7 @@ export const OrganizerDashboard: React.FC<{
                                 <strong className="tabular-nums" style={{ fontSize: '0.88rem' }}>{formatMoney(py.amount, py.currency)}</strong>
                                 <div style={{ fontSize: '0.75rem', color: '#6B7280' }}>
                                   {networkLabel(py.method)} · {py.account_details} · {formatDateShort(py.requested_at)}
+                                  {Number(py.commission_amount) > 0 && ` · Commission ${formatMoney(Number(py.commission_amount), py.currency)} · Net ${formatMoney(Number(py.net_amount), py.currency)}`}
                                 </div>
                               </div>
                               <span className={`pill-badge ${py.status === 'paid' ? 'pill-ok' : 'pill-warn'}`} style={{ fontSize: '0.7rem', padding: '3px 9px' }}>
@@ -2701,20 +2789,22 @@ export const OrganizerDashboard: React.FC<{
                         e.preventDefault();
                         setAccountSaving(true);
                         try {
-                          await withMinDelay(
-                            apiFetch('/api/dashboard/account', {
-                              method: 'PUT',
-                              body: JSON.stringify({
-                                payoutMethod: accountPayoutMethod,
-                                payoutAccount: accountPayoutPhone,
-                                twoFactorEnabled: twoFactor,
-                              }),
+                          setAccountErr('');
+                          await apiFetch('/api/dashboard/account', {
+                            method: 'PUT',
+                            body: JSON.stringify({
+                              payoutMethod: accountPayoutMethod,
+                              payoutAccount: accountPayoutPhone,
+                              payoutCountry: accountPayoutCountry,
+                              payoutHolderName: accountPayoutHolderName,
+                              twoFactorEnabled: twoFactor,
                             }),
-                            2000
-                          );
+                          });
                           setAccountMsg('Préférences enregistrées.');
                           loadAll();
                           setTimeout(() => setAccountMsg(''), 2500);
+                        } catch (error) {
+                          setAccountErr((error as Error).message);
                         } finally {
                           setAccountSaving(false);
                         }
@@ -2724,25 +2814,39 @@ export const OrganizerDashboard: React.FC<{
                     >
                       <h3>Paramètres de reversement &amp; 2FA</h3>
                       {accountMsg && <div className="pill-badge pill-ok">{accountMsg}</div>}
+                      {accountErr && <div role="alert" className="pill-badge pill-warn">{accountErr}</div>}
                       {accountSaving ? (
                         <div style={{ padding: '20px 12px', display: 'flex', justifyContent: 'center' }}>
                           <PegtopLoader label="Enregistrement..." />
                         </div>
                       ) : (
                         <>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
                             <div className="vl-field">
-                              <label className="vl-label">Réseau par défaut</label>
-                              <select className="vl-select" value={accountPayoutMethod} onChange={(e) => setAccountPayoutMethod(e.target.value)}>
-                                <option value="wave">Wave</option>
-                                <option value="orange_money">Orange Money</option>
-                                <option value="mtn_momo">MTN MoMo</option>
-                                <option value="bank">Virement bancaire</option>
+                              <label className="vl-label">Pays du numéro</label>
+                              <select className="vl-select" value={accountPayoutCountry} onChange={(e) => {
+                                const country = config.countries.find((item) => item.code === e.target.value);
+                                setAccountPayoutCountry(e.target.value);
+                                setAccountPayoutMethod(country?.operators[0]?.id || '');
+                              }}>
+                                {config.countries.map((country) => <option key={country.code} value={country.code}>{country.name}</option>)}
                               </select>
                             </div>
                             <div className="vl-field">
-                              <label className="vl-label">Numéro / RIB</label>
-                              <input className="vl-input" value={accountPayoutPhone} onChange={(e) => setAccountPayoutPhone(e.target.value)} />
+                              <label className="vl-label">Opérateur par défaut</label>
+                              <select className="vl-select" value={accountPayoutMethod} onChange={(e) => setAccountPayoutMethod(e.target.value)}>
+                                {(config.countries.find((item) => item.code === accountPayoutCountry)?.operators || []).map((operator) => (
+                                  <option key={operator.id} value={operator.id}>{operator.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="vl-field">
+                              <label className="vl-label">Numéro Mobile Money</label>
+                              <input className="vl-input" type="tel" value={accountPayoutPhone} onChange={(e) => setAccountPayoutPhone(e.target.value)} />
+                            </div>
+                            <div className="vl-field">
+                              <label className="vl-label">Nom du titulaire</label>
+                              <input className="vl-input" value={accountPayoutHolderName} onChange={(e) => setAccountPayoutHolderName(e.target.value)} />
                             </div>
                           </div>
                           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.82rem' }}>
@@ -2802,6 +2906,8 @@ export const OrganizerDashboard: React.FC<{
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
         </main>
       </div>

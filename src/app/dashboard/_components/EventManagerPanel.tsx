@@ -42,7 +42,6 @@ interface ManageEventPayload {
     current_stage: string;
     jury_weight_pct: number;
   };
-  commissionBp: number;
   settings: {
     show_vote_counts: number;
     show_percentages: number;
@@ -345,16 +344,21 @@ export const EventManagerPanel: React.FC<{
 
   if (!data) {
     return (
-      <div className="dash-card" style={{ padding: 36, textAlign: 'center', minHeight: 220 }}>
-        <h3>Détails de gestion indisponibles</h3>
+      <div className="dash-card" role={actionErr ? 'alert' : 'status'} aria-live="polite" style={{ padding: 36, textAlign: 'center', minHeight: 220 }}>
+        <h3>{actionErr ? 'Gestion indisponible' : 'Chargement de l’événement…'}</h3>
         <p className="text-soft" style={{ marginTop: 8 }}>
-          {actionErr || 'La gestion complète de cet événement nécessite le backend.'}
+          {actionErr || 'Récupération des données de gestion.'}
         </p>
+        {actionErr && (
+          <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 14 }} onClick={load}>
+            Réessayer
+          </button>
+        )}
       </div>
     );
   }
 
-  const { event, settings, categories, candidates, votes, orders, ticketTypes, tickets, promos, sponsors, commissionBp } = data;
+  const { event, settings, categories, candidates, votes, orders, ticketTypes, tickets, promos, sponsors } = data;
   const isTicketOnly = event.type === 'ticket';
   const publicUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}${isTicketOnly ? `/e/${event.slug}/billets` : `/e/${event.slug}`}`;
 
@@ -513,12 +517,8 @@ export const EventManagerPanel: React.FC<{
   const paidOrders = orders.filter((o) => o.status === 'paid');
   const failedOrdersCount = orders.filter((o) => o.status === 'failed').length;
   const grossRevenue = paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
-  const commissionTotal = paidOrders.reduce(
-    (s, o) => s + Number(o.platform_commission ?? Math.round((Number(o.amount) * commissionBp) / 10000)),
-    0
-  );
   const netRevenue = paidOrders.reduce(
-    (s, o) => s + Number(o.organizer_net ?? Math.max(0, Number(o.amount) - Math.round((Number(o.amount) * commissionBp) / 10000))),
+    (s, o) => s + Math.max(0, Number(o.amount) - Number(o.payment_fee ?? 0)),
     0
   );
 
@@ -832,7 +832,7 @@ export const EventManagerPanel: React.FC<{
                 <div className="dash-kpi-value tabular-nums">{formatMoney(grossRevenue, event.currency)}</div>
               </div>
               <div className="dash-kpi-card">
-                <div className="dash-kpi-label">Net après commission</div>
+                <div className="dash-kpi-label">Net après frais de paiement</div>
                 <div className="dash-kpi-value tabular-nums">{formatMoney(netRevenue, event.currency)}</div>
               </div>
               <div className="dash-kpi-card">
@@ -1430,7 +1430,7 @@ export const EventManagerPanel: React.FC<{
               {formatMoney(netRevenue, event.currency)}
             </div>
             <div className="dash-kpi-sub" style={{ marginTop: 6 }}>
-              Brut {formatMoney(grossRevenue, event.currency)} · Commission {(commissionBp / 100).toFixed(1)}%
+              Brut {formatMoney(grossRevenue, event.currency)} · Commission prélevée au retrait (15 %)
             </div>
           </div>
         </div>
@@ -1695,10 +1695,6 @@ export const EventManagerPanel: React.FC<{
           <div className="dash-kpi-card">
             <div className="dash-kpi-label">Total payé</div>
             <div className="dash-kpi-value tabular-nums">{formatMoney(grossRevenue, event.currency)}</div>
-          </div>
-          <div className="dash-kpi-card">
-            <div className="dash-kpi-label">Commission {config.siteName}</div>
-            <div className="dash-kpi-value tabular-nums">{formatMoney(commissionTotal, event.currency)}</div>
           </div>
           <div className="dash-kpi-card">
             <div className="dash-kpi-label">Transactions</div>

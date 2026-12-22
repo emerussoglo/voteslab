@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { Icon } from './Icons';
 
@@ -26,7 +27,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    setPortalRoot(document.body);
+  }, []);
 
   const fullUrl = url.startsWith('http') ? url : `${typeof window !== 'undefined' ? window.location.origin : ''}${url}`;
   const shareMessage = candidateInfo
@@ -133,7 +139,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     link.click();
   };
 
-  return (
+  return portalRoot ? createPortal(
     <div className="center-modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="center-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
@@ -207,6 +213,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
         )}
       </div>
-    </div>
-  );
+    </div>,
+    portalRoot,
+  ) : null;
 };

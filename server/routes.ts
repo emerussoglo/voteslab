@@ -1,7 +1,13 @@
 import 'express-async-errors';
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { ADMIN_PASSCODE, DEFAULT_COUNTRIES, PLATFORM_COMMISSION_BPS, SITE_NAME } from './config.ts';
+import {
+  ADMIN_PASSCODE,
+  DEFAULT_COUNTRIES,
+  PLATFORM_COMMISSION_BPS,
+  SITE_NAME,
+} from './config.ts';
+import { calculatePayoutAmounts } from './payouts.ts';
 import {
   checkRateLimit,
   generateId,
@@ -322,8 +328,8 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
   const gross = Number(order.amount);
 
   const paymentFee = Math.round(gross * 0.025); // 2.5% Mobile Money aggregator fee
-  const platformCommission = Math.round((gross * PLATFORM_COMMISSION_BPS) / 10000);
-  const organizerNet = Math.max(0, gross - paymentFee - platformCommission);
+  const platformCommission = 0;
+  const organizerNet = Math.max(0, gross - paymentFee);
 
   await db.execute({
     sql: `INSERT OR IGNORE INTO transactions_ledger (id, order_id, organization_id, gross_amount, payment_fee, platform_commission, organizer_net, currency, created_at)
@@ -605,13 +611,15 @@ export function createApiRouter(): express.Router {
        ORDER BY e.is_featured DESC, e.created_at DESC`
     );
 
-    const events = await enrichPublicEvents(eventsRes.rows as unknown as Record<string, unknown>[]);
+    const [events, totalVotesRes, totalTicketsRes, countriesRes, blogRes] = await Promise.all([
+      enrichPublicEvents(eventsRes.rows as unknown as Record<string, unknown>[]),
+      db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`),
+      db.execute(`SELECT COUNT(*) as cnt FROM tickets`),
+      db.execute(`SELECT COUNT(DISTINCT country) as cnt FROM events WHERE status IN ('live', 'upcoming', 'ended')`),
+      db.execute(`SELECT * FROM blog_posts ORDER BY published_at DESC LIMIT 3`),
+    ]);
 
     const featured = events.find((e) => e.is_featured) || events[0] || null;
-    const totalVotesRes = await db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`);
-    const totalTicketsRes = await db.execute(`SELECT COUNT(*) as cnt FROM tickets`);
-    const countriesRes = await db.execute(`SELECT COUNT(DISTINCT country) as cnt FROM events WHERE status IN ('live', 'upcoming', 'ended')`);
-    const blogRes = await db.execute(`SELECT * FROM blog_posts ORDER BY published_at DESC LIMIT 3`);
 
     res.json({
       featured,
@@ -1808,8 +1816,18 @@ export function createApiRouter(): express.Router {
     });
     const org = orgRes.rows[0];
 
-    const eventsRes = await db.execute({
-      sql: `SELECT e.*,
+    const [
+      eventsRes,
+      ledgerRes,
+      recentOrdersRes,
+      topCandidatesRes,
+      failedCountRes,
+      paidOutRes,
+      eligibleBalanceRes,
+      recentPayoutsRes,
+    ] = await Promise.all([
+      db.execute({
+        sql: `SELECT e.*,
               (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
               (SELECT COUNT(*) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
               (SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id) as ticket_count,
@@ -1817,28 +1835,25 @@ export function createApiRouter(): express.Router {
               (SELECT COALESCE(SUM(tt.stock), 0) FROM ticket_types tt WHERE tt.event_id = e.id) as tickets_stock,
               (SELECT COALESCE(SUM(tt.sold_count), 0) FROM ticket_types tt WHERE tt.event_id = e.id) as tickets_sold
             FROM events e WHERE e.organization_id = ? ORDER BY e.created_at DESC`,
-      args: [orgId],
-    });
-
-    const ledgerRes = await db.execute({
-      sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
                    COALESCE(SUM(payment_fee), 0) as fees,
-                   COALESCE(SUM(platform_commission), 0) as commissions,
-                   COALESCE(SUM(organizer_net), 0) as net
+                   0 as commissions,
+                   COALESCE(SUM(gross_amount - payment_fee), 0) as net
             FROM transactions_ledger WHERE organization_id = ?`,
-      args: [orgId],
-    });
-
-    const recentOrdersRes = await db.execute({
-      sql: `SELECT o.*, e.title as event_title, e.type as event_type
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT o.*, e.title as event_title, e.type as event_type
             FROM orders o JOIN events e ON o.event_id = e.id
             WHERE e.organization_id = ?
             ORDER BY o.created_at DESC LIMIT 80`,
-      args: [orgId],
-    });
-
-    const topCandidatesRes = await db.execute({
-      sql: `SELECT c.id, c.name, c.number, e.title as event_title,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT c.id, c.name, c.number, e.title as event_title,
                    COALESCE(SUM(CASE WHEN v.cancelled = 0 THEN v.quantity ELSE 0 END), 0) as votes_sum
             FROM candidates c
             JOIN events e ON c.event_id = e.id
@@ -1847,8 +1862,33 @@ export function createApiRouter(): express.Router {
             GROUP BY c.id
             ORDER BY votes_sum DESC
             LIMIT 6`,
-      args: [orgId],
-    });
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COUNT(*) as cnt FROM orders o JOIN events e ON o.event_id = e.id WHERE e.organization_id = ? AND o.status = 'failed'`,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COALESCE(SUM(amount), 0) as total,
+                     COALESCE(SUM(commission_amount), 0) as commissions
+              FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
+              FROM transactions_ledger l
+              JOIN orders o ON o.id = l.order_id
+              JOIN events e ON e.id = o.event_id
+              WHERE l.organization_id = ?
+                AND (e.status IN ('ended', 'closed')
+                  OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))`,
+        args: [orgId, new Date().toISOString()],
+      }),
+      db.execute({
+        sql: `SELECT id, amount, currency, status, method, requested_at FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC LIMIT 4`,
+        args: [orgId],
+      }),
+    ]);
 
     const totalVotes = eventsRes.rows.reduce((s, r) => s + Number(r.total_votes), 0);
     const totalTickets = eventsRes.rows.reduce((s, r) => s + Number(r.ticket_count), 0);
@@ -1862,24 +1902,9 @@ export function createApiRouter(): express.Router {
       return { day: label, votes: base, revenue: base * 115 };
     });
 
-    const failedCountRes = await db.execute({
-      sql: `SELECT COUNT(*) as cnt FROM orders o JOIN events e ON o.event_id = e.id WHERE e.organization_id = ? AND o.status = 'failed'`,
-      args: [orgId],
-    });
-
-    const paidOutRes = await db.execute({
-      sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
-      args: [orgId],
-    });
-
     const netRevenue = Number(ledgerRes.rows[0]?.net ?? 0);
     const withdrawn = Number(paidOutRes.rows[0]?.total ?? 0);
-    const availableBalance = Math.max(0, netRevenue - withdrawn);
-
-    const recentPayoutsRes = await db.execute({
-      sql: `SELECT id, amount, currency, status, method, requested_at FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC LIMIT 4`,
-      args: [orgId],
-    });
+    const availableBalance = Math.max(0, Number(eligibleBalanceRes.rows[0]?.total ?? 0) - withdrawn);
 
     const notifications: { id: string; title: string; message: string; type: 'info' | 'success' | 'warn'; createdAt: string }[] = [];
     const failedCount = Number(failedCountRes.rows[0]?.cnt ?? 0);
@@ -1964,7 +1989,7 @@ export function createApiRouter(): express.Router {
         netRevenue,
         grossRevenue: Number(ledgerRes.rows[0]?.gross ?? 0),
         paymentFee: Number(ledgerRes.rows[0]?.fees ?? 0),
-        commission: Number(ledgerRes.rows[0]?.commissions ?? 0),
+        commission: Number(paidOutRes.rows[0]?.commissions ?? 0),
         ticketsSold: totalTickets,
         candidatesCount: totalCandidates,
         failedPayments: failedCount,
@@ -2244,12 +2269,22 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const commissionBp = PLATFORM_COMMISSION_BPS;
-
-    const settings = (await db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [eventId] })).rows[0];
-    const categories = (await db.execute({ sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order ASC`, args: [eventId] })).rows;
-    const candidates = (
-      await db.execute({
+    const [
+      settingsResult,
+      categoriesResult,
+      candidatesResult,
+      votesResult,
+      ordersResult,
+      ticketTypesResult,
+      ticketsResult,
+      promosResult,
+      sponsorsResult,
+      visitsResult,
+      auditLogsResult,
+    ] = await Promise.all([
+      db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [eventId] }),
+      db.execute({ sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order ASC`, args: [eventId] }),
+      db.execute({
         sql: `SELECT c.*,
                 (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0) as votes_sum,
                 (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 0 AND v.source = 'paid') as paid_votes,
@@ -2257,56 +2292,54 @@ export function createApiRouter(): express.Router {
                 (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.candidate_id = c.id AND v.cancelled = 1) as cancelled_votes
               FROM candidates c WHERE c.event_id = ? ORDER BY c.number ASC`,
         args: [eventId],
-      })
-    ).rows;
-
-    const votes = (
-      await db.execute({
+      }),
+      db.execute({
         sql: `SELECT v.*, c.name as candidate_name, o.phone as payer_phone, o.amount as order_amount, o.payment_method
               FROM votes v
               JOIN candidates c ON v.candidate_id = c.id
               LEFT JOIN orders o ON v.order_id = o.id
               WHERE v.event_id = ? ORDER BY v.created_at DESC LIMIT 120`,
         args: [eventId],
-      })
-    ).rows;
-
-    const orders = (
-      await db.execute({
+      }),
+      db.execute({
         sql: `SELECT o.*, l.platform_commission, l.payment_fee, l.organizer_net
               FROM orders o
               LEFT JOIN transactions_ledger l ON l.order_id = o.id
               WHERE o.event_id = ?
               ORDER BY o.created_at DESC LIMIT 120`,
         args: [eventId],
-      })
-    ).rows;
-
-    const ticketTypes = (await db.execute({ sql: `SELECT * FROM ticket_types WHERE event_id = ? ORDER BY price ASC`, args: [eventId] })).rows;
-    const tickets = (
-      await db.execute({
+      }),
+      db.execute({ sql: `SELECT * FROM ticket_types WHERE event_id = ? ORDER BY price ASC`, args: [eventId] }),
+      db.execute({
         sql: `SELECT t.*, tt.name as ticket_type_name FROM tickets t JOIN ticket_types tt ON t.ticket_type_id = tt.id WHERE t.event_id = ? ORDER BY t.created_at DESC`,
         args: [eventId],
-      })
-    ).rows;
-    const promos = (await db.execute({ sql: `SELECT * FROM promo_codes WHERE event_id = ?`, args: [eventId] })).rows;
-    const sponsors = (await db.execute({ sql: `SELECT * FROM sponsors WHERE event_id = ?`, args: [eventId] })).rows;
-    const visits = (
-      await db.execute({
+      }),
+      db.execute({ sql: `SELECT * FROM promo_codes WHERE event_id = ?`, args: [eventId] }),
+      db.execute({ sql: `SELECT * FROM sponsors WHERE event_id = ?`, args: [eventId] }),
+      db.execute({
         sql: `SELECT visitor_hash, source, country, device, created_at FROM event_visits WHERE event_id = ? ORDER BY created_at DESC LIMIT 500`,
         args: [eventId],
-      })
-    ).rows;
-    const auditLogs = (
-      await db.execute({
+      }),
+      db.execute({
         sql: `SELECT * FROM audit_logs WHERE target = ? OR details_json LIKE ? ORDER BY created_at DESC LIMIT 25`,
         args: [eventId, `%${eventId}%`],
-      })
-    ).rows;
+      }),
+    ]);
+
+    const settings = settingsResult.rows[0];
+    const categories = categoriesResult.rows;
+    const candidates = candidatesResult.rows;
+    const votes = votesResult.rows;
+    const orders = ordersResult.rows;
+    const ticketTypes = ticketTypesResult.rows;
+    const tickets = ticketsResult.rows;
+    const promos = promosResult.rows;
+    const sponsors = sponsorsResult.rows;
+    const visits = visitsResult.rows;
+    const auditLogs = auditLogsResult.rows;
 
     res.json({
       event: ev,
-      commissionBp,
       settings,
       categories,
       candidates,
@@ -3082,37 +3115,50 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const orgRes = await db.execute({
-      sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
-            FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
-      args: [orgId],
-    });
-    const ledgerRes = await db.execute({
-      sql: `SELECT l.*, o.type as order_type, o.payment_method, e.title as event_title
+    const [orgRes, ledgerRes, payoutsRes, totals, paidOut, eligibleBalance] = await Promise.all([
+      db.execute({
+        sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
+              FROM organizations o JOIN plans p ON o.plan_id = p.id WHERE o.id = ?`,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT l.*, o.type as order_type, o.payment_method, e.title as event_title
             FROM transactions_ledger l
             JOIN orders o ON l.order_id = o.id
             JOIN events e ON o.event_id = e.id
             WHERE l.organization_id = ?
             ORDER BY l.created_at DESC LIMIT 50`,
-      args: [orgId],
-    });
-    const payoutsRes = await db.execute({
-      sql: `SELECT * FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC`,
-      args: [orgId],
-    });
-
-    const totals = await db.execute({
-      sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT * FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC`,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
                    COALESCE(SUM(payment_fee), 0) as payment_fee,
-                   COALESCE(SUM(platform_commission), 0) as commission,
-                   COALESCE(SUM(organizer_net), 0) as net
+                   0 as commission,
+                   COALESCE(SUM(gross_amount - payment_fee), 0) as net
             FROM transactions_ledger WHERE organization_id = ?`,
-      args: [orgId],
-    });
-    const paidOut = await db.execute({
-      sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
-      args: [orgId],
-    });
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COALESCE(SUM(amount), 0) as total,
+                     COALESCE(SUM(commission_amount), 0) as commissions
+              FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
+              FROM transactions_ledger l
+              JOIN orders o ON o.id = l.order_id
+              JOIN events e ON e.id = o.event_id
+              WHERE l.organization_id = ?
+                AND (e.status IN ('ended', 'closed')
+                  OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))`,
+        args: [orgId, new Date().toISOString()],
+      }),
+    ]);
 
     const netTotal = Number(totals.rows[0]?.net ?? 0);
     const withdrawn = Number(paidOut.rows[0]?.total ?? 0);
@@ -3124,9 +3170,9 @@ export function createApiRouter(): express.Router {
       summary: {
         gross: Number(totals.rows[0]?.gross ?? 0),
         paymentFee: Number(totals.rows[0]?.payment_fee ?? 0),
-        commission: Number(totals.rows[0]?.commission ?? 0),
+        commission: Number(paidOut.rows[0]?.commissions ?? 0),
         net: netTotal,
-        availableBalance: Math.max(0, netTotal - withdrawn),
+        availableBalance: Math.max(0, Number(eligibleBalance.rows[0]?.total ?? 0) - withdrawn),
       },
       ledger: ledgerRes.rows,
       payouts: payoutsRes.rows,
@@ -3139,35 +3185,122 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Organisation requise.' });
       return;
     }
-    const { amount, method, accountDetails } = req.body || {};
-    const reqAmount = Math.floor(Number(amount || 0));
-    if (reqAmount < 5000) {
-      res.status(400).json({ error: 'Le montant minimum de reversement est de 5 000 FCFA.' });
+    const { amount, method, accountDetails, country, accountHolder } = req.body || {};
+    const reqAmount = Number(amount);
+    if (!Number.isSafeInteger(reqAmount) || reqAmount < 5000) {
+      res.status(400).json({ error: 'Saisissez un montant valide d’au moins 5 000 FCFA.' });
       return;
     }
 
-    const totals = await db.execute({
-      sql: `SELECT COALESCE(SUM(organizer_net), 0) as net FROM transactions_ledger WHERE organization_id = ?`,
-      args: [orgId],
-    });
-    const paidOut = await db.execute({
-      sql: `SELECT COALESCE(SUM(amount), 0) as total FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
-      args: [orgId],
-    });
-    const available = Math.max(0, Number(totals.rows[0]?.net ?? 0) - Number(paidOut.rows[0]?.total ?? 0));
-    if (reqAmount > available) {
-      res.status(400).json({ error: `Solde disponible insuffisant (${available} XOF).` });
+    const countryCode = sanitizeText(country, 2).toUpperCase();
+    const payoutCountry = DEFAULT_COUNTRIES.find((item) => item.active && item.code === countryCode);
+    const payoutMethod = sanitizeText(method, 40);
+    const phone = sanitizeText(accountDetails, 40);
+    const holder = sanitizeText(accountHolder, 120);
+    if (!payoutCountry || !payoutCountry.operators.some((operator) => operator.id === payoutMethod)) {
+      res.status(400).json({ error: 'Choisissez un pays et un opérateur de paiement disponibles.' });
+      return;
+    }
+    if (!/^\+?[0-9][0-9 ()-]{6,20}$/.test(phone)) {
+      res.status(400).json({ error: 'Saisissez un numéro de téléphone valide pour le retrait.' });
+      return;
+    }
+    if (!holder) {
+      res.status(400).json({ error: 'Le nom du titulaire du numéro est obligatoire.' });
       return;
     }
 
-    const id = generateId('pay');
-    await db.execute({
-      sql: `INSERT INTO payouts (id, organization_id, amount, currency, status, method, account_details, reference, requested_at, paid_at)
-            VALUES (?, ?, ?, 'XOF', 'pending', ?, ?, '', ?, NULL)`,
-      args: [id, orgId, reqAmount, sanitizeText(method, 40) || 'wave', sanitizeText(accountDetails, 160), new Date().toISOString()],
-    });
-    await logAudit(req.session!.userId, 'REQUEST_PAYOUT', id, { amount: reqAmount });
-    res.status(201).json({ ok: true, id });
+    const transaction = await db.transaction('write');
+    let payoutId = '';
+    let commissionAmount = 0;
+    let netAmount = 0;
+    try {
+      const orgRes = await transaction.execute({
+        sql: `SELECT kyc_status FROM organizations WHERE id = ?`,
+        args: [orgId],
+      });
+      if (orgRes.rows[0]?.kyc_status !== 'verified') {
+        await transaction.rollback();
+        res.status(403).json({ error: 'Votre compte organisateur doit être validé avant de demander un retrait.' });
+        return;
+      }
+
+      const eligibleRes = await transaction.execute({
+        sql: `SELECT o.type, COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as amount
+              FROM transactions_ledger l
+              JOIN orders o ON o.id = l.order_id
+              JOIN events e ON e.id = o.event_id
+              WHERE l.organization_id = ?
+              AND (e.status IN ('ended', 'closed')
+                OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))
+              GROUP BY o.type`,
+        args: [orgId, new Date().toISOString()],
+      });
+      const withdrawnRes = await transaction.execute({
+        sql: `SELECT COALESCE(SUM(amount), 0) as total
+              FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
+        args: [orgId],
+      });
+      const voteBalance = Number(eligibleRes.rows.find((row) => row.type === 'vote')?.amount ?? 0);
+      const ticketBalance = Number(eligibleRes.rows.find((row) => row.type === 'ticket')?.amount ?? 0);
+      const available = Math.max(0, voteBalance + ticketBalance - Number(withdrawnRes.rows[0]?.total ?? 0));
+      if (reqAmount > available) {
+        await transaction.rollback();
+        res.status(400).json({ error: `Solde disponible insuffisant (${available} XOF). Les revenus deviennent retirables après la clôture de l’événement.` });
+        return;
+      }
+
+      const payoutAmounts = calculatePayoutAmounts(reqAmount, voteBalance, ticketBalance);
+      const { voteAmount, ticketAmount } = payoutAmounts;
+      commissionAmount = payoutAmounts.commissionAmount;
+      netAmount = payoutAmounts.netAmount;
+      payoutId = generateId('pay');
+      const now = new Date().toISOString();
+      await transaction.execute({
+        sql: `INSERT INTO payouts
+                (id, organization_id, amount, currency, status, method, account_details, payout_country,
+                 account_holder, vote_amount, ticket_amount, commission_amount, net_amount, reference, requested_at, paid_at)
+              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL)`,
+        args: [
+          payoutId,
+          orgId,
+          reqAmount,
+          payoutCountry.currency,
+          payoutMethod,
+          phone,
+          countryCode,
+          holder,
+          voteAmount,
+          ticketAmount,
+          commissionAmount,
+          netAmount,
+          now,
+        ],
+      });
+      await transaction.execute({
+        sql: `UPDATE organizations
+              SET payout_method = ?, payout_account = ?, payout_country = ?, payout_holder_name = ?
+              WHERE id = ?`,
+        args: [payoutMethod, phone, countryCode, holder, orgId],
+      });
+      await transaction.execute({
+        sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
+              VALUES (?, ?, 'REQUEST_PAYOUT', ?, ?, ?)`,
+        args: [
+          generateId('aud'),
+          req.session!.userId,
+          payoutId,
+          JSON.stringify({ amount: reqAmount, commissionAmount, netAmount }),
+          now,
+        ],
+      });
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+
+    res.status(201).json({ ok: true, id: payoutId, commissionAmount, netAmount });
   });
 
   router.get('/dashboard/team', requireAuth, async (req: AuthedRequest, res) => {
@@ -3216,7 +3349,7 @@ export function createApiRouter(): express.Router {
   });
 
   router.put('/dashboard/account', requireAuth, async (req: AuthedRequest, res) => {
-    const { name, payoutMethod, payoutAccount, twoFactorEnabled } = req.body || {};
+    const { name, payoutMethod, payoutAccount, payoutCountry, payoutHolderName, twoFactorEnabled } = req.body || {};
     if (name) {
       await db.execute({
         sql: `UPDATE users SET name = ?, two_factor_enabled = ? WHERE id = ?`,
@@ -3228,10 +3361,28 @@ export function createApiRouter(): express.Router {
         args: [twoFactorEnabled ? 1 : 0, req.session!.userId],
       });
     }
-    if (req.session?.orgId && (payoutMethod || payoutAccount)) {
+    if (req.session?.orgId && (payoutMethod || payoutAccount || payoutCountry || payoutHolderName)) {
+      const countryCode = sanitizeText(payoutCountry, 2).toUpperCase();
+      const payoutRegion = DEFAULT_COUNTRIES.find((item) => item.active && item.code === countryCode);
+      const method = sanitizeText(payoutMethod, 40);
+      if (payoutRegion && method && !payoutRegion.operators.some((operator) => operator.id === method)) {
+        res.status(400).json({ error: 'Cet opérateur de paiement n’est pas disponible dans le pays choisi.' });
+        return;
+      }
       await db.execute({
-        sql: `UPDATE organizations SET payout_method = COALESCE(NULLIF(?, ''), payout_method), payout_account = COALESCE(NULLIF(?, ''), payout_account) WHERE id = ?`,
-        args: [sanitizeText(payoutMethod, 32), sanitizeText(payoutAccount, 120), req.session.orgId],
+        sql: `UPDATE organizations
+              SET payout_method = COALESCE(NULLIF(?, ''), payout_method),
+                  payout_account = COALESCE(NULLIF(?, ''), payout_account),
+                  payout_country = COALESCE(NULLIF(?, ''), payout_country),
+                  payout_holder_name = COALESCE(NULLIF(?, ''), payout_holder_name)
+              WHERE id = ?`,
+        args: [
+          method,
+          sanitizeText(payoutAccount, 40),
+          payoutRegion ? countryCode : '',
+          sanitizeText(payoutHolderName, 120),
+          req.session.orgId,
+        ],
       });
     }
     res.json({ ok: true });
@@ -3691,7 +3842,7 @@ export function createApiRouter(): express.Router {
   });
 
   router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
-    const [counts, financials] = await Promise.all([
+    const [counts, financials, payoutCommissions] = await Promise.all([
       db.execute(
         `SELECT
            (SELECT COUNT(*) FROM users) AS users,
@@ -3705,13 +3856,26 @@ export function createApiRouter(): express.Router {
       db.execute(
         `SELECT currency,
                 COALESCE(SUM(gross_amount), 0) AS gross,
-                COALESCE(SUM(platform_commission), 0) AS commission
+                0 AS commission
          FROM transactions_ledger
          GROUP BY currency
          ORDER BY currency`,
       ),
+      db.execute(
+        `SELECT currency, COALESCE(SUM(commission_amount), 0) AS commission
+         FROM payouts
+         WHERE status IN ('paid', 'pending', 'approved')
+         GROUP BY currency`,
+      ),
     ]);
-    res.json({ counts: counts.rows[0], financials: financials.rows });
+    const payoutCommissionByCurrency = new Map(
+      payoutCommissions.rows.map((row) => [String(row.currency), Number(row.commission)]),
+    );
+    const mergedFinancials = financials.rows.map((row) => ({
+      ...row,
+      commission: payoutCommissionByCurrency.get(String(row.currency)) || 0,
+    }));
+    res.json({ counts: counts.rows[0], financials: mergedFinancials });
   });
 
   router.get('/admin/users', requireSuperAdmin, async (req, res) => {
@@ -3785,8 +3949,7 @@ export function createApiRouter(): express.Router {
                       WHERE t.event_id = e.id AND t.status != 'cancelled') AS tickets_sold,
                      (SELECT COALESCE(SUM(l.gross_amount), 0) FROM transactions_ledger l
                       JOIN orders ord ON ord.id = l.order_id WHERE ord.event_id = e.id) AS gross,
-                     (SELECT COALESCE(SUM(l.platform_commission), 0) FROM transactions_ledger l
-                      JOIN orders ord ON ord.id = l.order_id WHERE ord.event_id = e.id) AS commission
+                     0 AS commission
               FROM events e
               JOIN organizations o ON o.id = e.organization_id
               JOIN organization_members om ON om.organization_id = o.id

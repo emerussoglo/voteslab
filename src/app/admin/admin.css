@@ -178,6 +178,7 @@
 .admin-page-heading,
 .admin-panel-heading {
   display: flex;
+  min-width: 0;
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
@@ -218,6 +219,7 @@
 
 .admin-metric-card,
 .admin-panel {
+  min-width: 0;
   background: #fff;
   border: 1px solid #e8e9ed;
   border-radius: 16px;
@@ -625,6 +627,30 @@
     min-height: 100vh;
     min-height: 100dvh;
     overflow: visible;
+  }
+
+  @media (max-width: 560px) {
+    .admin-page {
+      padding-right: 10px;
+      padding-left: 10px;
+    }
+
+    .admin-page-heading {
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .admin-metrics {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .admin-panel {
+      padding: 12px;
+    }
+
+    .admin-search {
+      flex-direction: column;
+    }
   }
 
   .admin-sidebar {

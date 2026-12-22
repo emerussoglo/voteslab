@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiFetch } from '../../../lib/api';
 import { uploadPublicImage } from '../../../lib/upload';
 import { CountryFlag } from '../../../components/CountryFlag';
@@ -955,6 +956,7 @@ export const CandidateFormModal: React.FC<{
   onClose: () => void;
   onSaved: () => void;
 }> = ({ eventId, categories, defaultNumber = '1', initial, onClose, onSaved }) => {
+  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
   const isEdit = Boolean(initial?.id);
   const [name, setName] = useState(initial?.name || '');
   const [number, setNumber] = useState(initial?.number || defaultNumber);
@@ -964,6 +966,10 @@ export const CandidateFormModal: React.FC<{
   const [categoryId, setCategoryId] = useState(initial?.category_id || categories[0]?.id || '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setPortalRoot(document.body);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1010,7 +1016,7 @@ export const CandidateFormModal: React.FC<{
     }
   };
 
-  return (
+  return portalRoot ? createPortal(
     <div className="dash-modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="dash-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
@@ -1093,8 +1099,9 @@ export const CandidateFormModal: React.FC<{
           </div>
         </form>
       </div>
-    </div>
-  );
+    </div>,
+    portalRoot,
+  ) : null;
 };
 
 /* ================= MODAL TYPE DE BILLET ================= */
@@ -1116,6 +1123,7 @@ export const TicketTypeModal: React.FC<{
   onClose: () => void;
   onSaved: () => void;
 }> = ({ eventId, currency, initial, onClose, onSaved }) => {
+  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
   const isEdit = Boolean(initial?.id);
   const [name, setName] = useState(initial?.name || '');
   const [description, setDescription] = useState(initial?.description || '');
@@ -1126,6 +1134,10 @@ export const TicketTypeModal: React.FC<{
   const [salesEnd, setSalesEnd] = useState(initial?.sales_end ? toDatetimeLocal(initial.sales_end) : '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setPortalRoot(document.body);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1171,7 +1183,7 @@ export const TicketTypeModal: React.FC<{
     }
   };
 
-  return (
+  return portalRoot ? createPortal(
     <div className="dash-modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="dash-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
@@ -1289,6 +1301,7 @@ export const TicketTypeModal: React.FC<{
           </div>
         </form>
       </div>
-    </div>
-  );
+    </div>,
+    portalRoot,
+  ) : null;
 };

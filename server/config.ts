@@ -8,6 +8,9 @@ if (!Number.isInteger(commissionBasisPoints) || commissionBasisPoints < 0 || com
 }
 export const PLATFORM_COMMISSION_BPS = commissionBasisPoints;
 
+export const VOTE_WITHDRAWAL_COMMISSION_BPS = 1500;
+export const TICKET_WITHDRAWAL_COMMISSION_BPS = 1000;
+
 // In production, set SESSION_SECRET and use explicit service keys when external integrations require them.
 const ephemeralSecret = crypto.randomBytes(32).toString('hex');
 

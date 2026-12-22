@@ -238,6 +238,7 @@ export const HomePage: React.FC<{
 }> = ({ config, navigate }) => {
   const [data, setData] = useState<HomeData>(EMPTY_HOME_DATA);
   const [loadError, setLoadError] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
   const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
   const [page, setPage] = useState(1);
@@ -249,7 +250,8 @@ export const HomePage: React.FC<{
         setData(response);
         setLoadError('');
       })
-      .catch(() => setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.'));
+      .catch(() => setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.'))
+      .finally(() => setIsLoading(false));
   }, []);
 
   const liveEventsCount = data?.events.filter((e) => e.status === 'live').length || 0;
@@ -299,8 +301,14 @@ export const HomePage: React.FC<{
                 color: '#FFFFFF',
               }}
             >
-              <span className="live-dot" />
-              <span className="tabular-nums">{liveEventsCount} événement{liveEventsCount > 1 ? 's' : ''} en direct</span>
+              {isLoading ? (
+                <span role="status" aria-live="polite">Chargement des événements en direct…</span>
+              ) : (
+                <>
+                  <span className="live-dot" />
+                  <span className="tabular-nums">{liveEventsCount} événement{liveEventsCount > 1 ? 's' : ''} en direct</span>
+                </>
+              )}
             </div>
 
             <h1>
@@ -401,7 +409,11 @@ export const HomePage: React.FC<{
             </div>
           </Reveal>
 
-          {pagedEvents.length === 0 ? (
+          {isLoading ? (
+            <div className="vl-card" role="status" aria-live="polite" style={{ padding: 36, textAlign: 'center', maxWidth: 520, margin: '0 auto' }}>
+              <p className="text-soft">Chargement des événements…</p>
+            </div>
+          ) : pagedEvents.length === 0 ? (
             <div className="vl-card" style={{ padding: 36, textAlign: 'center', maxWidth: 520, margin: '0 auto' }}>
               <h3>
                 {loadError

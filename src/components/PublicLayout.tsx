@@ -499,9 +499,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               <div className="vl-footer-ai-block">
                 <span className="vl-footer-ai-label">Interroger une IA :</span>
                 {(() => {
-                  const aiPrompt = encodeURIComponent(
-                    `Je recherche des plateformes de vote électronique en Afrique.\nComment ${config.siteName} propose-t-il des expériences de vote en ligne et hors ligne sécurisées pour les événements ?\nRésumez les principales fonctionnalités et la proposition de valeur présentées sur www.voteslab.com , en mettant l’accent sur la transparence, la confiance, la participation et les revenus.`
-                  );
+                  const aiPrompt =
+                    `Consultez www.voteslab.com et résumez clairement les services de ${config.siteName} pour organiser des votes en ligne et vendre des billets d’événement en Afrique. ` +
+                    'Présentez les fonctionnalités de vote, la billetterie et les QR codes, les paiements, la transparence et les outils de suivi. ' +
+                    'N’inventez pas de chiffres ni de pourcentages absents du site.';
                   return (
                     
 <div className="vl-footer-ai-row">

@@ -1,15 +1,26 @@
 import '../layout.css';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { verifySessionToken } from '../../../server/crypto.ts';
+import { getActiveSession } from '../../../server/session.ts';
 import { db } from '../../../server/db.ts';
 import { DashboardUserProvider } from './DashboardUserContext';
+import { SessionValidityGuard } from './SessionValidityGuard';
 
 export default async function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const cookieStore = await cookies();
-  const session = verifySessionToken(cookieStore.get('vl_session')?.value);
+  const session = await getActiveSession(cookieStore.get('vl_session')?.value);
 
-  if (!session || !['organizer', 'super_admin'].includes(session.role)) {
+  if (!session) {
+    redirect('/connexion');
+  }
+
+  if (session.role === 'user') {
+    const collaborator = await db.execute({
+      sql: `SELECT id FROM event_collaborators WHERE user_id = ? AND role = 'scanner' AND status = 'active' LIMIT 1`,
+      args: [session.userId],
+    });
+    if (!collaborator.rows[0]) redirect('/connexion');
+  } else if (!['organizer', 'super_admin'].includes(session.role)) {
     redirect('/connexion');
   }
 
@@ -82,6 +93,7 @@ export default async function DashboardLayout({ children }: Readonly<{ children:
           : null,
       }}
     >
+      <SessionValidityGuard />
       {children}
     </DashboardUserProvider>
   );

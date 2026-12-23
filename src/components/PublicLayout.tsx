@@ -50,7 +50,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   darkHeader = false,
   children,
 }) => {
-  const { dashboardHref } = useSessionContext();
+  const { dashboardHref, setDashboardHref } = useSessionContext();
   const [scrolled, setScrolled] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -59,6 +59,26 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   const [searchEvents, setSearchEvents] = useState<SearchEventItem[]>([]);
   const [searchError, setSearchError] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const syncSessionAfterHistoryRestore = async (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      try {
+        const { user } = await apiFetch<{ user: { platform_role: string } | null }>('/api/auth/me');
+        setDashboardHref(
+          !user ? null : user.platform_role === 'super_admin'
+            ? '/admin'
+            : user.platform_role === 'user'
+              ? '/dashboard/scanner'
+              : '/dashboard',
+        );
+      } catch (error) {
+        console.error('Could not refresh the session after browser history navigation:', error);
+      }
+    };
+    window.addEventListener('pageshow', syncSessionAfterHistoryRestore);
+    return () => window.removeEventListener('pageshow', syncSessionAfterHistoryRestore);
+  }, [setDashboardHref]);
 
   useEffect(() => {
     apiFetch<{ events: SearchEventItem[] }>('/api/home')

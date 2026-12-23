@@ -893,7 +893,7 @@ export const OrganizerDashboard: React.FC<{
         </a>
 
         <nav className="dash-nav-list" aria-label="Services principaux">
-          {primaryNav.map((item) => (
+          {!scannerMode && primaryNav.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -918,6 +918,7 @@ export const OrganizerDashboard: React.FC<{
           </button>
         </nav>
 
+        {!scannerMode && <>
         <div className="dash-nav-group-label">Argent</div>
         <nav className="dash-nav-list" aria-label="Finances">
           {financeNav.map((item) => (
@@ -967,9 +968,10 @@ export const OrganizerDashboard: React.FC<{
             </button>
           )}
         </nav>
+        </>}
       </div>
 
-      {overview.teamEvents.length > 0 && (
+      {!scannerMode && overview.teamEvents.length > 0 && (
         <section className="dash-card" style={{ marginTop: 16 }}>
           <h3>Événements d’équipe</h3>
           <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
@@ -1001,7 +1003,7 @@ export const OrganizerDashboard: React.FC<{
       )}
 
       <div className="dash-sidebar-footer">
-        <button type="button" className="dash-sidebar-user" onClick={() => switchTab('security')}>
+        {!scannerMode && <button type="button" className="dash-sidebar-user" onClick={() => switchTab('security')}>
           <span className="dash-sidebar-avatar">
             <span>{userInitials}</span>
           </span>
@@ -1013,7 +1015,7 @@ export const OrganizerDashboard: React.FC<{
               {kycStatus === 'verified' ? 'Compte vérifié' : kycStatus === 'pending' ? 'Vérification en cours' : 'Compte non vérifié'}
             </div>
           </div>
-        </button>
+        </button>}
         <button
           type="button"
           className="dash-circle-btn"
@@ -1106,6 +1108,7 @@ export const OrganizerDashboard: React.FC<{
           </div>
 
           <div className="dash-header-right">
+            {!scannerMode && <>
             {/* Notifications Bell */}
             <div className="dash-popover-wrap" ref={notifWrapRef}>
               <button
@@ -1244,6 +1247,7 @@ export const OrganizerDashboard: React.FC<{
                 </div>
               )}
             </div>
+            </>}
           </div>
         </header>
 
@@ -3011,13 +3015,15 @@ export const OrganizerDashboard: React.FC<{
 
       {/* Responsive Mobile Bottom Bar */}
       <nav className="dash-mobile-bar no-print" aria-label="Navigation mobile">
-        {[
+        {(scannerMode ? [
+          { id: 'scanner' as const, label: 'Scanner', icon: 'camera' as const },
+        ] : [
           { id: 'home' as const, label: 'Accueil', icon: 'home' as const },
           { id: 'ticketing' as const, label: 'Billetterie', icon: 'ticket' as const },
           { id: 'votes' as const, label: 'Votes', icon: 'trophy' as const },
           { id: 'sales' as const, label: 'Ventes', icon: 'receipt' as const },
           { id: 'scanner' as const, label: 'Scanner', icon: 'camera' as const },
-        ].map((item) => (
+        ]).map((item) => (
           <button
             key={item.id}
             type="button"

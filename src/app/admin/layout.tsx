@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { verifySessionToken } from '../../../server/crypto.ts';
+import { getActiveSession } from '../../../server/session.ts';
 import { db } from '../../../server/db.ts';
 import { AdminNavigation } from './AdminNavigation';
 import './admin.css';
@@ -9,7 +9,7 @@ export default async function AdminLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   const cookieStore = await cookies();
-  const session = verifySessionToken(cookieStore.get('vl_session')?.value);
+  const session = await getActiveSession(cookieStore.get('vl_session')?.value);
   if (!session) redirect('/connexion');
   if (session.role !== 'super_admin') redirect('/dashboard');
 

@@ -18,7 +18,7 @@ export function CookieConsent({ navigate }: { navigate: (path: string) => void }
         aria-labelledby="vl-cookie-title"
         aria-describedby="vl-cookie-description"
       >
-        <div className="vl-cookie-icon" aria-hidden="true">◉</div>
+        <img className="vl-cookie-icon" src="/img/cookie.svg" alt="" aria-hidden="true" />
         <h2 id="vl-cookie-title">Cookies</h2>
         <p id="vl-cookie-description">
           Nous utilisons uniquement les cookies nécessaires au fonctionnement du site. Aucun suivi non essentiel n’est activé sans votre accord.

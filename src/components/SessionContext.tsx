@@ -30,7 +30,7 @@ export function SessionProvider({
     cookieChoice,
     setCookieChoice(choice) {
       const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-      document.cookie = `voteslab_cookie_consent=${choice}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
+      document.cookie = `voteslab_cookie_consent=${choice}; Max-Age=15552000; Path=/; SameSite=Lax${secure}`;
       setChoice(choice);
     },
   }), [dashboardHref, cookieChoice]);

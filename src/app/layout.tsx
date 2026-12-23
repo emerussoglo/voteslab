@@ -1,7 +1,7 @@
 
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
-import { verifySessionToken } from '../../server/crypto.ts';
+import { getActiveSession } from '../../server/session.ts';
 import { SessionProvider, type CookieChoice } from '../components/SessionContext';
 import './global.css';
 
@@ -50,20 +50,25 @@ export const metadata: Metadata = {
   },
 };
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   const cookieStore = await cookies();
-  const session = verifySessionToken(cookieStore.get('vl_session')?.value);
+  const session = await getActiveSession(cookieStore.get('vl_session')?.value);
   const consent = cookieStore.get('voteslab_cookie_consent')?.value;
   const initialCookieChoice: CookieChoice | null =
     consent === 'accepted' || consent === 'rejected' || consent === 'custom' ? consent : null;
   const dashboardHref = session
     ? session.role === 'super_admin'
       ? '/admin'
-      : '/dashboard'
+      : session.role === 'user'
+        ? '/dashboard/scanner'
+        : '/dashboard'
     : null;
 
   return (

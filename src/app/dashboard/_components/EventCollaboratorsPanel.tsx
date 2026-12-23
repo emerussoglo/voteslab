@@ -8,7 +8,7 @@ interface Collaborator {
   name: string;
   email: string;
   role: 'scanner' | 'gestionnaire';
-  status: 'active' | 'revoked';
+  status: 'active' | 'revoked' | 'pending';
 }
 
 export function EventCollaboratorsPanel({ eventId }: { eventId: string }) {
@@ -18,6 +18,7 @@ export function EventCollaboratorsPanel({ eventId }: { eventId: string }) {
   const [role, setRole] = useState<Collaborator['role']>('scanner');
   const [error, setError] = useState('');
   const [signupLinkVisible, setSignupLinkVisible] = useState(false);
+  const [signupUrl, setSignupUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -45,12 +46,20 @@ export function EventCollaboratorsPanel({ eventId }: { eventId: string }) {
     setError('');
     setSignupLinkVisible(false);
     try {
-      await apiFetch(`/api/dashboard/events/${encodeURIComponent(eventId)}/collaborators`, {
+      const response = await apiFetch<{ pending?: boolean; signupUrl?: string }>(`/api/dashboard/events/${encodeURIComponent(eventId)}/collaborators`, {
         method: 'POST',
         body: JSON.stringify({ email, role }),
       });
+      if (response.pending) {
+        setSignupUrl(response.signupUrl || `/inscription?invitation=scanner&email=${encodeURIComponent(email)}`);
+        setSignupLinkVisible(true);
+      }
       setEmail('');
       await loadMembers();
+      if (response.pending) {
+        setError('Cette personne n’est pas encore inscrite. Une invitation de scanneur lui a été envoyée par e-mail.');
+        return;
+      }
     } catch (inviteError) {
       setError((inviteError as Error).message);
       setSignupLinkVisible(inviteError instanceof ApiError && inviteError.status === 404);
@@ -98,13 +107,13 @@ export function EventCollaboratorsPanel({ eventId }: { eventId: string }) {
             className="btn btn-outline btn-sm"
             style={{ marginBottom: 14 }}
             onClick={() => {
-              const signupUrl = `${window.location.origin}/inscription`;
+              const targetUrl = `${window.location.origin}${signupUrl || '/inscription'}`;
               if (!navigator.clipboard?.writeText) {
-                setError('La copie automatique n’est pas disponible dans ce navigateur. Copiez ce lien : ' + signupUrl);
+                setError('La copie automatique n’est pas disponible dans ce navigateur. Copiez ce lien : ' + targetUrl);
                 return;
               }
-              void navigator.clipboard.writeText(signupUrl).then(
-                () => setError(`Lien d’inscription copié : ${signupUrl}`),
+              void navigator.clipboard.writeText(targetUrl).then(
+                () => setError(`Lien d’inscription copié : ${targetUrl}`),
                 (copyError: unknown) => setError(`Impossible de copier le lien : ${(copyError as Error).message}`),
               );
             }}
@@ -139,8 +148,8 @@ export function EventCollaboratorsPanel({ eventId }: { eventId: string }) {
             {members.map((member) => (
               <div key={member.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
                 <div>
-                  <strong>{member.name}</strong>
-                  <div className="text-soft" style={{ fontSize: 13 }}>{member.email}{member.status === 'revoked' ? ' · Révoqué' : ''}</div>
+                  <strong>{member.status === 'pending' ? 'Invitation en attente' : member.name}</strong>
+                  <div className="text-soft" style={{ fontSize: 13 }}>{member.email}{member.status === 'revoked' ? ' · Révoqué' : member.status === 'pending' ? ' · Inscription requise' : ''}</div>
                 </div>
                 {member.status === 'active' && (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

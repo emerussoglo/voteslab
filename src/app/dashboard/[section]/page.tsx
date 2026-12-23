@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
-import { verifySessionToken } from '../../../../server/crypto.ts';
+import { redirect } from 'next/navigation';
+import { getActiveSession } from '../../../../server/session.ts';
 import { db } from '../../../../server/db.ts';
 import DashboardSectionClient from './DashboardSectionClient';
 
@@ -23,14 +24,15 @@ export default async function DashboardSectionPage({
   params: Promise<{ section: string }>;
 }) {
   const { section } = await params;
+  const cookieStore = await cookies();
+  const session = await getActiveSession(cookieStore.get('vl_session')?.value);
+  if (!session) redirect('/connexion');
+  if (session.role === 'user') redirect('/dashboard/scanner');
   const initialTab = sectionTabs[section as keyof typeof sectionTabs];
   if (!initialTab) notFound();
 
   let initialKycRequest;
   if (section === 'identite') {
-    const cookieStore = await cookies();
-    const session = verifySessionToken(cookieStore.get('vl_session')?.value);
-    if (!session) notFound();
     const result = await db.execute({
       sql: `SELECT id, status, document_type, full_name, country, phone,
                    rejection_reason, requested_at, decided_at

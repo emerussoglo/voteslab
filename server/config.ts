@@ -21,6 +21,8 @@ const deriveServiceSecret = (purpose: string) =>
 export const TICKET_SIGNING_SECRET = process.env.TICKET_SIGNING_SECRET || deriveServiceSecret('tickets');
 export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || deriveServiceSecret('webhooks');
 export const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || '';
+export const ADMIN_NOTIFICATION_EMAIL =
+  process.env.ADMIN_NOTIFICATION_EMAIL?.trim() || 'contactvoteslab@gmail.com';
 
 export function assertRuntimeSecrets(): void {
   const sessionSecret = process.env.SESSION_SECRET?.trim();

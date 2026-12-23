@@ -1,14 +1,13 @@
-'use client';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { getActiveSession } from '../../../server/session.ts';
+import DashboardHomeClient from './_components/DashboardHomeClient';
 
-import { OrganizerDashboard } from './_components/OrganizerDashboard';
-import { usePublicRuntime } from '@/hooks/usePublicRuntime';
-import { apiFetch } from '@/lib/api';
-
-export default function Page() {
-  const runtime = usePublicRuntime();
-  const onLogout = async () => {
-    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    runtime.navigate('/');
-  };
-  return <OrganizerDashboard config={runtime.config} userRole="organizer" navigate={runtime.navigate} onLogout={onLogout} />;
+export default async function DashboardHomePage() {
+  const cookieStore = await cookies();
+  const session = await getActiveSession(cookieStore.get('vl_session')?.value);
+  if (!session) redirect('/connexion');
+  if (session.role === 'user') redirect('/dashboard/scanner');
+  if (session.role === 'super_admin') redirect('/admin');
+  return <DashboardHomeClient />;
 }

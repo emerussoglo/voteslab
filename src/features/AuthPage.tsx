@@ -30,6 +30,7 @@ export const AuthPage: React.FC<{
   const [country, setCountry] = useState('BJ');
   const [currency, setCurrency] = useState('XOF');
   const [phone, setPhone] = useState('');
+  const [scannerInvite, setScannerInvite] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [registrationStep, setRegistrationStep] = useState<1 | 2>(1);
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
@@ -42,6 +43,16 @@ export const AuthPage: React.FC<{
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('invitation') !== 'scanner') return;
+    const invitedEmail = params.get('email') || '';
+    setScannerInvite(true);
+    setMode('register');
+    setRegistrationStep(1);
+    setEmail(invitedEmail);
+  }, []);
 
   useEffect(() => {
     const matched = config.countries.find((c) => c.code === country);
@@ -74,7 +85,11 @@ export const AuthPage: React.FC<{
         if (!active) return;
         if (res.user) {
           onAuthed();
-          const dashboardHref = res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard';
+          const dashboardHref = res.user.platform_role === 'super_admin'
+            ? '/admin'
+            : res.user.platform_role === 'user'
+              ? '/dashboard/scanner'
+              : '/dashboard';
           setDashboardHref(dashboardHref);
           navigate(dashboardHref);
           return;
@@ -125,8 +140,10 @@ export const AuthPage: React.FC<{
         navigate('/admin');
       } else if (mode === 'register') {
         if (registrationStep === 1) {
-          if (!name.trim() || !orgName.trim() || !country || phone.replace(/\D/g, '').length < 6) {
-            setError('Renseignez votre nom, votre organisation, votre pays et un numéro de téléphone valide.');
+          if (!name.trim() || (!scannerInvite && !orgName.trim()) || !country || phone.replace(/\D/g, '').length < 6) {
+            setError(scannerInvite
+              ? 'Renseignez votre nom, votre pays et un numéro de téléphone valide.'
+              : 'Renseignez votre nom, votre organisation, votre pays et un numéro de téléphone valide.');
             return;
           }
           setRegistrationStep(2);
@@ -140,29 +157,35 @@ export const AuthPage: React.FC<{
           setError('Choisissez un mot de passe plus robuste (au moins 8 caractères, avec lettres et chiffres).');
           return;
         }
-        await apiFetch('/api/auth/register', {
+        const response = await apiFetch<{ role?: string }>('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({
             email,
             password,
             name,
-            organizationName: orgName,
+            organizationName: scannerInvite ? '' : orgName,
             country,
             currency,
             phone: phone.trim(),
           }),
         });
         onAuthed();
-        setDashboardHref('/dashboard');
-        navigate('/dashboard');
+        const destination = response.role === 'user' ? '/dashboard/scanner' : '/dashboard';
+        setDashboardHref(destination);
+        navigate(destination);
       } else {
         const res = await apiFetch<{ role: string }>('/api/auth/login', {
           method: 'POST',
           body: JSON.stringify({ email, password }),
         });
         onAuthed();
-        setDashboardHref(res.role === 'super_admin' ? '/admin' : '/dashboard');
-        navigate(res.role === 'super_admin' ? '/admin' : '/dashboard');
+        const destination = res.role === 'super_admin'
+          ? '/admin'
+          : res.role === 'user'
+            ? '/dashboard/scanner'
+            : '/dashboard';
+        setDashboardHref(destination);
+        navigate(destination);
       }
     } catch (err) {
       setError((err as Error).message);
@@ -210,7 +233,9 @@ export const AuthPage: React.FC<{
             {mode === 'bootstrap'
               ? 'Activez le compte super administrateur de la plateforme.'
               : mode === 'register'
-                ? 'Créez votre compte organisateur pour lancer vos votes et billetteries.'
+                ? scannerInvite
+                  ? 'Créez votre compte pour accéder à l’espace de scan de votre événement.'
+                  : 'Créez votre compte organisateur pour lancer vos votes et billetteries.'
                 : 'Bienvenue ! Veuillez saisir vos informations.'}
           </p>
         </div>
@@ -261,17 +286,19 @@ export const AuthPage: React.FC<{
 
           {mode === 'register' && registrationStep === 1 && (
             <>
-              <div className="vl-field">
-                <label className="vl-label">Nom de l’organisation</label>
-                <input
-                  type="text"
-                  required
-                  className="vl-input"
-                  placeholder="Nom de votre structure"
-                  value={orgName}
-                  onChange={(e) => setOrgName(e.target.value)}
-                />
-              </div>
+              {!scannerInvite && (
+                <div className="vl-field">
+                  <label className="vl-label">Nom de l’organisation</label>
+                  <input
+                    type="text"
+                    required
+                    className="vl-input"
+                    placeholder="Nom de votre structure"
+                    value={orgName}
+                    onChange={(e) => setOrgName(e.target.value)}
+                  />
+                </div>
+              )}
 
               <div className="vl-field" ref={countryWrapRef}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

@@ -14,8 +14,10 @@ async function bootstrap() {
   const { assertRuntimeSecrets } = await import('./server/config.ts');
   const { createApiServer } = await import('./server/api-server.ts');
   const { initDatabase } = await import('./server/db.ts');
+  const { startNotificationDigestWorker } = await import('./server/notifications.ts');
   assertRuntimeSecrets();
   await initDatabase();
+  startNotificationDigestWorker();
   await app.prepare();
 
   const server = express();

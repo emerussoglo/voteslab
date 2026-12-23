@@ -1,6 +1,7 @@
 import 'express-async-errors';
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import type { InStatement } from '@libsql/client';
 import {
   ADMIN_PASSCODE,
   DEFAULT_COUNTRIES,
@@ -16,12 +17,13 @@ import {
   signSessionToken,
   signTicketCode,
   verifyPassword,
-  verifySessionToken,
   verifyTicketSignature,
   verifyWebhookSignature,
   type SessionPayload,
 } from './crypto.ts';
 import { db } from './db.ts';
+import { notify, notifyAdmins } from './notifications.ts';
+import { getActiveSession, revokeSession } from './session.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
 import {
   getPublicR2Url,
@@ -94,6 +96,24 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+async function issueSession(
+  req: Request,
+  res: Response,
+  payload: Omit<SessionPayload, 'sessionId' | 'exp'>,
+): Promise<void> {
+  const sessionId = randomUUID();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  await db.execute({
+    sql: 'INSERT INTO auth_sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+    args: [sessionId, payload.userId, expiresAt, new Date().toISOString()],
+  });
+  setSessionCookie(req, res, signSessionToken({ ...payload, sessionId }));
+}
+
+async function readActiveSession(cookieHeader: string | undefined): Promise<SessionPayload | null> {
+  return getActiveSession(parseCookies(cookieHeader).vl_session);
+}
+
 function clearSessionCookie(req: Request, res: Response): void {
   const forwardedProto = req.headers['x-forwarded-proto'];
   const isHttps =
@@ -129,8 +149,7 @@ function verifyCsrf(req: Request): boolean {
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const cookies = parseCookies(req.headers.cookie);
-  const session = verifySessionToken(cookies.vl_session);
+  void readActiveSession(req.headers.cookie).then((session) => {
   if (!session) {
     res.status(401).json({ error: 'Authentification requise.' });
     return;
@@ -141,6 +160,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   }
   req.session = session;
   next();
+  }).catch(next);
 }
 
 function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -406,10 +426,53 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
       sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, ?, 'sms', 'vote_receipt', ?, 'sent', ?)`,
       args: [generateId('ntf'), order.phone, JSON.stringify({ orderId, quantity, event: event.title }), nowIso],
     });
+    const [ownerResult, candidateNameResult] = await Promise.all([
+      db.execute({
+        sql: `SELECT u.id FROM organization_members om JOIN users u ON u.id = om.user_id
+              WHERE om.organization_id = ? AND om.role = 'owner' LIMIT 1`,
+        args: [event.organization_id],
+      }),
+      db.execute({ sql: 'SELECT name FROM candidates WHERE id = ?', args: [candidateId] }),
+    ]);
+    const ownerId = ownerResult.rows[0]?.id ? String(ownerResult.rows[0].id) : null;
+    if (ownerId) {
+      const message = `${maskPhone(String(order.phone || ''))} a voté pour ${String(candidateNameResult.rows[0]?.name || 'un candidat')} (${quantity} vote${quantity > 1 ? 's' : ''}).`;
+      await notify({
+        userId: ownerId,
+        type: 'vote_received',
+        title: `Vote reçu — ${String(event.title)}`,
+        message,
+        link: `/dashboard/evenements/${String(event.id)}`,
+        eventId: String(event.id),
+        groupKey: `vote:${String(event.id)}:${candidateId}`,
+        emailMode: 'digest',
+      }).catch((error: unknown) => console.error('Could not notify organizer about a vote:', error));
+    }
   } else if (order.type === 'ticket') {
     const items = (meta.items || []) as { ticketTypeId: string; quantity: number }[];
     for (const item of items) {
       const qty = Math.max(1, Number(item.quantity));
+      const [ownerResult, typeNameResult] = await Promise.all([
+        db.execute({
+          sql: `SELECT u.id FROM organization_members om JOIN users u ON u.id = om.user_id
+                WHERE om.organization_id = ? AND om.role = 'owner' LIMIT 1`,
+          args: [event.organization_id],
+        }),
+        db.execute({ sql: 'SELECT name FROM ticket_types WHERE id = ?', args: [item.ticketTypeId] }),
+      ]);
+      const ownerId = ownerResult.rows[0]?.id ? String(ownerResult.rows[0].id) : null;
+      if (ownerId) {
+        await notify({
+          userId: ownerId,
+          type: 'ticket_purchased',
+          title: `Billets vendus — ${String(event.title)}`,
+          message: `${String(order.buyer_name || 'Un acheteur')} a acheté ${String(typeNameResult.rows[0]?.name || 'un billet')} x${qty}.`,
+          link: `/dashboard/evenements/${String(event.id)}`,
+          eventId: String(event.id),
+          groupKey: `ticket:${String(event.id)}:${String(item.ticketTypeId)}`,
+          emailMode: 'digest',
+        }).catch((error: unknown) => console.error('Could not notify organizer about a ticket order:', error));
+      }
       await db.execute({
         sql: `UPDATE ticket_types SET sold_count = sold_count + ? WHERE id = ?`,
         args: [qty, item.ticketTypeId],
@@ -1640,8 +1703,7 @@ export function createApiRouter(): express.Router {
 
   // ================= AUTHENTICATION =================
   router.get('/auth/me', async (req, res) => {
-    const cookies = parseCookies(req.headers.cookie);
-    const session = verifySessionToken(cookies.vl_session);
+    const session = await readActiveSession(req.headers.cookie);
     const adminExistsRes = await db.execute(`SELECT COUNT(*) as cnt FROM users WHERE platform_role = 'super_admin'`);
     const needsAdminBootstrap = Number(adminExistsRes.rows[0]?.cnt ?? 0) === 0 && !ADMIN_PASSCODE;
 
@@ -1694,8 +1756,7 @@ export function createApiRouter(): express.Router {
       sql: `INSERT INTO users (id, email, phone, name, password_hash, platform_role, status, created_at) VALUES (?, ?, '', ?, ?, 'super_admin', 'active', ?)`,
       args: [userId, email, name, hashPassword(password), new Date().toISOString()],
     });
-    const token = signSessionToken({ userId, role: 'super_admin', orgId: '' });
-    setSessionCookie(req, res, token);
+    await issueSession(req, res, { userId, role: 'super_admin', orgId: '' });
     await logAudit(email, 'BOOTSTRAP_SUPER_ADMIN', 'platform', {});
     res.json({ ok: true, role: 'super_admin' });
   });
@@ -1713,13 +1774,22 @@ export function createApiRouter(): express.Router {
     const orgName = sanitizeText(req.body?.organizationName, 120);
     const country = sanitizeText(req.body?.country, 4).toUpperCase() || 'BJ';
     const phone = sanitizePhone(String(req.body?.phone || ''));
+    const pendingScannerInvites = await db.execute({
+      sql: `SELECT i.id, i.event_id, i.added_by, e.title AS event_title, added.name AS added_by_name
+            FROM event_collaborator_invitations i
+            JOIN events e ON e.id = i.event_id
+            LEFT JOIN users added ON added.id = i.added_by
+            WHERE lower(i.email) = lower(?) AND i.role = 'scanner' AND i.accepted_at IS NULL`,
+      args: [email],
+    });
+    const isScannerInvite = pendingScannerInvites.rows.length > 0;
 
     if (
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       password.length < 8 ||
       password.length > 128 ||
       !name ||
-      !orgName ||
+      (!orgName && !isScannerInvite) ||
       phone.replace(/\D/g, '').length < 6
     ) {
       res.status(400).json({ error: 'Nom, organisation, téléphone valide, e-mail et mot de passe (8 caractères minimum) sont requis.' });
@@ -1739,41 +1809,53 @@ export function createApiRouter(): express.Router {
     }
 
     const userId = generateId('usr');
-    const orgId = generateId('org');
-    const orgSlug = await createOrganizationSlug(orgName);
+    const orgId = isScannerInvite ? null : generateId('org');
+    const orgSlug = isScannerInvite ? null : await createOrganizationSlug(orgName);
     const nowIso = new Date().toISOString();
 
     try {
-      await db.batch(
-        [
+      const statements: InStatement[] = [
           {
             sql: `INSERT INTO users (id, email, phone, name, country, password_hash, platform_role, status, created_at)
-                  VALUES (?, ?, ?, ?, ?, ?, 'organizer', 'active', ?)`,
-            args: [userId, email, phone, name, country, hashPassword(password), nowIso],
+                  VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+            args: [userId, email, phone, name, country, hashPassword(password), isScannerInvite ? 'user' : 'organizer', nowIso],
           },
-          {
-            sql: `INSERT INTO organizations (id, name, slug, logo, country, plan_id, payout_method, payout_account, status, created_at)
-                  VALUES (?, ?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
-            args: [orgId, orgName, orgSlug, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
-          },
-          {
-            sql: `INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')`,
-            args: [orgId, userId],
-          },
+          ...(!isScannerInvite ? [
+            {
+              sql: `INSERT INTO organizations (id, name, slug, logo, country, plan_id, payout_method, payout_account, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
+              args: [orgId, orgName, orgSlug, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
+            },
+            {
+              sql: `INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')`,
+              args: [orgId, userId],
+            },
+          ] : []),
+          ...(isScannerInvite ? pendingScannerInvites.rows.flatMap((invite) => [
+            {
+              sql: `INSERT INTO event_collaborators (id, event_id, user_id, role, added_by, status, created_at)
+                    VALUES (?, ?, ?, 'scanner', ?, 'active', ?)`,
+              args: [generateId('ec'), invite.event_id, userId, invite.added_by, nowIso],
+            },
+            {
+              sql: `UPDATE event_collaborator_invitations SET accepted_by = ?, accepted_at = ? WHERE id = ? AND accepted_at IS NULL`,
+              args: [userId, nowIso, invite.id],
+            },
+          ]) : []),
           {
             sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
-                  VALUES (?, ?, 'REGISTER_ORGANIZER', ?, ?, ?)`,
+                  VALUES (?, ?, ?, ?, ?, ?)`,
             args: [
               generateId('aud'),
               email,
-              orgId,
-              JSON.stringify({ orgName }),
+              isScannerInvite ? 'REGISTER_SCANNER' : 'REGISTER_ORGANIZER',
+              orgId || userId,
+              JSON.stringify(isScannerInvite ? { invitedScanner: true } : { orgName }),
               nowIso,
             ],
           },
-        ],
-        'write'
-      );
+        ];
+      await db.batch(statements, 'write');
     } catch (error) {
       const duplicate = await db.execute({
         sql: `SELECT id FROM users WHERE email = ?`,
@@ -1788,9 +1870,21 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const token = signSessionToken({ userId, role: 'organizer', orgId });
-    setSessionCookie(req, res, token);
-    res.status(201).json({ ok: true });
+    const role = isScannerInvite ? 'user' : 'organizer';
+    await issueSession(req, res, { userId, role, orgId });
+    if (isScannerInvite) {
+      for (const invite of pendingScannerInvites.rows) {
+        await notify({
+          userId,
+          type: 'event_collaborator_added',
+          title: 'Invitation de scanneur acceptée',
+          message: `Vous avez été ajouté comme scanner à l’événement « ${String(invite.event_title)} » par ${String(invite.added_by_name || 'son propriétaire')}.`,
+          link: '/dashboard/scanner',
+          emailMode: 'immediate',
+        }).catch((error: unknown) => console.error('Could not notify new scanner about accepted invitation:', error));
+      }
+    }
+    res.status(201).json({ ok: true, role });
   });
 
   router.post('/auth/login', async (req, res) => {
@@ -1817,8 +1911,7 @@ export function createApiRouter(): express.Router {
         });
         adminRow = (await db.execute({ sql: `SELECT * FROM users WHERE id = ?`, args: [uid] })).rows[0];
       }
-      const token = signSessionToken({ userId: String(adminRow.id), role: 'super_admin', orgId: '' });
-      setSessionCookie(req, res, token);
+      await issueSession(req, res, { userId: String(adminRow.id), role: 'super_admin', orgId: '' });
       res.json({ ok: true, role: 'super_admin' });
       return;
     }
@@ -1844,16 +1937,19 @@ export function createApiRouter(): express.Router {
       args: [user.id],
     });
     const orgId = (memRes.rows[0]?.organization_id as string) || null;
-    const token = signSessionToken({
+    await issueSession(req, res, {
       userId: String(user.id),
       role: user.platform_role as SessionPayload['role'],
       orgId,
     });
-    setSessionCookie(req, res, token);
     res.json({ ok: true, role: user.platform_role });
   });
 
-  router.post('/auth/logout', (req, res) => {
+  router.post('/auth/logout', async (req, res) => {
+    const session = await readActiveSession(req.headers.cookie);
+    if (session?.sessionId) {
+      await revokeSession(session.sessionId);
+    }
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
@@ -2077,7 +2173,7 @@ export function createApiRouter(): express.Router {
 
   router.get('/dashboard/notifications', requireAuth, async (req: AuthedRequest, res) => {
     const result = await db.execute({
-      sql: `SELECT id, type, message, link, status, created_at, read_at, payload_json
+      sql: `SELECT id, type, title, message, link, status, created_at, read_at, lu, payload_json
             FROM notifications
             WHERE recipient = ? AND channel = 'dashboard'
             ORDER BY created_at DESC LIMIT 100`,
@@ -2092,10 +2188,10 @@ export function createApiRouter(): express.Router {
       }
       return {
         id: String(row.id),
-        title: String(payload.title || row.type || 'Notification'),
+        title: String(row.title || payload.title || row.type || 'Notification'),
         message: String(row.message || payload.message || ''),
         link: String(row.link || ''),
-        read: Boolean(row.read_at) || row.status !== 'unread',
+        read: Boolean(row.lu) || Boolean(row.read_at) || row.status !== 'unread',
         createdAt: String(row.created_at),
       };
     });
@@ -2104,7 +2200,7 @@ export function createApiRouter(): express.Router {
 
   router.post('/dashboard/notifications/:id/read', requireAuth, async (req: AuthedRequest, res) => {
     const result = await db.execute({
-      sql: `UPDATE notifications SET status = 'read', read_at = ?
+      sql: `UPDATE notifications SET status = 'read', read_at = ?, lu = 1
             WHERE id = ? AND recipient = ? AND channel = 'dashboard'`,
       args: [new Date().toISOString(), sanitizeText(req.params.id, 100), req.session!.userId],
     });
@@ -2216,7 +2312,21 @@ export function createApiRouter(): express.Router {
             WHERE ec.event_id = ? ORDER BY ec.created_at`,
       args: [eventId],
     });
-    res.json({ collaborators: rows.rows, limit: MAX_EVENT_COLLABORATORS });
+    const invitations = await db.execute({
+      sql: `SELECT id, email, role, 'pending' AS status, created_at FROM event_collaborator_invitations
+            WHERE event_id = ? AND accepted_at IS NULL ORDER BY created_at`,
+      args: [eventId],
+    });
+    res.json({
+      collaborators: [
+        ...rows.rows,
+        ...invitations.rows.map((invite) => ({
+          ...invite,
+          name: 'Invitation en attente',
+        })),
+      ],
+      limit: MAX_EVENT_COLLABORATORS,
+    });
   });
 
   router.post('/dashboard/events/:id/collaborators', requireAuth, async (req: AuthedRequest, res) => {
@@ -2238,10 +2348,68 @@ export function createApiRouter(): express.Router {
     });
     const user = await db.execute({ sql: 'SELECT id, name FROM users WHERE lower(email) = ?', args: [email] });
     if (!user.rows[0]) {
-      res.status(404).json({
-        error: 'Cette personne n’est pas encore inscrite. Demandez-lui de créer un compte sur VotesLab, puis réessayez.',
-        signupUrl: '/inscription',
+      if (role !== 'scanner') {
+        res.status(404).json({
+          error: 'Cette personne n’est pas encore inscrite. Demandez-lui de créer un compte sur VotesLab, puis réessayez.',
+          signupUrl: '/inscription',
+        });
+        return;
+      }
+      const ownerEmail = await db.execute({
+        sql: 'SELECT email FROM users WHERE id = ?',
+        args: [req.session!.userId],
       });
+      if (String(ownerEmail.rows[0]?.email || '').toLowerCase() === email) {
+        res.status(400).json({ error: 'Vous ne pouvez pas ajouter le propriétaire comme collaborateur.' });
+        return;
+      }
+      const currentInvite = await db.execute({
+        sql: `SELECT id FROM event_collaborator_invitations WHERE event_id = ? AND email = ? AND accepted_at IS NULL`,
+        args: [eventId, email],
+      });
+      const [activeCount, pendingCount] = await Promise.all([
+        db.execute({
+          sql: `SELECT COUNT(*) AS count FROM event_collaborators WHERE event_id = ? AND status = 'active'`,
+          args: [eventId],
+        }),
+        db.execute({
+          sql: `SELECT COUNT(*) AS count FROM event_collaborator_invitations
+                WHERE event_id = ? AND accepted_at IS NULL`,
+          args: [eventId],
+        }),
+      ]);
+      if (
+        !currentInvite.rows[0] &&
+        Number(activeCount.rows[0]?.count || 0) + Number(pendingCount.rows[0]?.count || 0) >= MAX_EVENT_COLLABORATORS
+      ) {
+        res.status(409).json({ error: `La limite de ${MAX_EVENT_COLLABORATORS} collaborateurs par événement est atteinte.` });
+        return;
+      }
+      const now = new Date().toISOString();
+      const invitationId = currentInvite.rows[0]?.id || generateId('eci');
+      if (currentInvite.rows[0]) {
+        await db.execute({
+          sql: `UPDATE event_collaborator_invitations SET role = ?, added_by = ?, created_at = ?
+                WHERE id = ? AND accepted_at IS NULL`,
+          args: [role, req.session!.userId, now, invitationId],
+        });
+      } else {
+        await db.execute({
+          sql: `INSERT INTO event_collaborator_invitations (id, event_id, email, role, added_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)`,
+          args: [invitationId, eventId, email, role, req.session!.userId, now],
+        });
+      }
+      const addedBy = await db.execute({ sql: 'SELECT name FROM users WHERE id = ?', args: [req.session!.userId] });
+      const signupUrl = `/inscription?invitation=scanner&email=${encodeURIComponent(email)}`;
+      await notify({
+        recipientEmail: email,
+        type: 'scanner_invitation',
+        title: `Invitation contrôleur — ${String(event.rows[0]?.title || 'VotesLab')}`,
+        message: `On vous a attribué le rôle de contrôleur de QR code pour l’événement « ${String(event.rows[0]?.title || '')} ». Inscrivez-vous avec cet email pour accéder au scan. Invitation envoyée par ${String(addedBy.rows[0]?.name || 'VotesLab')}. ${new URL(signupUrl, process.env.PUBLIC_APP_URL || 'https://voteslab.com').toString()}`,
+        emailMode: 'immediate',
+      }).catch((error: unknown) => console.error('Could not notify the new collaborator:', error));
+      res.status(202).json({ ok: true, pending: true, signupUrl });
       return;
     }
     const collaboratorId = String(user.rows[0].id);
@@ -2266,20 +2434,13 @@ export function createApiRouter(): express.Router {
       return;
     }
     const now = new Date().toISOString();
-    const notificationId = generateId('ntf');
     const addedBy = await db.execute({ sql: 'SELECT name FROM users WHERE id = ?', args: [req.session!.userId] });
     const message = `Vous avez été ajouté comme ${role} à l’événement « ${event.rows[0]?.title} » par ${addedBy.rows[0]?.name || 'le propriétaire'}.`;
-    const notificationPayload = JSON.stringify({ title: 'Nouvelle équipe événementielle', message, type: 'info' });
     if (current.rows[0]) {
       await db.batch([
         {
           sql: `UPDATE event_collaborators SET role = ?, added_by = ?, status = 'active', created_at = ?, revoked_at = NULL WHERE id = ?`,
           args: [role, req.session!.userId, now, current.rows[0].id],
-        },
-        {
-          sql: `INSERT INTO notifications (id, user_id, type, message, link, recipient, channel, template, payload_json, status, created_at)
-                VALUES (?, ?, 'event_collaborator_added', ?, '/dashboard', ?, 'dashboard', 'event_collaborator_added', ?, 'unread', ?)`,
-          args: [notificationId, collaboratorId, message, collaboratorId, notificationPayload, now],
         },
       ], 'write');
     } else {
@@ -2289,13 +2450,16 @@ export function createApiRouter(): express.Router {
                 VALUES (?, ?, ?, ?, ?, 'active', ?)`,
           args: [generateId('ec'), eventId, collaboratorId, role, req.session!.userId, now],
         },
-        {
-          sql: `INSERT INTO notifications (id, user_id, type, message, link, recipient, channel, template, payload_json, status, created_at)
-                VALUES (?, ?, 'event_collaborator_added', ?, '/dashboard', ?, 'dashboard', 'event_collaborator_added', ?, 'unread', ?)`,
-          args: [notificationId, collaboratorId, message, collaboratorId, notificationPayload, now],
-        },
       ], 'write');
     }
+    await notify({
+      userId: collaboratorId,
+      type: 'event_collaborator_added',
+      title: 'Nouvelle équipe événementielle',
+      message,
+      link: '/dashboard',
+      emailMode: 'immediate',
+    });
     res.status(201).json({ ok: true, collaborator: { id: collaboratorId, name: user.rows[0].name, email, role } });
   });
 
@@ -2617,6 +2781,12 @@ export function createApiRouter(): express.Router {
     }
 
     await logAudit(req.session!.userId, 'CREATE_EVENT', eventId, { title, status, type: evType, voteMode });
+    await notifyAdmins({
+      type: 'event_created',
+      title: 'Nouvel événement créé',
+      message: `Un organisateur a créé « ${title} » (${evType}), statut : ${status}.`,
+      link: `/admin/evenements/${eventId}`,
+    }).catch((error: unknown) => console.error('Could not notify admins about event creation:', error));
     res.status(201).json({ id: eventId, slug, status });
   });
 
@@ -2956,6 +3126,12 @@ export function createApiRouter(): express.Router {
       return;
     }
     await logAudit(req.session!.userId, 'SUBMIT_EVENT_REVIEW', eventId, { slug: ev.slug });
+    await notifyAdmins({
+      type: 'event_submitted',
+      title: 'Événement soumis à validation',
+      message: `« ${String(ev.title)} » a été soumis pour validation.`,
+      link: `/admin/evenements/${eventId}`,
+    }).catch((error: unknown) => console.error('Could not notify admins about event submission:', error));
     res.json({ ok: true, status: 'pending', slug: ev.slug });
   });
 
@@ -3698,6 +3874,14 @@ export function createApiRouter(): express.Router {
       throw error;
     }
 
+    const payoutAdminMessage = `Demande de retrait de ${reqAmount} ${payoutCountry.currency} par l’organisateur.`;
+    await notifyAdmins({
+      type: 'payout_requested',
+      title: 'Nouvelle demande de retrait',
+      message: payoutAdminMessage,
+      link: '/admin',
+    }).catch((error: unknown) => console.error('Could not notify admins about payout request:', error));
+
     res.status(201).json({ ok: true, id: payoutId, commissionAmount, netAmount });
   });
 
@@ -4000,6 +4184,12 @@ export function createApiRouter(): express.Router {
       await transaction.rollback();
       throw error;
     }
+    await notifyAdmins({
+      type: 'kyc_requested',
+      title: 'Nouvelle demande KYC',
+      message: `Une demande KYC (${documentType}) a été soumise par ${fullName}.`,
+      link: `/admin/kyc/${requestId}`,
+    }).catch((error: unknown) => console.error('Could not notify admins about KYC submission:', error));
     res.status(201).json({ ok: true, requestId, status: 'en_attente' });
   });
 
@@ -4210,16 +4400,6 @@ export function createApiRouter(): express.Router {
           ? 'Votre identité a été approuvée. Vous pouvez maintenant publier vos événements.'
           : `Votre demande KYC a été refusée : ${reason}`;
       await transaction.execute({
-        sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at)
-              VALUES (?, ?, 'dashboard', 'kyc_decision', ?, 'unread', ?)`,
-        args: [
-          generateId('ntf'),
-          userId,
-          JSON.stringify({ title, message, type: decision === 'approuvé' ? 'success' : 'warn' }),
-          now,
-        ],
-      });
-      await transaction.execute({
         sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
               VALUES (?, ?, ?, ?, ?, ?)`,
         args: [
@@ -4232,6 +4412,14 @@ export function createApiRouter(): express.Router {
         ],
       });
       await transaction.commit();
+      await notify({
+        userId,
+        type: 'kyc_decision',
+        title,
+        message,
+        link: '/dashboard/identite',
+        emailMode: 'immediate',
+      }).catch((error: unknown) => console.error('Could not notify the organizer about the KYC decision:', error));
       res.json({ ok: true, status: decision });
     } catch (error) {
       await transaction.rollback();
@@ -4444,7 +4632,7 @@ export function createApiRouter(): express.Router {
       return;
     }
     const eventResult = await db.execute({
-      sql: `SELECT id, status, starts_at, ends_at FROM events WHERE id = ?`,
+      sql: `SELECT id, title, organization_id, status, starts_at, ends_at FROM events WHERE id = ?`,
       args: [eventId],
     });
     const event = eventResult.rows[0];
@@ -4479,6 +4667,24 @@ export function createApiRouter(): express.Router {
       reason: decision === 'reject' ? reason : '',
       status: nextStatus,
     });
+    const owner = await db.execute({
+      sql: `SELECT u.id FROM organization_members om JOIN users u ON u.id = om.user_id
+            WHERE om.organization_id = ? AND om.role = 'owner' LIMIT 1`,
+      args: [event.organization_id],
+    });
+    if (owner.rows[0]?.id) {
+      const approved = decision === 'approve';
+      await notify({
+        userId: String(owner.rows[0].id),
+        type: approved ? 'event_approved' : 'event_rejected',
+        title: approved ? 'Votre événement a été validé' : 'Votre événement a été refusé',
+        message: approved
+          ? 'Votre événement a été validé, connectez-vous à votre dashboard pour continuer'
+          : `Votre événement a été refusé : ${reason}`,
+        link: `/dashboard/evenements/${eventId}`,
+        emailMode: 'immediate',
+      }).catch((error: unknown) => console.error('Could not notify the organizer about the event decision:', error));
+    }
     res.json({ ok: true, status: nextStatus });
   });
 

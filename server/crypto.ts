@@ -27,6 +27,7 @@ export interface SessionPayload {
   userId: string;
   role: 'user' | 'organizer' | 'super_admin';
   orgId: string | null;
+  sessionId: string;
   exp: number;
 }
 

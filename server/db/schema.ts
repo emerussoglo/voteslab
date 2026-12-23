@@ -330,15 +330,57 @@ export const notifications = sqliteTable('notifications', {
   id: text('id').primaryKey(),
   userId: text('user_id'),
   type: text('type'),
+  title: text('title'),
   message: text('message'),
   link: text('link'),
   readAt: text('read_at'),
+  lu: integer('lu').notNull().default(0),
+  groupKey: text('group_key'),
+  itemCount: integer('item_count').notNull().default(1),
+  windowStartedAt: text('window_started_at'),
   recipient: text('recipient').notNull(),
   channel: text('channel').notNull(),
   template: text('template').notNull(),
   payloadJson: text('payload_json').notNull().default('{}'),
   status: text('status').notNull().default('sent'),
   createdAt: text('created_at').notNull(),
+});
+
+export const authSessions = sqliteTable('auth_sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  expiresAt: text('expires_at').notNull(),
+  revokedAt: text('revoked_at'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const eventCollaboratorInvitations = sqliteTable(
+  'event_collaborator_invitations',
+  {
+    id: text('id').primaryKey(),
+    eventId: text('event_id').notNull(),
+    email: text('email').notNull(),
+    role: text('role').notNull(),
+    addedBy: text('added_by').notNull(),
+    createdAt: text('created_at').notNull(),
+    acceptedBy: text('accepted_by'),
+    acceptedAt: text('accepted_at'),
+  },
+  (table) => [uniqueIndex('idx_event_collaborator_invites_event_email').on(table.eventId, table.email)],
+);
+
+export const notificationEmailQueue = sqliteTable('notification_email_queue', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  recipientEmail: text('recipient_email').notNull(),
+  eventId: text('event_id').notNull(),
+  groupKey: text('group_key').notNull(),
+  title: text('title').notNull(),
+  itemsJson: text('items_json').notNull().default('[]'),
+  itemCount: integer('item_count').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  sentAt: text('sent_at'),
 });
 
 export const eventCollaborators = sqliteTable(

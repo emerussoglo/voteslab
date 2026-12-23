@@ -1,7 +1,7 @@
 'use client';
 
 import { usePublicRuntime } from '@/hooks/usePublicRuntime';
-import { apiFetch } from '@/lib/api';
+import { logoutAndRedirect } from '@/lib/auth';
 import {
   OrganizerDashboard,
   type DashTab,
@@ -28,10 +28,7 @@ export default function DashboardSectionClient({
 }) {
   const runtime = usePublicRuntime();
 
-  const onLogout = async () => {
-    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    runtime.navigate('/');
-  };
+  const onLogout = logoutAndRedirect;
 
   return (
     <OrganizerDashboard

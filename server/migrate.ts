@@ -57,8 +57,45 @@ try {
   await ensureColumn('notifications', 'user_id', 'TEXT');
   await ensureColumn('notifications', 'type', 'TEXT');
   await ensureColumn('notifications', 'message', 'TEXT');
+  await ensureColumn('notifications', 'title', 'TEXT');
   await ensureColumn('notifications', 'link', 'TEXT');
   await ensureColumn('notifications', 'read_at', 'TEXT');
+  await ensureColumn('notifications', 'lu', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('notifications', 'group_key', 'TEXT');
+  await ensureColumn('notifications', 'item_count', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn('notifications', 'window_started_at', 'TEXT');
+  await db.execute(`CREATE TABLE IF NOT EXISTS auth_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions (user_id)`);
+  await db.execute(`CREATE TABLE IF NOT EXISTS event_collaborator_invitations (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('scanner', 'gestionnaire')),
+    added_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    accepted_by TEXT,
+    accepted_at TEXT,
+    UNIQUE (event_id, email)
+  )`);
+  await db.execute(`CREATE TABLE IF NOT EXISTS notification_email_queue (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    group_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    items_json TEXT NOT NULL DEFAULT '[]',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    sent_at TEXT
+  )`);
   await db.execute(`CREATE TABLE IF NOT EXISTS event_collaborators (
     id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL,

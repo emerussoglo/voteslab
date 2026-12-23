@@ -11,12 +11,12 @@ test('vote withdrawals deduct 15 percent', () => {
   });
 });
 
-test('ticket withdrawals deduct 10 percent', () => {
+test('ticket withdrawals deduct 15 percent', () => {
   assert.deepEqual(calculatePayoutAmounts(10000, 0, 10000), {
     voteAmount: 0,
     ticketAmount: 10000,
-    commissionAmount: 1000,
-    netAmount: 9000,
+    commissionAmount: 1500,
+    netAmount: 8500,
   });
 });
 
@@ -24,7 +24,7 @@ test('mixed withdrawals apply the product rate to each allocated part', () => {
   assert.deepEqual(calculatePayoutAmounts(10000, 5000, 5000), {
     voteAmount: 5000,
     ticketAmount: 5000,
-    commissionAmount: 1250,
-    netAmount: 8750,
+    commissionAmount: 1500,
+    netAmount: 8500,
   });
 });

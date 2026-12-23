@@ -1,0 +1,323 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
+import { apiFetch } from '../../../lib/api';
+import { Icon } from '../../../components/Icons';
+
+interface ScannerEvent {
+  id: string;
+  title: string;
+  starts_at: string;
+  status: string;
+  role: 'owner' | 'gestionnaire' | 'scanner';
+  capacity: number;
+  checked_in: number;
+}
+
+interface ScanResult {
+  valid: boolean;
+  status: string;
+  message: string;
+  usedAt?: string | null;
+  ticket?: {
+    code: string;
+    buyerName: string;
+    buyerPhoneMasked?: string;
+    ticketTypeName: string;
+    eventTitle: string;
+  };
+}
+
+interface ScannerDetail {
+  event: { id: string; title: string };
+  totals: { capacity: number; issued: number; checkedIn: number };
+}
+
+interface ScannerTicket {
+  id: string;
+  code: string;
+  buyerName: string;
+  buyerPhoneMasked: string;
+  status: string;
+  usedAt: string | null;
+  ticketTypeName: string;
+}
+
+export function TicketScannerPage() {
+  const [events, setEvents] = useState<ScannerEvent[]>([]);
+  const [eventId, setEventId] = useState('');
+  const [detail, setDetail] = useState<ScannerDetail | null>(null);
+  const [tickets, setTickets] = useState<ScannerTicket[]>([]);
+  const [code, setCode] = useState('');
+  const [result, setResult] = useState<ScanResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const scanningRef = useRef(false);
+
+  const loadEvents = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await apiFetch<{ events: ScannerEvent[] }>('/api/dashboard/scanner/events');
+      setEvents(response.events);
+      setEventId((current) => current && response.events.some((event) => event.id === current)
+        ? current
+        : response.events[0]?.id || '');
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadDetail = useCallback(async (id: string) => {
+    if (!id) {
+      setDetail(null);
+      return;
+    }
+    try {
+      setDetail(await apiFetch<ScannerDetail>(`/api/dashboard/scanner/events/${encodeURIComponent(id)}`));
+      setError('');
+    } catch (loadError) {
+      setDetail(null);
+      setError((loadError as Error).message);
+    }
+  }, []);
+
+  const loadTickets = useCallback(async (id: string) => {
+    if (!id) {
+      setTickets([]);
+      return;
+    }
+    try {
+      const response = await apiFetch<{ tickets: ScannerTicket[] }>(
+        `/api/dashboard/scanner/events/${encodeURIComponent(id)}/tickets`,
+      );
+      setTickets(response.tickets);
+    } catch (loadError) {
+      setTickets([]);
+      setError((loadError as Error).message);
+    }
+  }, []);
+
+  useEffect(() => { void loadEvents(); }, [loadEvents]);
+  useEffect(() => {
+    void loadDetail(eventId);
+    void loadTickets(eventId);
+  }, [eventId, loadDetail, loadTickets]);
+
+  const performScan = useCallback(async (value: string) => {
+    if (!value.trim() || scanningRef.current) return;
+    scanningRef.current = true;
+    setScanLoading(true);
+    setResult(null);
+    setError('');
+    try {
+      const scanResult = await apiFetch<ScanResult>('/api/dashboard/tickets/scan', {
+        method: 'POST',
+        body: JSON.stringify({ code: value.trim(), eventId }),
+      });
+      setResult(scanResult);
+      if (scanResult.valid && eventId) {
+        await Promise.all([loadDetail(eventId), loadTickets(eventId)]);
+      }
+      setCode('');
+    } catch (scanError) {
+      setError((scanError as Error).message);
+    } finally {
+      scanningRef.current = false;
+      setScanLoading(false);
+    }
+  }, [eventId, loadDetail, loadTickets]);
+
+  useEffect(() => {
+    if (!cameraActive) return;
+    let stream: MediaStream | null = null;
+    let frameId = 0;
+    let active = true;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraActive(false);
+      setError('La caméra n’est pas disponible dans ce navigateur. Saisissez le code du billet manuellement.');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+      .then((cameraStream) => {
+        if (!active) {
+          cameraStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = cameraStream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = cameraStream;
+          void videoRef.current.play().catch((playError: unknown) => {
+            setError(`Impossible de démarrer l’aperçu caméra : ${(playError as Error).message}`);
+          });
+        }
+        const scanFrame = () => {
+          const video = videoRef.current;
+          if (video && context && video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA && !scanningRef.current) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const image = context.getImageData(0, 0, canvas.width, canvas.height);
+            const qr = jsQR(image.data, image.width, image.height);
+            if (qr?.data) {
+              setCameraActive(false);
+              void performScan(qr.data);
+              return;
+            }
+          }
+          frameId = requestAnimationFrame(scanFrame);
+        };
+        frameId = requestAnimationFrame(scanFrame);
+      })
+      .catch((cameraError: unknown) => {
+        setCameraActive(false);
+        setError(`Accès à la caméra refusé ou indisponible : ${(cameraError as Error).message}`);
+      });
+    return () => {
+      active = false;
+      cancelAnimationFrame(frameId);
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [cameraActive, performScan]);
+
+  const selectedEvent = events.find((event) => event.id === eventId);
+
+  return (
+    <section className="dash-animate-in" aria-busy={loading}>
+      <header className="dash-page-head">
+        <div>
+          <div className="dash-eyebrow">Contrôle d’accès</div>
+          <h1>Scanner un billet</h1>
+          <p className="text-soft">Choisissez une billetterie, puis scannez le QR code ou saisissez son code.</p>
+        </div>
+      </header>
+      {error && <div className="dash-card" role="alert" style={{ marginBottom: 16, color: 'var(--danger)' }}>{error}</div>}
+      {loading ? (
+        <div className="dash-card" role="status" style={{ padding: 28 }}>Chargement des billetteries autorisées…</div>
+      ) : events.length === 0 ? (
+        <div className="dash-card" style={{ padding: 28 }}>Aucune billetterie disponible pour le contrôle.</div>
+      ) : (
+        <div className="dash-card" style={{ display: 'grid', gap: 18, maxWidth: 760 }}>
+          <label className="vl-field">
+            <span className="vl-label">Événement</span>
+            <select className="vl-select" value={eventId} onChange={(event) => { setEventId(event.target.value); setResult(null); }}>
+              {events.map((item) => (
+                <option key={item.id} value={item.id}>{item.title} · {item.role}</option>
+              ))}
+            </select>
+          </label>
+          {selectedEvent && detail && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+              <div className="pill-badge pill-neutral" role="status">
+                {detail.totals.checkedIn} / {detail.totals.capacity} entrées · {detail.totals.issued} billets émis
+              </div>
+              {selectedEvent.role !== 'owner' && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={leaving}
+                  onClick={async () => {
+                    setLeaving(true);
+                    setError('');
+                    try {
+                      await apiFetch(`/api/dashboard/events/${encodeURIComponent(eventId)}/collaborators/leave`, { method: 'POST' });
+                      await loadEvents();
+                    } catch (leaveError) {
+                      setError((leaveError as Error).message);
+                    } finally {
+                      setLeaving(false);
+                    }
+                  }}
+                >
+                  {leaving ? 'Sortie en cours…' : 'Quitter cette équipe'}
+                </button>
+              )}
+            </div>
+          )}
+          {cameraActive && (
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              aria-label="Aperçu de la caméra"
+              style={{ width: '100%', maxHeight: 420, borderRadius: 18, background: '#101114', objectFit: 'cover' }}
+            />
+          )}
+          <button type="button" className="btn btn-primary" onClick={() => { setError(''); setCameraActive((active) => !active); }}>
+            <Icon name="camera" size={17} /> {cameraActive ? 'Fermer la caméra' : 'Activer la caméra'}
+          </button>
+          <form onSubmit={(event) => { event.preventDefault(); void performScan(code); }} style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <input
+              className="vl-input"
+              autoComplete="off"
+              aria-label="Code du billet"
+              placeholder="Code manuel ou valeur du QR…"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              style={{ flex: '1 1 240px' }}
+            />
+            <button type="submit" className="btn btn-dark" disabled={!code.trim() || scanLoading}>
+              {scanLoading ? 'Vérification…' : 'Vérifier le billet'}
+            </button>
+          </form>
+          <div>
+            <h2 style={{ fontSize: '1rem', marginBottom: 8 }}>Liste d’entrée</h2>
+            {tickets.length === 0 ? (
+              <p className="text-soft">Aucun billet émis pour cet événement.</p>
+            ) : (
+              <div className="dash-table-wrap" style={{ maxHeight: 340, overflow: 'auto' }}>
+                <table className="dash-table" style={{ minWidth: 560 }}>
+                  <thead><tr><th>Participant</th><th>Billet</th><th>Téléphone</th><th>Statut</th></tr></thead>
+                  <tbody>
+                    {tickets.map((ticket) => (
+                      <tr key={ticket.id}>
+                        <td>{ticket.buyerName}</td>
+                        <td>{ticket.ticketTypeName}</td>
+                        <td>{ticket.buyerPhoneMasked}</td>
+                        <td>{ticket.status === 'used'
+                          ? `Utilisé${ticket.usedAt ? ` · ${new Date(ticket.usedAt).toLocaleString('fr-FR')}` : ''}`
+                          : ticket.status === 'valid' ? 'Valide' : 'Annulé'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {result && (
+        <div
+          className="vl-ticket-scan-result"
+          role="alert"
+          aria-live="assertive"
+          style={{ backgroundColor: result.valid ? '#0A8F5A' : '#C52B35' }}
+        >
+          <div className="vl-ticket-scan-result-card">
+            <div className="vl-ticket-scan-result-icon" aria-hidden="true">{result.valid ? '✓' : '×'}</div>
+            <h2>{result.valid ? 'Billet valide' : result.status === 'used' ? 'Billet déjà utilisé' : 'Billet invalide'}</h2>
+            <p>{result.message}</p>
+            {result.ticket && (
+              <dl>
+                <div><dt>Participant</dt><dd>{result.ticket.buyerName}</dd></div>
+                <div><dt>Billet</dt><dd>{result.ticket.ticketTypeName}</dd></div>
+                <div><dt>Téléphone</dt><dd>{result.ticket.buyerPhoneMasked || 'Masqué'}</dd></div>
+              </dl>
+            )}
+            {result.usedAt && <p>Premier passage : {new Date(result.usedAt).toLocaleString('fr-FR')}</p>}
+            <button type="button" className="btn btn-dark" onClick={() => setResult(null)}>Scanner le suivant</button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

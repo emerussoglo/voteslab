@@ -69,6 +69,7 @@ export interface EventSummary {
   title: string;
   description: string;
   organization_id?: string;
+  organization_slug?: string;
   organization_name?: string;
   organization_logo?: string;
   country: string;
@@ -140,7 +141,8 @@ export const EventCard: React.FC<{
     ? `${formatMoney(ev.vote_price, ev.currency)} la voix`
     : 'Vote ouvert';
 
-  const canOpenOrg = Boolean(ev.organization_id && onOpenOrganizer);
+  const organizerPath = ev.organization_slug || ev.organization_id;
+  const canOpenOrg = Boolean(organizerPath && onOpenOrganizer);
 
   return (
     <article className="vl-vote-card" onClick={() => onOpen(ev.slug)}>
@@ -198,9 +200,9 @@ export const EventCard: React.FC<{
             className="vl-card-org-btn"
             style={{ cursor: canOpenOrg ? 'pointer' : 'default' }}
             onClick={(e) => {
-              if (canOpenOrg && ev.organization_id && onOpenOrganizer) {
+              if (canOpenOrg && organizerPath && onOpenOrganizer) {
                 e.stopPropagation();
-                onOpenOrganizer(ev.organization_id);
+                onOpenOrganizer(organizerPath);
               }
             }}
             title={canOpenOrg ? `Voir le profil de ${ev.organization_name || 'l’organisateur'}` : undefined}

@@ -4,6 +4,7 @@ import { CountryFlag, getCountryMeta } from '../components/CountryFlag';
 import { Icon } from '../components/Icons';
 import { Reveal } from '../components/UiHelpers';
 import { PegtopLoader } from '../components/PegtopLoader';
+import { useSessionContext } from '../components/SessionContext';
 import type { AppConfig } from '../components/PublicLayout';
 
 interface AuthMeResponse {
@@ -17,6 +18,7 @@ export const AuthPage: React.FC<{
   onAuthed: () => void;
   initialMode?: 'login' | 'register';
 }> = ({ config, navigate, onAuthed, initialMode = 'login' }) => {
+  const { setDashboardHref } = useSessionContext();
   const [mode, setMode] = useState<'login' | 'register' | 'bootstrap'>(initialMode);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
 
@@ -28,6 +30,8 @@ export const AuthPage: React.FC<{
   const [country, setCountry] = useState('BJ');
   const [currency, setCurrency] = useState('XOF');
   const [phone, setPhone] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [registrationStep, setRegistrationStep] = useState<1 | 2>(1);
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
   const countryWrapRef = useRef<HTMLDivElement>(null);
 
@@ -70,7 +74,9 @@ export const AuthPage: React.FC<{
         if (!active) return;
         if (res.user) {
           onAuthed();
-          navigate(res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard');
+          const dashboardHref = res.user.platform_role === 'super_admin' ? '/admin' : '/dashboard';
+          setDashboardHref(dashboardHref);
+          navigate(dashboardHref);
           return;
         }
         setNeedsBootstrap(res.needsAdminBootstrap);
@@ -85,7 +91,7 @@ export const AuthPage: React.FC<{
     return () => {
       active = false;
     };
-  }, [navigate, onAuthed]);
+  }, [navigate, onAuthed, setDashboardHref]);
 
   const selectedCountry =
     config.countries.find((c) => c.code === country) ||
@@ -115,8 +121,25 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email, password, name }),
         });
         onAuthed();
+        setDashboardHref('/admin');
         navigate('/admin');
       } else if (mode === 'register') {
+        if (registrationStep === 1) {
+          if (!name.trim() || !orgName.trim() || !country || phone.replace(/\D/g, '').length < 6) {
+            setError('Renseignez votre nom, votre organisation, votre pays et un numéro de téléphone valide.');
+            return;
+          }
+          setRegistrationStep(2);
+          return;
+        }
+        if (password !== confirmPassword) {
+          setError('La confirmation du mot de passe ne correspond pas.');
+          return;
+        }
+        if (passwordStrength < 2) {
+          setError('Choisissez un mot de passe plus robuste (au moins 8 caractères, avec lettres et chiffres).');
+          return;
+        }
         await apiFetch('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({
@@ -130,6 +153,7 @@ export const AuthPage: React.FC<{
           }),
         });
         onAuthed();
+        setDashboardHref('/dashboard');
         navigate('/dashboard');
       } else {
         const res = await apiFetch<{ role: string }>('/api/auth/login', {
@@ -137,6 +161,7 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email, password }),
         });
         onAuthed();
+        setDashboardHref(res.role === 'super_admin' ? '/admin' : '/dashboard');
         navigate(res.role === 'super_admin' ? '/admin' : '/dashboard');
       }
     } catch (err) {
@@ -148,8 +173,15 @@ export const AuthPage: React.FC<{
 
   const switchMode = (next: 'login' | 'register' | 'bootstrap') => {
     setMode(next);
+    setRegistrationStep(1);
     setError('');
   };
+
+  const passwordStrength = [
+    password.length >= 8,
+    /[A-Za-z]/.test(password) && /\d/.test(password),
+    /[^A-Za-z0-9]/.test(password),
+  ].filter(Boolean).length;
 
   return (
     <section className="vl-auth-page">
@@ -206,8 +238,14 @@ export const AuthPage: React.FC<{
           </div>
         )}
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {(mode === 'register' || mode === 'bootstrap') && (
+        <form noValidate onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {mode === 'register' && (
+            <div className="vl-registration-steps" aria-label={`Étape ${registrationStep} sur 2`}>
+              <span className={registrationStep === 1 ? 'is-active' : ''}>1 · Informations</span>
+              <span className={registrationStep === 2 ? 'is-active' : ''}>2 · Accès au compte</span>
+            </div>
+          )}
+          {(mode === 'bootstrap' || (mode === 'register' && registrationStep === 1)) && (
             <div className="vl-field">
               <label className="vl-label">Nom complet</label>
               <input
@@ -221,10 +259,10 @@ export const AuthPage: React.FC<{
             </div>
           )}
 
-          {mode === 'register' && (
+          {mode === 'register' && registrationStep === 1 && (
             <>
               <div className="vl-field">
-                <label className="vl-label">Organisation</label>
+                <label className="vl-label">Nom de l’organisation</label>
                 <input
                   type="text"
                   required
@@ -242,50 +280,43 @@ export const AuthPage: React.FC<{
                     Devise : {currency === 'XOF' || currency === 'XAF' ? `${currency} (FCFA)` : currency}
                   </span>
                 </div>
-
                 <div className="vl-country-wrap">
                   <button
                     type="button"
                     className={`vl-country-trigger ${countryMenuOpen ? 'is-open' : ''}`}
                     aria-haspopup="listbox"
                     aria-expanded={countryMenuOpen}
-                    onClick={() => setCountryMenuOpen((o) => !o)}
+                    onClick={() => setCountryMenuOpen((open) => !open)}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                       <CountryFlag code={selectedCountry.code} size={22} />
-                      <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {selectedCountry.name}
-                      </span>
+                      <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedCountry.name}</span>
                     </span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                       <span className="vl-country-currency-pill">{currency}</span>
                       <Icon name="chevronDown" size={16} />
                     </span>
                   </button>
-
                   {countryMenuOpen && (
                     <div className="vl-country-menu" role="listbox" aria-label="Sélectionner un pays">
-                      {config.countries.map((c) => {
-                        const meta = getCountryMeta(c.code);
-                        const isSelected = c.code === country;
+                      {config.countries.map((item) => {
+                        const meta = getCountryMeta(item.code);
+                        const selected = item.code === country;
                         return (
                           <button
-                            key={c.code}
+                            key={item.code}
                             type="button"
                             role="option"
-                            aria-selected={isSelected}
-                            className={`vl-country-option ${isSelected ? 'is-selected' : ''}`}
-                            onClick={() => handleSelectCountry(c.code)}
+                            aria-selected={selected}
+                            className={`vl-country-option ${selected ? 'is-selected' : ''}`}
+                            onClick={() => handleSelectCountry(item.code)}
                           >
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                              <CountryFlag code={c.code} size={20} />
-                              <span>{c.name}</span>
+                              <CountryFlag code={item.code} size={20} /><span>{item.name}</span>
                             </span>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                              <span style={{ fontSize: '0.78rem', color: 'var(--text-soft)', fontWeight: 600 }} className="tabular-nums">
-                                {meta.dialCode}
-                              </span>
-                              <span className="vl-country-currency-pill">{c.currency}</span>
+                              <span className="tabular-nums" style={{ fontSize: '0.78rem', color: 'var(--text-soft)', fontWeight: 600 }}>{meta.dialCode}</span>
+                              <span className="vl-country-currency-pill">{item.currency}</span>
                             </span>
                           </button>
                         );
@@ -304,6 +335,7 @@ export const AuthPage: React.FC<{
                   </span>
                   <input
                     type="tel"
+                    required
                     className="vl-phone-input tabular-nums"
                     placeholder={countryMeta.phonePlaceholder}
                     value={phone}
@@ -314,41 +346,72 @@ export const AuthPage: React.FC<{
             </>
           )}
 
-          <div className="vl-field">
-            <label className="vl-label">Courriel</label>
-            <input
-              type="email"
-              required
-              className="vl-input"
-              placeholder="nom@exemple.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
+          {(mode !== 'register' || registrationStep === 2) && (
+            <>
+              <div className="vl-field">
+                <label className="vl-label">Courriel</label>
+                <input
+                  type="email"
+                  required
+                  className="vl-input"
+                  placeholder="nom@exemple.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
 
-          <div className="vl-field">
-            <label className="vl-label">Mot de passe</label>
-            <div className="vl-password-wrap">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                minLength={8}
-                className="vl-input"
-                style={{ paddingRight: 48 }}
-                placeholder="Votre mot de passe"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <button
-                type="button"
-                className="vl-password-toggle"
-                aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                onClick={() => setShowPassword((v) => !v)}
-              >
-                <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
-              </button>
-            </div>
-          </div>
+              <div className="vl-field">
+                <label className="vl-label">Mot de passe</label>
+                <div className="vl-password-wrap">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={mode === 'register' ? 8 : undefined}
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    className="vl-input"
+                    style={{ paddingRight: 48 }}
+                    placeholder="Votre mot de passe"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="vl-password-toggle"
+                    aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    onClick={() => setShowPassword((visible) => !visible)}
+                  >
+                    <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
+                  </button>
+                </div>
+                {mode === 'register' && (
+                  <div className="vl-password-strength" aria-live="polite">
+                    <span>Robustesse : {passwordStrength === 0 ? 'à améliorer' : passwordStrength === 1 ? 'faible' : passwordStrength === 2 ? 'moyenne' : 'forte'}</span>
+                    <span className="vl-password-strength-track"><i style={{ width: `${passwordStrength * 33.333}%` }} /></span>
+                  </div>
+                )}
+              </div>
+
+              {mode === 'register' && (
+                <div className="vl-field">
+                  <label className="vl-label" htmlFor="vl-confirm-password">Confirmer le mot de passe</label>
+                  <input
+                    id="vl-confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    className="vl-input"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </div>
+              )}
+              {mode === 'register' && (
+                <button type="button" className="btn btn-secondary" onClick={() => { setRegistrationStep(1); setError(''); }}>
+                  Retour
+                </button>
+              )}
+            </>
+          )}
 
           <button
             type="submit"
@@ -360,7 +423,7 @@ export const AuthPage: React.FC<{
             {mode === 'bootstrap'
               ? 'Activer'
               : mode === 'register'
-                ? "S'inscrire"
+                ? registrationStep === 1 ? 'Suivant' : 'Créer mon compte'
                 : 'Connexion'}
           </button>
         </form>

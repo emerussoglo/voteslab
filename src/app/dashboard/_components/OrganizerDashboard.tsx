@@ -4,6 +4,7 @@ import { formatDateShort, formatMoney, formatNumber, statusLabel } from '../../.
 import { CountryFlag } from '../../../components/CountryFlag';
 import { TicketEventFormPage, VoteFormPage } from './DashboardEditors';
 import { EventManagerPanel } from './EventManagerPanel';
+import { TicketScannerPage } from './TicketScannerPage';
 import { Icon, type IconName } from '../../../components/Icons';
 import { PegtopLoader } from '../../../components/PegtopLoader';
 import type { AppConfig } from '../../../components/PublicLayout';
@@ -16,6 +17,17 @@ interface DashboardNotification {
   message: string;
   type: 'info' | 'success' | 'warn';
   createdAt: string;
+  read?: boolean;
+  link?: string;
+  persisted?: boolean;
+}
+
+interface TeamEventSummary {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+  role: 'scanner' | 'gestionnaire';
 }
 
 interface DashboardOrder {
@@ -62,6 +74,7 @@ interface OverviewPayload {
   };
   availableBalance: number;
   notifications: DashboardNotification[];
+  teamEvents: TeamEventSummary[];
   organization: {
     id: string;
     name: string;
@@ -203,6 +216,7 @@ const EMPTY_OVERVIEW: OverviewPayload = {
   kycData: {},
   availableBalance: 0,
   notifications: [],
+  teamEvents: [],
   organization: {
     id: '',
     name: '',
@@ -259,7 +273,8 @@ export const OrganizerDashboard: React.FC<{
   initialKycRequest?: OverviewPayload['kycRequest'];
   navigate: (path: string) => void;
   onLogout: () => void;
-}> = ({ config, userRole, initialTab, initialCreateMode = null, initialKycRequest, navigate, onLogout }) => {
+  scannerMode?: boolean;
+}> = ({ config, userRole, initialTab, initialCreateMode = null, initialKycRequest, navigate, onLogout, scannerMode = false }) => {
   const dashboardUser = useDashboardUser();
   const dashboardUserName = dashboardUser.name;
   const dashboardUserCountry = dashboardUser.country || 'BJ';
@@ -292,11 +307,13 @@ export const OrganizerDashboard: React.FC<{
   const kycStatusFetched = useRef(true);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewLoaded, setOverviewLoaded] = useState(false);
+  const [persistedNotifications, setPersistedNotifications] = useState<DashboardNotification[] | null>(null);
   const [finances, setFinances] = useState<FinancesPayload | null>(null);
   const [financesLoading, setFinancesLoading] = useState(true);
   const [members, setMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [dashboardError, setDashboardError] = useState('');
   const [createSuccess, setCreateSuccess] = useState('');
+  const [leavingTeamEventId, setLeavingTeamEventId] = useState('');
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedInitialSubTab, setSelectedInitialSubTab] = useState<string | undefined>(undefined);
@@ -452,6 +469,13 @@ export const OrganizerDashboard: React.FC<{
     apiFetch<{ members: typeof members }>('/api/dashboard/team')
       .then((r) => setMembers(r.members))
       .catch(() => setDashboardError('Impossible de charger les membres de l’équipe.'));
+    apiFetch<{ notifications: { id: string; title: string; message: string; link: string; read: boolean; createdAt: string }[] }>('/api/dashboard/notifications')
+      .then((response) => setPersistedNotifications(response.notifications.map((notification) => ({
+        ...notification,
+        type: 'info',
+        persisted: true,
+      }))))
+      .catch((error) => setDashboardError(`Impossible de charger les notifications : ${(error as Error).message}`));
   }, [config.countries, dashboardUserCountry, dashboardUserName, updateOverview]);
 
   useEffect(() => {
@@ -565,6 +589,33 @@ export const OrganizerDashboard: React.FC<{
           .then(setFinances)
           .catch(() => setDashboardError('Impossible de charger les données financières.')),
       ]);
+    }
+  };
+
+  const openNotification = async (notification: DashboardNotification) => {
+    if (notification.persisted && !notification.read) {
+      try {
+        await apiFetch(`/api/dashboard/notifications/${encodeURIComponent(notification.id)}/read`, { method: 'POST' });
+        setPersistedNotifications((current) => current?.map((item) => item.id === notification.id ? { ...item, read: true } : item) || null);
+      } catch (error) {
+        setDashboardError(`Impossible de marquer la notification comme lue : ${(error as Error).message}`);
+      }
+    }
+    setNotifOpen(false);
+    if (notification.link) navigate(notification.link);
+    else switchTab('sales');
+  };
+
+  const leaveTeamEvent = async (eventId: string) => {
+    setLeavingTeamEventId(eventId);
+    setDashboardError('');
+    try {
+      await apiFetch(`/api/dashboard/events/${encodeURIComponent(eventId)}/collaborators/leave`, { method: 'POST' });
+      loadAll();
+    } catch (error) {
+      setDashboardError(`Impossible de quitter l’équipe : ${(error as Error).message}`);
+    } finally {
+      setLeavingTeamEventId('');
     }
   };
 
@@ -770,7 +821,10 @@ export const OrganizerDashboard: React.FC<{
   const userInitials = dashboardUser.initials;
   const displayBalance = finances?.summary.availableBalance ?? overview.availableBalance ?? 0;
   const kycStatus = overview.kycStatus;
-  const notifications = overview.notifications || [];
+  const notifications = Array.from(new Map<string, DashboardNotification>(
+    [...(overview.notifications || []), ...(persistedNotifications || [])].map((notification) => [notification.id, notification]),
+  ).values());
+  const unreadNotificationCount = notifications.filter((notification) => notification.read === false).length;
 
   const ticketEvents = overview.events.filter((ev) => ev.type === 'ticket' || ev.type === 'both');
   const voteEvents = overview.events.filter((ev) => ev.type === 'vote' || ev.type === 'both');
@@ -852,6 +906,16 @@ export const OrganizerDashboard: React.FC<{
               </span>
             </button>
           ))}
+          <button
+            type="button"
+            className={`dash-nav-btn ${scannerMode ? 'is-active' : ''}`}
+            onClick={() => navigate('/dashboard/scanner')}
+          >
+            <span className="dash-nav-btn-inner">
+              <Icon name="camera" size={17} />
+              <span>Scanner un billet</span>
+            </span>
+          </button>
         </nav>
 
         <div className="dash-nav-group-label">Argent</div>
@@ -904,6 +968,37 @@ export const OrganizerDashboard: React.FC<{
           )}
         </nav>
       </div>
+
+      {overview.teamEvents.length > 0 && (
+        <section className="dash-card" style={{ marginTop: 16 }}>
+          <h3>Événements d’équipe</h3>
+          <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+            {overview.teamEvents.map((event) => (
+              <div key={event.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingBottom: 10, borderBottom: '1px solid #F1F2F4' }}>
+                <div>
+                  <strong>{event.title}</strong>
+                  <div className="text-soft" style={{ fontSize: 13 }}>{event.type === 'ticket' ? 'Billetterie' : 'Vote'} · {event.role === 'gestionnaire' ? 'Gestionnaire' : 'Scanner'} · {statusLabel(event.status)}</div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {event.role === 'scanner' ? (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/dashboard/scanner')}>Ouvrir le scanner</button>
+                  ) : (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedEventId(event.id)}>Gérer l’événement</button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={leavingTeamEventId === event.id}
+                    onClick={() => void leaveTeamEvent(event.id)}
+                  >
+                    {leavingTeamEventId === event.id ? 'Sortie…' : 'Quitter l’équipe'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="dash-sidebar-footer">
         <button type="button" className="dash-sidebar-user" onClick={() => switchTab('security')}>
@@ -1025,7 +1120,7 @@ export const OrganizerDashboard: React.FC<{
                 }}
               >
                 <Icon name="bell" size={16} />
-                {notifications.length > 0 && <span className="dash-notif-dot" />}
+                {unreadNotificationCount > 0 && <span className="dash-notif-dot" aria-label={`${unreadNotificationCount} non lue(s)`} />}
               </button>
 
               {notifOpen && (
@@ -1033,7 +1128,7 @@ export const OrganizerDashboard: React.FC<{
                   <div className="dash-popover-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <strong style={{ fontSize: '0.78rem' }}>Notifications</strong>
                     <span className="pill-badge pill-neutral" style={{ fontSize: '0.68rem', padding: '1px 7px' }}>
-                      {notifications.length}
+                      {unreadNotificationCount} non lue(s)
                     </span>
                   </div>
                   <div style={{ maxHeight: 230, overflowY: 'auto' }}>
@@ -1048,8 +1143,7 @@ export const OrganizerDashboard: React.FC<{
                           type="button"
                           className="dash-popover-notif-row"
                           onClick={() => {
-                            setNotifOpen(false);
-                            switchTab('notifications');
+                            void openNotification(ntf);
                           }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, alignItems: 'baseline' }}>
@@ -1154,7 +1248,9 @@ export const OrganizerDashboard: React.FC<{
         </header>
 
         <main className="dash-main">
-          {overviewLoading && !createMode && !selectedEventId ? (
+          {scannerMode ? (
+            <TicketScannerPage />
+          ) : overviewLoading && !createMode && !selectedEventId ? (
             <div className="dash-animate-in" role="status" aria-live="polite" aria-busy="true">
               <p className="text-soft" style={{ marginBottom: 16 }}>Chargement du tableau de bord…</p>
               <div className="dash-loading-cards">
@@ -2897,7 +2993,7 @@ export const OrganizerDashboard: React.FC<{
                         type="button"
                         className="btn btn-secondary btn-sm"
                         style={{ backgroundColor: '#FFFFFF' }}
-                        onClick={() => switchTab(ntf.id.startsWith('ntf_py') || ntf.title.includes('Reversement') ? 'payouts' : 'sales')}
+                        onClick={() => { void openNotification(ntf); }}
                       >
                         Ouvrir
                       </button>
@@ -2920,13 +3016,13 @@ export const OrganizerDashboard: React.FC<{
           { id: 'ticketing' as const, label: 'Billetterie', icon: 'ticket' as const },
           { id: 'votes' as const, label: 'Votes', icon: 'trophy' as const },
           { id: 'sales' as const, label: 'Ventes', icon: 'receipt' as const },
-          { id: 'kyc' as const, label: 'KYC', icon: 'idCard' as const },
+          { id: 'scanner' as const, label: 'Scanner', icon: 'camera' as const },
         ].map((item) => (
           <button
             key={item.id}
             type="button"
-            className={`dash-mobile-btn ${tab === item.id && !selectedEventId ? 'is-active' : ''}`}
-            onClick={() => switchTab(item.id)}
+            className={`dash-mobile-btn ${item.id === 'scanner' ? (scannerMode ? 'is-active' : '') : tab === item.id && !selectedEventId ? 'is-active' : ''}`}
+            onClick={() => item.id === 'scanner' ? navigate('/dashboard/scanner') : switchTab(item.id)}
           >
             <span className="dash-mobile-icon-pill">
               <Icon name={item.icon} size={18} />

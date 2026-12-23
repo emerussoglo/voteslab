@@ -35,6 +35,33 @@ interface AuthedRequest extends Request {
   session?: SessionPayload;
 }
 
+const configuredCollaboratorLimit = Number(process.env.MAX_EVENT_COLLABORATORS || 10);
+const MAX_EVENT_COLLABORATORS = Number.isFinite(configuredCollaboratorLimit)
+  ? Math.max(4, Math.floor(configuredCollaboratorLimit))
+  : 10;
+
+type EventAccessRole = 'owner' | 'gestionnaire' | 'scanner' | null;
+
+async function getEventAccessRole(eventId: string, session: SessionPayload | undefined): Promise<EventAccessRole> {
+  if (!session) return null;
+  if (session.role === 'super_admin') return 'owner';
+  const event = await db.execute({ sql: 'SELECT organization_id FROM events WHERE id = ?', args: [eventId] });
+  if (!event.rows[0]) return null;
+  if (session.orgId && String(event.rows[0].organization_id) === session.orgId) return 'owner';
+  const collaborator = await db.execute({
+    sql: `SELECT role FROM event_collaborators WHERE event_id = ? AND user_id = ? AND status = 'active'`,
+    args: [eventId, session.userId],
+  });
+  const role = String(collaborator.rows[0]?.role || '');
+  return role === 'gestionnaire' || role === 'scanner' ? role : null;
+}
+
+function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return 'Masqué';
+  return `${'•'.repeat(Math.max(4, digits.length - 2))}${digits.slice(-2)}`;
+}
+
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   if (!cookieHeader) return {};
   const out: Record<string, string> = {};
@@ -145,6 +172,25 @@ function sanitizePhone(phone: string): string {
 function sanitizeText(val: unknown, maxLen = 500): string {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, maxLen);
+}
+
+function slugifyOrganizationName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'organisation';
+}
+
+async function createOrganizationSlug(name: string): Promise<string> {
+  const base = slugifyOrganizationName(name);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const slug = attempt === 0 ? base : `${base}-${generateId().slice(0, 8).toLowerCase()}`;
+    const existing = await db.execute({ sql: 'SELECT 1 FROM organizations WHERE slug = ?', args: [slug] });
+    if (existing.rows.length === 0) return slug;
+  }
+  throw new Error('Impossible de générer un slug d’organisation unique après plusieurs tentatives.');
 }
 
 function isPublicR2ImageUrl(value: unknown): value is string {
@@ -568,6 +614,7 @@ export function createApiRouter(): express.Router {
         title: r.title,
         description: r.description,
         organization_id: String(r.organization_id || ''),
+        organization_slug: String(r.organization_slug || ''),
         organization_name: String(r.organization_name || ''),
         organization_logo: String(r.organization_logo || ''),
         country: r.country,
@@ -597,7 +644,7 @@ export function createApiRouter(): express.Router {
 
   router.get('/home', async (_req, res) => {
     const eventsRes = await db.execute(
-      `SELECT e.*, o.name as organization_name, o.logo as organization_logo,
+      `SELECT e.*, o.name as organization_name, o.logo as organization_logo, o.slug as organization_slug,
         (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
         (SELECT COUNT(DISTINCT c.id) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
         es.show_vote_price, es.show_total_votes, es.show_vote_counts, es.show_percentages,
@@ -642,7 +689,7 @@ export function createApiRouter(): express.Router {
     const q = sanitizeText(req.query.q).toLowerCase();
     const sort = sanitizeText(req.query.sort) || 'recent';
 
-    let sql = `SELECT e.*, o.name as organization_name, o.logo as organization_logo,
+    let sql = `SELECT e.*, o.name as organization_name, o.logo as organization_logo, o.slug as organization_slug,
       (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
       (SELECT COUNT(DISTINCT c.id) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
       es.show_vote_price, es.show_total_votes, es.show_vote_counts, es.show_percentages,
@@ -700,7 +747,7 @@ export function createApiRouter(): express.Router {
   router.get('/events/:slug', async (req, res) => {
     const slug = sanitizeText(req.params.slug);
     const evRes = await db.execute({
-      sql: `SELECT e.*, o.name as organization_name, o.logo as organization_logo FROM events e JOIN organizations o ON e.organization_id = o.id WHERE e.slug = ? AND e.status IN ('live', 'upcoming', 'ended')`,
+      sql: `SELECT e.*, o.name as organization_name, o.logo as organization_logo, o.slug as organization_slug FROM events e JOIN organizations o ON e.organization_id = o.id WHERE e.slug = ? AND e.status IN ('live', 'upcoming', 'ended')`,
       args: [slug],
     });
     const ev = evRes.rows[0];
@@ -843,6 +890,7 @@ export function createApiRouter(): express.Router {
         description: ev.description,
         rules_text: ev.rules_text || '',
         organization_id: String(ev.organization_id || ''),
+        organization_slug: String(ev.organization_slug || ''),
         organization_name: ev.organization_name,
         organization_logo: String(ev.organization_logo || ''),
         country: ev.country,
@@ -895,8 +943,8 @@ export function createApiRouter(): express.Router {
   router.get('/organizers/:id', async (req, res) => {
     const id = sanitizeText(req.params.id);
     const orgRes = await db.execute({
-      sql: `SELECT id, name, logo, country, created_at FROM organizations WHERE id = ? AND status = 'active'`,
-      args: [id],
+      sql: `SELECT id, slug, name, logo, country, created_at FROM organizations WHERE (id = ? OR slug = ?) AND status = 'active'`,
+      args: [id, id],
     });
     const org = orgRes.rows[0];
     if (!org) {
@@ -905,7 +953,7 @@ export function createApiRouter(): express.Router {
     }
 
     const eventsRes = await db.execute({
-      sql: `SELECT e.*, o.name as organization_name, o.logo as organization_logo,
+      sql: `SELECT e.*, o.name as organization_name, o.logo as organization_logo, o.slug as organization_slug,
               (SELECT COALESCE(SUM(v.quantity), 0) FROM votes v WHERE v.event_id = e.id AND v.cancelled = 0) as total_votes,
               (SELECT COUNT(DISTINCT c.id) FROM candidates c WHERE c.event_id = e.id AND c.active = 1) as candidate_count,
               es.show_vote_price, es.show_total_votes, es.show_vote_counts, es.show_percentages,
@@ -925,6 +973,7 @@ export function createApiRouter(): express.Router {
     res.json({
       organizer: {
         id: String(org.id),
+        slug: String(org.slug || ''),
         name: String(org.name || ''),
         logo: String(org.logo || ''),
         country: String(org.country || 'BJ'),
@@ -1665,8 +1714,15 @@ export function createApiRouter(): express.Router {
     const country = sanitizeText(req.body?.country, 4).toUpperCase() || 'BJ';
     const phone = sanitizePhone(String(req.body?.phone || ''));
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || password.length > 128 || !name || !orgName) {
-      res.status(400).json({ error: 'Tous les champs sont requis (mot de passe min. 8 caractères).' });
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      password.length < 8 ||
+      password.length > 128 ||
+      !name ||
+      !orgName ||
+      phone.replace(/\D/g, '').length < 6
+    ) {
+      res.status(400).json({ error: 'Nom, organisation, téléphone valide, e-mail et mot de passe (8 caractères minimum) sont requis.' });
       return;
     }
 
@@ -1684,6 +1740,7 @@ export function createApiRouter(): express.Router {
 
     const userId = generateId('usr');
     const orgId = generateId('org');
+    const orgSlug = await createOrganizationSlug(orgName);
     const nowIso = new Date().toISOString();
 
     try {
@@ -1695,9 +1752,9 @@ export function createApiRouter(): express.Router {
             args: [userId, email, phone, name, country, hashPassword(password), nowIso],
           },
           {
-            sql: `INSERT INTO organizations (id, name, logo, country, plan_id, payout_method, payout_account, status, created_at)
-                  VALUES (?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
-            args: [orgId, orgName, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
+            sql: `INSERT INTO organizations (id, name, slug, logo, country, plan_id, payout_method, payout_account, status, created_at)
+                  VALUES (?, ?, ?, ?, ?, 'plan_starter', 'wave', ?, 'active', ?)`,
+            args: [orgId, orgName, orgSlug, orgName.slice(0, 2).toUpperCase(), country, phone, nowIso],
           },
           {
             sql: `INSERT INTO organization_members (organization_id, user_id, role) VALUES (?, ?, 'owner')`,
@@ -1825,6 +1882,7 @@ export function createApiRouter(): express.Router {
       paidOutRes,
       eligibleBalanceRes,
       recentPayoutsRes,
+      teamEventsRes,
     ] = await Promise.all([
       db.execute({
         sql: `SELECT e.*,
@@ -1887,6 +1945,14 @@ export function createApiRouter(): express.Router {
       db.execute({
         sql: `SELECT id, amount, currency, status, method, requested_at FROM payouts WHERE organization_id = ? ORDER BY requested_at DESC LIMIT 4`,
         args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT e.id, e.title, e.type, e.status, ec.role
+              FROM event_collaborators ec
+              JOIN events e ON e.id = ec.event_id
+              WHERE ec.user_id = ? AND ec.status = 'active'
+              ORDER BY ec.created_at DESC`,
+        args: [req.session!.userId],
       }),
     ]);
 
@@ -1984,6 +2050,13 @@ export function createApiRouter(): express.Router {
       kycRequest,
       availableBalance,
       notifications: notifications.slice(0, 8),
+      teamEvents: teamEventsRes.rows.map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        type: String(row.type),
+        status: String(row.status),
+        role: String(row.role) as 'scanner' | 'gestionnaire',
+      })),
       kpis: {
         totalVotes,
         netRevenue,
@@ -2000,6 +2073,289 @@ export function createApiRouter(): express.Router {
       recentOrders: recentOrdersRes.rows,
       topCandidates: topCandidatesRes.rows,
     });
+  });
+
+  router.get('/dashboard/notifications', requireAuth, async (req: AuthedRequest, res) => {
+    const result = await db.execute({
+      sql: `SELECT id, type, message, link, status, created_at, read_at, payload_json
+            FROM notifications
+            WHERE recipient = ? AND channel = 'dashboard'
+            ORDER BY created_at DESC LIMIT 100`,
+      args: [req.session!.userId],
+    });
+    const notifications = result.rows.map((row) => {
+      let payload: { title?: string; message?: string; type?: string } = {};
+      try {
+        payload = JSON.parse(String(row.payload_json || '{}'));
+      } catch (error) {
+        console.error('Invalid dashboard notification payload:', row.id, error);
+      }
+      return {
+        id: String(row.id),
+        title: String(payload.title || row.type || 'Notification'),
+        message: String(row.message || payload.message || ''),
+        link: String(row.link || ''),
+        read: Boolean(row.read_at) || row.status !== 'unread',
+        createdAt: String(row.created_at),
+      };
+    });
+    res.json({ notifications, unreadCount: notifications.filter((notification) => !notification.read).length });
+  });
+
+  router.post('/dashboard/notifications/:id/read', requireAuth, async (req: AuthedRequest, res) => {
+    const result = await db.execute({
+      sql: `UPDATE notifications SET status = 'read', read_at = ?
+            WHERE id = ? AND recipient = ? AND channel = 'dashboard'`,
+      args: [new Date().toISOString(), sanitizeText(req.params.id, 100), req.session!.userId],
+    });
+    if (result.rowsAffected === 0) {
+      res.status(404).json({ error: 'Notification introuvable.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  router.get('/dashboard/scanner/events', requireAuth, async (req: AuthedRequest, res) => {
+    const organizationEvents = req.session?.orgId
+      ? await db.execute({
+          sql: `SELECT e.id, e.title, e.starts_at, e.status, 'owner' AS role,
+                       (SELECT COALESCE(SUM(tt.stock), 0) FROM ticket_types tt WHERE tt.event_id = e.id) AS capacity,
+                       (SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id AND t.status = 'used') AS checked_in
+                FROM events e
+                WHERE e.organization_id = ? AND e.type IN ('ticket', 'both')
+                  AND e.status IN ('live', 'upcoming', 'ended', 'closed')`,
+          args: [req.session.orgId],
+        })
+      : { rows: [] };
+    const sharedEvents = await db.execute({
+      sql: `SELECT e.id, e.title, e.starts_at, e.status, ec.role,
+                   (SELECT COALESCE(SUM(tt.stock), 0) FROM ticket_types tt WHERE tt.event_id = e.id) AS capacity,
+                   (SELECT COUNT(*) FROM tickets t WHERE t.event_id = e.id AND t.status = 'used') AS checked_in
+            FROM event_collaborators ec
+            JOIN events e ON e.id = ec.event_id
+            WHERE ec.user_id = ? AND ec.status = 'active' AND ec.role IN ('scanner', 'gestionnaire')
+              AND e.type IN ('ticket', 'both') AND e.status IN ('live', 'upcoming', 'ended', 'closed')`,
+      args: [req.session!.userId],
+    });
+    const events = new Map<string, Record<string, unknown>>();
+    for (const row of [...organizationEvents.rows, ...sharedEvents.rows]) {
+      events.set(String(row.id), row as Record<string, unknown>);
+    }
+    res.json({ events: [...events.values()] });
+  });
+
+  router.get('/dashboard/scanner/events/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const role = await getEventAccessRole(eventId, req.session);
+    if (!role) {
+      res.status(403).json({ error: 'Vous n’êtes pas autorisé à consulter cette entrée.' });
+      return;
+    }
+    const eventResult = await db.execute({
+      sql: `SELECT id, title, type FROM events WHERE id = ? AND type IN ('ticket', 'both')`,
+      args: [eventId],
+    });
+    const event = eventResult.rows[0];
+    if (!event) {
+      res.status(404).json({ error: 'Billetterie introuvable.' });
+      return;
+    }
+    const totals = await db.execute({
+      sql: `SELECT
+              (SELECT COALESCE(SUM(stock), 0) FROM ticket_types WHERE event_id = ?) AS capacity,
+              (SELECT COUNT(*) FROM tickets WHERE event_id = ?) AS issued,
+              (SELECT COUNT(*) FROM tickets WHERE event_id = ? AND status = 'used') AS checked_in`,
+      args: [eventId, eventId, eventId],
+    });
+    res.json({
+      event,
+      totals: {
+        capacity: Number(totals.rows[0]?.capacity || 0),
+        issued: Number(totals.rows[0]?.issued || 0),
+        checkedIn: Number(totals.rows[0]?.checked_in || 0),
+      },
+    });
+  });
+
+  router.get('/dashboard/scanner/events/:id/tickets', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    if (!(await getEventAccessRole(eventId, req.session))) {
+      res.status(403).json({ error: 'Vous n’êtes pas autorisé à consulter cette liste.' });
+      return;
+    }
+    const rows = await db.execute({
+      sql: `SELECT t.id, t.code, t.buyer_name, t.buyer_phone, t.status, t.used_at, tt.name AS ticket_type_name
+            FROM tickets t
+            JOIN ticket_types tt ON tt.id = t.ticket_type_id
+            WHERE t.event_id = ?
+            ORDER BY t.created_at DESC LIMIT 500`,
+      args: [eventId],
+    });
+    res.json({
+      tickets: rows.rows.map((ticket) => ({
+        id: String(ticket.id),
+        code: String(ticket.code),
+        buyerName: String(ticket.buyer_name || ''),
+        buyerPhoneMasked: maskPhone(String(ticket.buyer_phone || '')),
+        status: String(ticket.status),
+        usedAt: ticket.used_at ? String(ticket.used_at) : null,
+        ticketTypeName: String(ticket.ticket_type_name || ''),
+      })),
+    });
+  });
+
+  router.get('/dashboard/events/:id/collaborators', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    if (await getEventAccessRole(eventId, req.session) !== 'owner') {
+      res.status(403).json({ error: 'Seul le propriétaire peut gérer l’équipe de cet événement.' });
+      return;
+    }
+    const rows = await db.execute({
+      sql: `SELECT ec.user_id AS id, u.name, u.email, ec.role, ec.status, ec.created_at
+            FROM event_collaborators ec JOIN users u ON u.id = ec.user_id
+            WHERE ec.event_id = ? ORDER BY ec.created_at`,
+      args: [eventId],
+    });
+    res.json({ collaborators: rows.rows, limit: MAX_EVENT_COLLABORATORS });
+  });
+
+  router.post('/dashboard/events/:id/collaborators', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    if (await getEventAccessRole(eventId, req.session) !== 'owner') {
+      res.status(403).json({ error: 'Seul le propriétaire peut ajouter des collaborateurs.' });
+      return;
+    }
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const role = req.body?.role === 'gestionnaire' ? 'gestionnaire' : req.body?.role === 'scanner' ? 'scanner' : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !role) {
+      res.status(400).json({ error: 'Saisissez un e-mail valide et choisissez un rôle.' });
+      return;
+    }
+    const event = await db.execute({ sql: 'SELECT title, organization_id FROM events WHERE id = ?', args: [eventId] });
+    const owner = await db.execute({
+      sql: `SELECT user_id FROM organization_members WHERE organization_id = ? AND role = 'owner' LIMIT 1`,
+      args: [event.rows[0]?.organization_id],
+    });
+    const user = await db.execute({ sql: 'SELECT id, name FROM users WHERE lower(email) = ?', args: [email] });
+    if (!user.rows[0]) {
+      res.status(404).json({
+        error: 'Cette personne n’est pas encore inscrite. Demandez-lui de créer un compte sur VotesLab, puis réessayez.',
+        signupUrl: '/inscription',
+      });
+      return;
+    }
+    const collaboratorId = String(user.rows[0].id);
+    if (collaboratorId === req.session!.userId || collaboratorId === String(owner.rows[0]?.user_id || '')) {
+      res.status(400).json({ error: 'Vous ne pouvez pas ajouter le propriétaire ni vous-même comme collaborateur.' });
+      return;
+    }
+    const activeCount = await db.execute({
+      sql: `SELECT COUNT(*) AS count FROM event_collaborators WHERE event_id = ? AND status = 'active'`,
+      args: [eventId],
+    });
+    const current = await db.execute({
+      sql: 'SELECT id, status FROM event_collaborators WHERE event_id = ? AND user_id = ?',
+      args: [eventId, collaboratorId],
+    });
+    if (current.rows[0]?.status === 'active') {
+      res.status(409).json({ error: 'Cette personne fait déjà partie de l’équipe.' });
+      return;
+    }
+    if (current.rows[0]?.status !== 'active' && Number(activeCount.rows[0]?.count || 0) >= MAX_EVENT_COLLABORATORS) {
+      res.status(409).json({ error: `La limite de ${MAX_EVENT_COLLABORATORS} collaborateurs par événement est atteinte.` });
+      return;
+    }
+    const now = new Date().toISOString();
+    const notificationId = generateId('ntf');
+    const addedBy = await db.execute({ sql: 'SELECT name FROM users WHERE id = ?', args: [req.session!.userId] });
+    const message = `Vous avez été ajouté comme ${role} à l’événement « ${event.rows[0]?.title} » par ${addedBy.rows[0]?.name || 'le propriétaire'}.`;
+    const notificationPayload = JSON.stringify({ title: 'Nouvelle équipe événementielle', message, type: 'info' });
+    if (current.rows[0]) {
+      await db.batch([
+        {
+          sql: `UPDATE event_collaborators SET role = ?, added_by = ?, status = 'active', created_at = ?, revoked_at = NULL WHERE id = ?`,
+          args: [role, req.session!.userId, now, current.rows[0].id],
+        },
+        {
+          sql: `INSERT INTO notifications (id, user_id, type, message, link, recipient, channel, template, payload_json, status, created_at)
+                VALUES (?, ?, 'event_collaborator_added', ?, '/dashboard', ?, 'dashboard', 'event_collaborator_added', ?, 'unread', ?)`,
+          args: [notificationId, collaboratorId, message, collaboratorId, notificationPayload, now],
+        },
+      ], 'write');
+    } else {
+      await db.batch([
+        {
+          sql: `INSERT INTO event_collaborators (id, event_id, user_id, role, added_by, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'active', ?)`,
+          args: [generateId('ec'), eventId, collaboratorId, role, req.session!.userId, now],
+        },
+        {
+          sql: `INSERT INTO notifications (id, user_id, type, message, link, recipient, channel, template, payload_json, status, created_at)
+                VALUES (?, ?, 'event_collaborator_added', ?, '/dashboard', ?, 'dashboard', 'event_collaborator_added', ?, 'unread', ?)`,
+          args: [notificationId, collaboratorId, message, collaboratorId, notificationPayload, now],
+        },
+      ], 'write');
+    }
+    res.status(201).json({ ok: true, collaborator: { id: collaboratorId, name: user.rows[0].name, email, role } });
+  });
+
+  router.put('/dashboard/events/:id/collaborators/:userId', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    if (await getEventAccessRole(eventId, req.session) !== 'owner') {
+      res.status(403).json({ error: 'Seul le propriétaire peut modifier l’équipe.' });
+      return;
+    }
+    const role = req.body?.role === 'gestionnaire' ? 'gestionnaire' : req.body?.role === 'scanner' ? 'scanner' : '';
+    if (!role) {
+      res.status(400).json({ error: 'Rôle invalide.' });
+      return;
+    }
+    const update = await db.execute({
+      sql: `UPDATE event_collaborators SET role = ? WHERE event_id = ? AND user_id = ? AND status = 'active'`,
+      args: [role, eventId, sanitizeText(req.params.userId, 100)],
+    });
+    if (update.rowsAffected === 0) {
+      res.status(404).json({ error: 'Collaborateur introuvable.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  router.delete('/dashboard/events/:id/collaborators/:userId', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    if (await getEventAccessRole(eventId, req.session) !== 'owner') {
+      res.status(403).json({ error: 'Seul le propriétaire peut retirer un collaborateur.' });
+      return;
+    }
+    const update = await db.execute({
+      sql: `UPDATE event_collaborators SET status = 'revoked', revoked_at = ?
+            WHERE event_id = ? AND user_id = ? AND status = 'active'`,
+      args: [new Date().toISOString(), eventId, sanitizeText(req.params.userId, 100)],
+    });
+    if (update.rowsAffected === 0) {
+      res.status(404).json({ error: 'Collaborateur actif introuvable.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  router.post('/dashboard/events/:id/collaborators/leave', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const role = await getEventAccessRole(eventId, req.session);
+    if (role === 'owner') {
+      res.status(403).json({ error: 'Le propriétaire ne peut pas quitter sa propre équipe.' });
+      return;
+    }
+    if (!role) {
+      res.status(404).json({ error: 'Aucune adhésion active à cette équipe.' });
+      return;
+    }
+    await db.execute({
+      sql: `UPDATE event_collaborators SET status = 'revoked', revoked_at = ?
+            WHERE event_id = ? AND user_id = ? AND status = 'active'`,
+      args: [new Date().toISOString(), eventId, req.session!.userId],
+    });
+    res.json({ ok: true });
   });
 
   router.post('/dashboard/events', requireAuth, async (req: AuthedRequest, res) => {
@@ -2108,7 +2464,8 @@ export function createApiRouter(): express.Router {
     const coverImage = sanitizeImageUrl(body.coverImage);
     const logoImage = body.logoImage ? sanitizeImageUrl(body.logoImage) : '';
 
-    await db.execute({
+    const creationStatements: { sql: string; args: (string | number)[] }[] = [];
+    creationStatements.push({
       sql: `INSERT INTO events (id, organization_id, slug, title, description, country, city, category_tag, type, status, starts_at, ends_at, cover_image, logo_image, accent_choice, vote_price, currency, is_featured, stage_mode, current_stage, jury_weight_pct, visibility, vote_mode, rules_text, venue, address, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '#2F5BFF', ?, ?, 0, ?, 'finale', ?, ?, ?, ?, ?, ?, ?)`,
       args: [
@@ -2141,7 +2498,7 @@ export function createApiRouter(): express.Router {
 
     const vis = body.settings || {};
     const allowFreeVote = voteMode === 'free' || voteMode === 'mixed' ? 1 : vis.allow_daily_free_vote ? 1 : 0;
-    await db.execute({
+    creationStatements.push({
       sql: `INSERT INTO event_settings (event_id, show_vote_counts, show_percentages, ranking_mode, results_timing, show_total_votes, show_voter_count, show_countdown, show_candidate_media, show_sponsors, show_live_feed, show_participation_gauge, allow_candidate_share, show_vote_price, enable_final_results_page, allow_daily_free_vote, max_votes_per_person, vote_target_goal)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
@@ -2175,7 +2532,7 @@ export function createApiRouter(): express.Router {
     for (let i = 0; i < categories.length; i++) {
       const catId = generateId('cat');
       catIdMap.push(catId);
-      await db.execute({
+      creationStatements.push({
         sql: `INSERT INTO categories (id, event_id, name, description, sort_order) VALUES (?, ?, ?, ?, ?)`,
         args: [
           catId,
@@ -2201,7 +2558,7 @@ export function createApiRouter(): express.Router {
         .join('')
         .slice(0, 2)
         .toUpperCase();
-      await db.execute({
+      creationStatements.push({
         sql: `INSERT INTO candidates (id, event_id, category_id, number, name, bio, photo, video_url, slug, nominee_code, nominee_phone, jury_score, stage, active)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'finale', 1)`,
         args: [
@@ -2223,7 +2580,7 @@ export function createApiRouter(): express.Router {
     // Vote packs
     if (votePrice > 0) {
       for (const qty of [1, 5, 10, 25, 50, 100]) {
-        await db.execute({
+        creationStatements.push({
           sql: `INSERT INTO vote_packs (id, event_id, quantity, price, label) VALUES (?, ?, ?, ?, ?)`,
           args: [generateId('pack'), eventId, qty, qty * votePrice, qty === 1 ? 'Vote unitaire' : `Pack ${qty} votes`],
         });
@@ -2235,7 +2592,7 @@ export function createApiRouter(): express.Router {
       if (!tt.name) continue;
       const price = Number(tt.price ?? 0);
       const stock = Number(tt.stock ?? 100);
-      await db.execute({
+      creationStatements.push({
         sql: `INSERT INTO ticket_types (id, event_id, name, description, price, stock, sold_count, sales_start, sales_end, max_per_order)
               VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
         args: [
@@ -2252,6 +2609,13 @@ export function createApiRouter(): express.Router {
       });
     }
 
+    try {
+      await db.batch(creationStatements, 'write');
+    } catch (error) {
+      console.error('Event creation transaction failed:', { eventId, organizationId: orgId, error });
+      throw error;
+    }
+
     await logAudit(req.session!.userId, 'CREATE_EVENT', eventId, { title, status, type: evType, voteMode });
     res.status(201).json({ id: eventId, slug, status });
   });
@@ -2264,7 +2628,8 @@ export function createApiRouter(): express.Router {
       res.status(404).json({ error: 'Événement introuvable.' });
       return;
     }
-    if (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (!accessRole || accessRole === 'scanner') {
       res.status(403).json({ error: 'Accès refusé à cet événement.' });
       return;
     }
@@ -2343,21 +2708,24 @@ export function createApiRouter(): express.Router {
       settings,
       categories,
       candidates,
-      votes,
-      orders,
+      votes: accessRole === 'gestionnaire' ? [] : votes,
+      orders: accessRole === 'gestionnaire' ? [] : orders,
       ticketTypes,
-      tickets,
+      tickets: accessRole === 'gestionnaire'
+        ? tickets.map(({ buyer_phone: _buyerPhone, buyer_email: _buyerEmail, ...ticket }) => ticket)
+        : tickets,
       promos,
       sponsors,
       visits,
       auditLogs,
+      accessRole,
     });
   });
 
   router.put('/dashboard/events/:id/settings', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
-    const evRes = await db.execute({ sql: `SELECT organization_id FROM events WHERE id = ?`, args: [eventId] });
-    if (!evRes.rows[0] || (req.session?.role !== 'super_admin' && evRes.rows[0].organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (accessRole !== 'owner' && accessRole !== 'gestionnaire') {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2416,7 +2784,8 @@ export function createApiRouter(): express.Router {
     const eventId = sanitizeText(req.params.id);
     const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
     const ev = evRes.rows[0];
-    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (!ev || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2446,8 +2815,9 @@ export function createApiRouter(): express.Router {
     }
     const startsAt = startDate.toISOString();
     const endsAt = endDate.toISOString();
-    const allowedStatus =
-      b.status === 'ended' && ['live', 'upcoming'].includes(String(ev.status))
+    const allowedStatus = accessRole === 'gestionnaire'
+      ? b.status === 'ended' && ['live', 'upcoming'].includes(String(ev.status)) ? 'ended' : ev.status
+      : b.status === 'ended' && ['live', 'upcoming'].includes(String(ev.status))
         ? 'ended'
         : ev.status === 'rejected'
           ? 'draft'
@@ -2541,7 +2911,8 @@ export function createApiRouter(): express.Router {
     const eventId = sanitizeText(req.params.id);
     const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
     const ev = evRes.rows[0];
-    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (!ev || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2592,7 +2963,7 @@ export function createApiRouter(): express.Router {
     const eventId = sanitizeText(req.params.id);
     const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
     const ev = evRes.rows[0];
-    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+    if (!ev || (await getEventAccessRole(eventId, req.session)) !== 'owner') {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2627,8 +2998,8 @@ export function createApiRouter(): express.Router {
 
   router.post('/dashboard/events/:id/candidates', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
-    const evRes = await db.execute({ sql: `SELECT organization_id FROM events WHERE id = ?`, args: [eventId] });
-    if (!evRes.rows[0] || (req.session?.role !== 'super_admin' && evRes.rows[0].organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (accessRole !== 'owner' && accessRole !== 'gestionnaire') {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2699,7 +3070,8 @@ export function createApiRouter(): express.Router {
       args: [candId],
     });
     const cand = candRes.rows[0];
-    if (!cand || (req.session?.role !== 'super_admin' && cand.organization_id !== req.session?.orgId)) {
+    const accessRole = cand ? await getEventAccessRole(String(cand.event_id), req.session) : null;
+    if (!cand || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2750,7 +3122,8 @@ export function createApiRouter(): express.Router {
       args: [candId],
     });
     const cand = candRes.rows[0];
-    if (!cand || (req.session?.role !== 'super_admin' && cand.organization_id !== req.session?.orgId)) {
+    const accessRole = cand ? await getEventAccessRole(String(cand.event_id), req.session) : null;
+    if (!cand || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2767,7 +3140,8 @@ export function createApiRouter(): express.Router {
     const eventId = sanitizeText(req.params.id);
     const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
     const ev = evRes.rows[0];
-    if (!ev || (req.session?.role !== 'super_admin' && ev.organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (!ev || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2836,7 +3210,8 @@ export function createApiRouter(): express.Router {
       args: [ttId],
     });
     const tt = ttRes.rows[0];
-    if (!tt || (req.session?.role !== 'super_admin' && tt.organization_id !== req.session?.orgId)) {
+    const accessRole = tt ? await getEventAccessRole(String(tt.event_id), req.session) : null;
+    if (!tt || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2879,7 +3254,8 @@ export function createApiRouter(): express.Router {
       args: [ttId],
     });
     const tt = ttRes.rows[0];
-    if (!tt || (req.session?.role !== 'super_admin' && tt.organization_id !== req.session?.orgId)) {
+    const accessRole = tt ? await getEventAccessRole(String(tt.event_id), req.session) : null;
+    if (!tt || (accessRole !== 'owner' && accessRole !== 'gestionnaire')) {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2899,11 +3275,8 @@ export function createApiRouter(): express.Router {
   // Bulk CSV candidate import
   router.post('/dashboard/events/:id/candidates/import', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
-    const event = await db.execute({
-      sql: `SELECT organization_id FROM events WHERE id = ?`,
-      args: [eventId],
-    });
-    if (!event.rows[0] || (req.session?.role !== 'super_admin' && event.rows[0].organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (accessRole !== 'owner' && accessRole !== 'gestionnaire') {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -2972,11 +3345,8 @@ export function createApiRouter(): express.Router {
 
   router.post('/dashboard/events/:id/promos', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
-    const eventRes = await db.execute({
-      sql: `SELECT organization_id FROM events WHERE id = ?`,
-      args: [eventId],
-    });
-    if (!eventRes.rows[0] || (req.session?.role !== 'super_admin' && eventRes.rows[0].organization_id !== req.session?.orgId)) {
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (accessRole !== 'owner' && accessRole !== 'gestionnaire') {
       res.status(403).json({ error: 'Accès refusé.' });
       return;
     }
@@ -3021,8 +3391,13 @@ export function createApiRouter(): express.Router {
   // Ticket entry QR scanner — strictly rejects double-scan and verifies HMAC signature!
   router.post('/dashboard/tickets/scan', requireAuth, async (req: AuthedRequest, res) => {
     const rawInput = sanitizeText(req.body?.code, 160);
+    const requestedEventId = sanitizeText(req.body?.eventId, 100);
     if (!rawInput) {
       res.status(400).json({ valid: false, status: 'invalid', message: 'Code billet vide.' });
+      return;
+    }
+    if (!requestedEventId) {
+      res.status(400).json({ valid: false, status: 'invalid', message: 'Choisissez une billetterie avant de scanner.' });
       return;
     }
 
@@ -3047,8 +3422,13 @@ export function createApiRouter(): express.Router {
       res.json({ valid: false, status: 'invalid', message: 'Billet inconnu ou code invalide.' });
       return;
     }
+    if (String(t.event_id) !== requestedEventId) {
+      res.status(400).json({ valid: false, status: 'invalid', message: 'Ce billet ne correspond pas à la billetterie sélectionnée.' });
+      return;
+    }
 
-    if (req.session?.role !== 'super_admin' && t.organization_id !== req.session?.orgId) {
+    const accessRole = await getEventAccessRole(String(t.event_id), req.session);
+    if (!accessRole) {
       res.status(403).json({ valid: false, status: 'forbidden', message: "Ce billet appartient à un autre organisateur." });
       return;
     }
@@ -3073,6 +3453,7 @@ export function createApiRouter(): express.Router {
         ticket: {
           code: t.code,
           buyerName: t.buyer_name,
+          buyerPhoneMasked: maskPhone(String(t.buyer_phone || '')),
           ticketTypeName: t.ticket_type_name,
           eventTitle: t.event_title,
         },
@@ -3087,7 +3468,23 @@ export function createApiRouter(): express.Router {
     });
 
     if (updateRes.rowsAffected === 0) {
-      res.json({ valid: false, status: 'used', message: 'Billet déjà validé à l’instant sur un autre appareil.' });
+      const current = await db.execute({ sql: 'SELECT used_at FROM tickets WHERE id = ?', args: [t.id] });
+      const usedAt = current.rows[0]?.used_at ? String(current.rows[0].used_at) : null;
+      res.json({
+        valid: false,
+        status: 'used',
+        usedAt,
+        message: usedAt
+          ? `Billet déjà scanné le ${new Date(usedAt).toLocaleString('fr-FR')}. Entrée refusée.`
+          : 'Billet déjà validé à l’instant sur un autre appareil.',
+        ticket: {
+          code: t.code,
+          buyerName: t.buyer_name,
+          buyerPhoneMasked: maskPhone(String(t.buyer_phone || '')),
+          ticketTypeName: t.ticket_type_name,
+          eventTitle: t.event_title,
+        },
+      });
       return;
     }
 
@@ -3100,6 +3497,7 @@ export function createApiRouter(): express.Router {
       ticket: {
         code: t.code,
         buyerName: t.buyer_name,
+        buyerPhoneMasked: maskPhone(String(t.buyer_phone || '')),
         ticketTypeName: t.ticket_type_name,
         eventTitle: t.event_title,
         usedAt: nowIso,

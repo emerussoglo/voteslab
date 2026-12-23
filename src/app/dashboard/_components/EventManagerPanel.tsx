@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import jsQR from 'jsqr';
 import { apiFetch } from '../../../lib/api';
 import { countryName, formatCountdown, formatDateShort, formatMoney, formatNumber, statusLabel } from '../../../lib/format';
 import {
@@ -14,8 +13,10 @@ import { Icon } from '../../../components/Icons';
 import type { AppConfig } from '../../../components/PublicLayout';
 import { ShareModal } from '../../../components/ShareModal';
 import { CandidateAvatar } from '../../../components/UiHelpers';
+import { EventCollaboratorsPanel } from './EventCollaboratorsPanel';
 
 interface ManageEventPayload {
+  accessRole: 'owner' | 'gestionnaire';
   event: {
     id: string;
     slug: string;
@@ -165,7 +166,6 @@ export const EventManagerPanel: React.FC<{
   navigate: (path: string) => void;
 }> = ({ eventId, config, initialSubTab, onBack, navigate }) => {
   const [data, setData] = useState<ManageEventPayload | null>(null);
-  const [teamMembers, setTeamMembers] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [editingPage, setEditingPage] = useState(false);
 
   // Vote modals & views
@@ -179,6 +179,7 @@ export const EventManagerPanel: React.FC<{
 
   // Billetterie subtab ('sales' | 'details' | 'team')
   const [ticketTab, setTicketTab] = useState<'sales' | 'details' | 'team'>('details');
+  const [teamOpen, setTeamOpen] = useState(false);
   const didInitTabRef = useRef(false);
 
   // Filters
@@ -192,27 +193,11 @@ export const EventManagerPanel: React.FC<{
   const [partTypeFilter, setPartTypeFilter] = useState('all');
   const [partStatusFilter, setPartStatusFilter] = useState<'all' | 'valid' | 'used'>('all');
 
-  // Team invite inside ticket manager
-  const [inviteName, setInviteName] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState('scanner');
-
   // Promo & Sponsor
   const [promoCode, setPromoCode] = useState('');
   const [promoPct, setPromoPct] = useState(15);
   const [sponsorName, setSponsorName] = useState('');
   const [sponsorTier, setSponsorTier] = useState('Partenaire Officiel');
-
-  // QR Scanner
-  const [scanCode, setScanCode] = useState('');
-  const [scanResult, setScanResult] = useState<{
-    valid: boolean;
-    status: string;
-    message: string;
-    ticket?: { code: string; buyerName: string; ticketTypeName: string };
-  } | null>(null);
-  const [cameraActive, setCameraActive] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
 
   // Feedback banners
   const [toastMsg, setToastMsg] = useState('');
@@ -241,9 +226,6 @@ export const EventManagerPanel: React.FC<{
       })
       .catch((err) => setActionErr((err as Error).message));
 
-    apiFetch<{ members: { id: string; name: string; email: string; role: string }[] }>('/api/dashboard/team')
-      .then((r) => setTeamMembers(r.members))
-      .catch(() => {});
   }, [eventId, initialSubTab]);
 
   useEffect(() => {
@@ -251,62 +233,6 @@ export const EventManagerPanel: React.FC<{
     setData(null);
     load();
   }, [load]);
-
-  const performScan = async (code: string) => {
-    if (!code.trim()) return;
-    try {
-      const res = await apiFetch<typeof scanResult>('/api/dashboard/tickets/scan', {
-        method: 'POST',
-        body: JSON.stringify({ code: code.trim() }),
-      });
-      setScanResult(res);
-      load();
-    } catch (err) {
-      setScanResult({ valid: false, status: 'invalid', message: (err as Error).message });
-    }
-  };
-
-  useEffect(() => {
-    if (!cameraActive) return;
-    let stream: MediaStream | null = null;
-    let rafId = 0;
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: 'environment' } })
-      .then((s) => {
-        stream = s;
-        if (videoRef.current) {
-          videoRef.current.srcObject = s;
-          videoRef.current.play().catch(() => {});
-        }
-        const tick = () => {
-          const v = videoRef.current;
-          if (v && v.readyState === v.HAVE_ENOUGH_DATA && ctx) {
-            canvas.width = v.videoWidth;
-            canvas.height = v.videoHeight;
-            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const qr = jsQR(img.data, img.width, img.height);
-            if (qr?.data) {
-              setScanCode(qr.data);
-              setCameraActive(false);
-              performScan(qr.data);
-              return;
-            }
-          }
-          rafId = requestAnimationFrame(tick);
-        };
-        rafId = requestAnimationFrame(tick);
-      })
-      .catch(() => setCameraActive(false));
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [cameraActive]);
 
   const filteredVisits = useMemo(() => {
     const visits = data?.visits || [];
@@ -633,7 +559,7 @@ export const EventManagerPanel: React.FC<{
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <h3>Publication</h3>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {event.status !== 'pending' && (confirmDelete ? (
+                  {data.accessRole === 'owner' && event.status !== 'pending' && (confirmDelete ? (
                     <>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmDelete(false)}>
                         Annuler
@@ -961,7 +887,7 @@ export const EventManagerPanel: React.FC<{
                   </button>
                 </div>
                 <p className="text-soft" style={{ fontSize: '0.82rem' }}>
-                  {teamMembers.length} membre(s) habilité(s) pour scanner les billets QR à l&apos;entrée.
+                  Gérez les rôles et les accès de l&apos;équipe de cet événement.
                 </p>
               </div>
             </div>
@@ -1037,97 +963,17 @@ export const EventManagerPanel: React.FC<{
         {ticketTab === 'team' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="dash-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
-                <div>
-                  <h3>Scanner QR à l&apos;entrée</h3>
-                  <p className="text-soft" style={{ fontSize: '0.83rem' }}>
-                    Entrées validées : <strong className="tabular-nums">{scannedCount}</strong> / {tickets.length}
-                  </p>
-                </div>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => setCameraActive((v) => !v)}>
-                  <Icon name="camera" size={15} /> {cameraActive ? 'Fermer caméra' : 'Activer la caméra'}
-                </button>
-              </div>
-
-              {cameraActive && (
-                <div style={{ marginBottom: 14, borderRadius: 16, overflow: 'hidden', backgroundColor: '#0A0C10' }}>
-                  <video ref={videoRef} playsInline muted style={{ width: '100%', maxHeight: 300, objectFit: 'cover' }} />
-                </div>
-              )}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  performScan(scanCode);
-                }}
-                style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}
-              >
-                <input
-                  className="vl-input"
-                  style={{ flex: '1 1 220px' }}
-                  placeholder="Saisir ou scanner un code billet..."
-                  value={scanCode}
-                  onChange={(e) => setScanCode(e.target.value)}
-                />
-                <button type="submit" className="btn btn-dark">Valider l&apos;entrée</button>
-              </form>
-
-              {scanResult && (
-                <div
-                  style={{
-                    marginTop: 16,
-                    padding: 20,
-                    borderRadius: 18,
-                    backgroundColor: scanResult.valid ? 'var(--ok)' : 'var(--danger)',
-                    color: '#FFFFFF',
-                    textAlign: 'center',
-                  }}
-                >
-                  <strong style={{ fontSize: '1.25rem' }}>{scanResult.valid ? 'ENTRÉE AUTORISÉE' : 'ENTRÉE REFUSÉE'}</strong>
-                  <p style={{ marginTop: 4, fontSize: '0.9rem' }}>{scanResult.message}</p>
-                </div>
-              )}
+              <h3>Scanner les billets</h3>
+              <p className="text-soft" style={{ margin: '6px 0 12px' }}>
+                Le scanner dédié permet le contrôle par caméra ou la saisie manuelle, avec un résultat plein écran.
+              </p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/dashboard/scanner')}>
+                <Icon name="camera" size={15} /> Ouvrir le scanner
+              </button>
             </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-              <form
-                className="dash-card"
-                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  await apiFetch('/api/dashboard/team', {
-                    method: 'POST',
-                    body: JSON.stringify({ name: inviteName, email: inviteEmail, role: inviteRole }),
-                  });
-                  setInviteName('');
-                  setInviteEmail('');
-                  load();
-                  showToast('Membre ajouté à l’équipe d’accueil.');
-                }}
-              >
-                <h3>Inviter un contrôleur</h3>
-                <input className="vl-input" placeholder="Nom complet" value={inviteName} onChange={(e) => setInviteName(e.target.value)} />
-                <input type="email" required className="vl-input" placeholder="E-mail" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
-                <select className="vl-select" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
-                  <option value="scanner">Contrôleur QR</option>
-                  <option value="manager">Gestionnaire</option>
-                </select>
-                <button type="submit" className="btn btn-dark btn-sm">Inviter</button>
-              </form>
-
-              <div className="dash-card">
-                <h3 style={{ marginBottom: 10 }}>Membres habilités</h3>
-                {teamMembers.map((m) => (
-                  <div key={m.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #F1F2F4' }}>
-                    <div>
-                      <strong style={{ fontSize: '0.85rem' }}>{m.name}</strong>
-                      <div className="text-soft" style={{ fontSize: '0.74rem' }}>{m.email}</div>
-                    </div>
-                    <span className="pill-badge pill-neutral">{m.role}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            {data.accessRole === 'owner'
+              ? <EventCollaboratorsPanel eventId={event.id} />
+              : <div className="dash-card text-soft">Seul le propriétaire peut gérer l’équipe. Vous pouvez contrôler les billets depuis le scanner.</div>}
           </div>
         )}
 
@@ -1245,6 +1091,9 @@ export const EventManagerPanel: React.FC<{
 
         {/* Action Buttons Strip */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+          <button type="button" className="btn btn-secondary btn-sm" style={{ backgroundColor: '#FFFFFF' }} onClick={() => setTeamOpen((open) => !open)}>
+            Équipe
+          </button>
           {event.status === 'pending' ? (
             <span className="pill-badge pill-warn">En attente de validation</span>
           ) : event.status !== 'live' && event.status !== 'ended' && (
@@ -1284,7 +1133,7 @@ export const EventManagerPanel: React.FC<{
               Clôturer
             </button>
           )}
-          {event.status !== 'pending' && paidOrders.length === 0 && (
+          {data.accessRole === 'owner' && event.status !== 'pending' && paidOrders.length === 0 && (
             confirmDelete ? (
               <button type="button" className="btn btn-sm" style={{ backgroundColor: 'var(--danger)', color: '#FFFFFF' }} onClick={handleDeleteEvent}>
                 Confirmer suppression
@@ -1297,6 +1146,10 @@ export const EventManagerPanel: React.FC<{
           )}
         </div>
       </div>
+
+      {teamOpen && (data.accessRole === 'owner'
+        ? <EventCollaboratorsPanel eventId={event.id} />
+        : <div className="dash-card text-soft">Seul le propriétaire peut gérer l’équipe de cet événement.</div>)}
 
       {/* Warning banner when < 2 candidates */}
       {candidates.length < 2 && (

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { countryName, formatMoney, statusLabel, typeLabel } from '../lib/format';
 import { Icon } from './Icons';
+import { CookieConsent } from './CookieConsent';
+import { useSessionContext } from './SessionContext';
 
 export interface AppConfig {
   siteName: string;
@@ -48,6 +50,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
   darkHeader = false,
   children,
 }) => {
+  const { dashboardHref } = useSessionContext();
   const [scrolled, setScrolled] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -178,6 +181,17 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <Icon name="search" size={16} />
               </button>
 
+              {dashboardHref ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ minHeight: 38, padding: '8px 18px', fontSize: '0.86rem', borderRadius: 11 }}
+                  onClick={() => handleNav(dashboardHref)}
+                >
+                  Accéder au dashboard
+                </button>
+              ) : (
+                <>
               <a
                 href="/connexion"
                 className="vl-nav-login-link"
@@ -197,6 +211,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               >
                 S&apos;inscrire
               </button>
+                </>
+              )}
             </div>
 
             <div className="vl-mobile-actions">
@@ -381,18 +397,20 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               type="button"
               className="btn btn-secondary"
               style={{ width: '100%' }}
-              onClick={() => handleNav('/inscription')}
+              onClick={() => handleNav(dashboardHref || '/inscription')}
             >
-              Organiser un événement
+              {dashboardHref ? 'Accéder au dashboard' : 'Organiser un événement'}
             </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              style={{ width: '100%', color: 'var(--ink)' }}
-              onClick={() => handleNav('/connexion')}
-            >
-              Connexion
-            </button>
+            {!dashboardHref && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ width: '100%', color: 'var(--ink)' }}
+                onClick={() => handleNav('/connexion')}
+              >
+                Connexion
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -572,6 +590,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
         </div>
       </footer>
+      <CookieConsent navigate={navigate} />
     </div>
   );
 };

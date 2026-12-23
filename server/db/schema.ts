@@ -34,6 +34,7 @@ export const plans = sqliteTable('plans', {
 export const organizations = sqliteTable('organizations', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
+  slug: text('slug').notNull().default(''),
   logo: text('logo'),
   country: text('country').notNull().default('BJ'),
   planId: text('plan_id').notNull(),
@@ -45,7 +46,7 @@ export const organizations = sqliteTable('organizations', {
   kycDataJson: text('kyc_data_json').notNull().default('{}'),
   status: text('status').notNull().default('active'),
   createdAt: text('created_at').notNull(),
-});
+}, (table) => [uniqueIndex('idx_organizations_slug').on(table.slug)]);
 
 export const kycRequests = sqliteTable(
   'kyc_requests',
@@ -327,6 +328,11 @@ export const auditLogs = sqliteTable('audit_logs', {
 
 export const notifications = sqliteTable('notifications', {
   id: text('id').primaryKey(),
+  userId: text('user_id'),
+  type: text('type'),
+  message: text('message'),
+  link: text('link'),
+  readAt: text('read_at'),
   recipient: text('recipient').notNull(),
   channel: text('channel').notNull(),
   template: text('template').notNull(),
@@ -334,6 +340,24 @@ export const notifications = sqliteTable('notifications', {
   status: text('status').notNull().default('sent'),
   createdAt: text('created_at').notNull(),
 });
+
+export const eventCollaborators = sqliteTable(
+  'event_collaborators',
+  {
+    id: text('id').primaryKey(),
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    role: text('role').notNull(),
+    addedBy: text('added_by').notNull(),
+    status: text('status').notNull().default('active'),
+    createdAt: text('created_at').notNull(),
+    revokedAt: text('revoked_at'),
+  },
+  (table) => [
+    uniqueIndex('idx_event_collaborators_event_user').on(table.eventId, table.userId),
+    index('idx_event_collaborators_user_status').on(table.userId, table.status),
+  ],
+);
 
 export const platformSettings = sqliteTable('platform_settings', {
   key: text('key').primaryKey(),

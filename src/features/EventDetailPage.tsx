@@ -16,6 +16,7 @@ export interface EventDetailPayload {
     title: string;
     description: string;
     organization_id?: string;
+    organization_slug?: string;
     organization_name: string;
     organization_logo?: string;
     country: string;
@@ -354,7 +355,8 @@ export const EventDetailPage: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
-                    if (event.organization_id) navigate(`/organisateur/${event.organization_id}`);
+                    const organizer = event.organization_slug || event.organization_id;
+                    if (organizer) navigate(`/organisateur/${organizer}`);
                   }}
                   style={{
                     display: 'inline-flex',
@@ -819,7 +821,7 @@ export const EventDetailPage: React.FC<{
                   {event.organization_id ? (
                     <button
                       type="button"
-                      onClick={() => navigate(`/organisateur/${event.organization_id}`)}
+                      onClick={() => navigate(`/organisateur/${event.organization_slug || event.organization_id}`)}
                       style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--accent)', fontWeight: 700, cursor: 'pointer' }}
                     >
                       {event.organization_name}

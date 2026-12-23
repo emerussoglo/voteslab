@@ -4,6 +4,24 @@ loadEnv({ path: '.env.local' });
 loadEnv();
 
 const { db, initDatabase } = await import('./db.ts');
+const { generateId } = await import('./crypto.ts');
+
+function organizationSlug(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'organisation';
+}
+
+async function ensureColumn(table: string, column: string, definition: string): Promise<void> {
+  const result = await db.execute(`PRAGMA table_info("${table}")`);
+  const existing = new Set(result.rows.map((row) => String(row.name)));
+  if (!existing.has(column)) {
+    await db.execute(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition}`);
+  }
+}
 
 async function applyPayoutMigration(): Promise<void> {
   const migration = {
@@ -35,7 +53,43 @@ async function applyPayoutMigration(): Promise<void> {
 try {
   await initDatabase();
   await applyPayoutMigration();
-  console.log('Schéma Turso, commissions de retrait et plans par défaut appliqués.');
+  await ensureColumn('organizations', 'slug', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('notifications', 'user_id', 'TEXT');
+  await ensureColumn('notifications', 'type', 'TEXT');
+  await ensureColumn('notifications', 'message', 'TEXT');
+  await ensureColumn('notifications', 'link', 'TEXT');
+  await ensureColumn('notifications', 'read_at', 'TEXT');
+  await db.execute(`CREATE TABLE IF NOT EXISTS event_collaborators (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('scanner', 'gestionnaire')),
+    added_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+    created_at TEXT NOT NULL,
+    revoked_at TEXT,
+    UNIQUE (event_id, user_id)
+  )`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_event_collaborators_user_status
+    ON event_collaborators (user_id, status)`);
+
+  const organizations = await db.execute('SELECT id, name, slug FROM organizations ORDER BY created_at, id');
+  const takenSlugs = new Set<string>();
+  for (const organization of organizations.rows) {
+    const orgId = String(organization.id);
+    const currentSlug = String(organization.slug || '');
+    let slug = currentSlug;
+    if (!slug || takenSlugs.has(slug)) {
+      const base = organizationSlug(String(organization.name || ''));
+      slug = base;
+      if (takenSlugs.has(slug)) slug = `${base}-${orgId.replace(/[^a-z0-9]/gi, '').slice(-5).toLowerCase()}`;
+      while (takenSlugs.has(slug)) slug = `${base}-${generateId().slice(0, 8).toLowerCase()}`;
+      await db.execute({ sql: 'UPDATE organizations SET slug = ? WHERE id = ?', args: [slug, orgId] });
+    }
+    takenSlugs.add(slug);
+  }
+  await db.execute(`CREATE UNIQUE INDEX IF NOT EXISTS idx_organizations_slug ON organizations (slug)`);
+  console.log('Schéma Turso, commissions, collaborateurs, notifications et slugs appliqués.');
 } finally {
   await db.close();
 }

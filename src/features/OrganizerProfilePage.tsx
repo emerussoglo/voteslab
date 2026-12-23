@@ -12,6 +12,7 @@ import { NotFoundPage } from './StaticPages';
 interface OrganizerPayload {
   organizer: {
     id: string;
+    slug: string;
     name: string;
     logo: string;
     country: string;
@@ -44,6 +45,9 @@ export const OrganizerProfilePage: React.FC<{
         if (!active) return;
         setData(res);
         document.title = `${res.organizer.name} — ${config.siteName}`;
+        if (res.organizer.slug && organizerId !== res.organizer.slug) {
+          navigate(`/organisateur/${res.organizer.slug}`);
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -59,7 +63,7 @@ export const OrganizerProfilePage: React.FC<{
     return () => {
       active = false;
     };
-  }, [organizerId, config.siteName, loadAttempt]);
+  }, [organizerId, config.siteName, loadAttempt, navigate]);
 
   if (notFound) {
     return <NotFoundPage navigate={navigate} />;
@@ -233,7 +237,7 @@ export const OrganizerProfilePage: React.FC<{
       {shareOpen && (
         <ShareModal
           title={organizer.name}
-          url={`/organisateur/${organizer.id}`}
+          url={`/organisateur/${organizer.slug}`}
           siteName={config.siteName}
           onClose={() => setShareOpen(false)}
         />

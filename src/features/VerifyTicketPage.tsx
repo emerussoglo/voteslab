@@ -18,7 +18,10 @@ interface VerifyResult {
     city: string;
     startsAt: string;
     ticketTypeName: string;
-    buyerInitials: string;
+    buyerName: string;
+    buyerPhone?: string;
+    buyerEmail?: string;
+    paidAt?: string | null;
   };
 }
 
@@ -201,7 +204,10 @@ export const VerifyTicketPage: React.FC<{
                   <div><strong>Événement :</strong> {result.ticket.eventTitle}</div>
                   <div><strong>Catégorie :</strong> {result.ticket.ticketTypeName}</div>
                   <div><strong>Ville &amp; Date :</strong> {result.ticket.city} · {formatDateShort(result.ticket.startsAt)}</div>
-                  <div><strong>Initiales titulaire :</strong> {result.ticket.buyerInitials}</div>
+                  <div><strong>Nom du titulaire :</strong> {result.ticket.buyerName}</div>
+                  {result.ticket.paidAt && <div><strong>Paiement :</strong> {new Date(result.ticket.paidAt).toLocaleString('fr-FR')}</div>}
+                  {result.ticket.buyerEmail && <div><strong>E-mail :</strong> {result.ticket.buyerEmail}</div>}
+                  {result.ticket.buyerPhone && <div><strong>Téléphone :</strong> {result.ticket.buyerPhone}</div>}
                 </div>
               )}
             </div>

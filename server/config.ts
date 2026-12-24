@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import { CONTACT_PHONE } from '../lib/constants.ts';
 
 export const SITE_NAME = process.env.SITE_NAME || 'VotesLab';
+export { CONTACT_PHONE };
 
 const commissionBasisPoints = Number(process.env.PLATFORM_COMMISSION_BPS ?? 1500);
 if (!Number.isInteger(commissionBasisPoints) || commissionBasisPoints < 0 || commissionBasisPoints > 10000) {

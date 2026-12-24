@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
 import { db } from './db.ts';
 import { ADMIN_NOTIFICATION_EMAIL, SITE_NAME } from './config.ts';
+import { CONTACT_PHONE } from '../lib/constants.ts';
 
 type NotificationInput = {
   userId?: string | null;
@@ -84,9 +85,10 @@ async function sendEmail(
         <p style="margin:26px 0 0"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:14px 22px;border-radius:10px;background:#7145e8;color:#fff;text-decoration:none;font-size:15px;font-weight:700">${escapeHtml(getActionLabel(options.type || ''))}</a></p>
       </td></tr>
       <tr><td style="padding:18px 28px;border-top:1px solid #eceef2;color:#777d8a;font-size:12px;line-height:1.5">
+        Contact : <a href="tel:${escapeHtml(CONTACT_PHONE.replace(/\s+/g, ''))}" style="color:#777d8a">${escapeHtml(CONTACT_PHONE)}</a> ·
         Vous recevez cet e-mail au sujet de votre compte ${escapeHtml(SITE_NAME)}. Si vous n’êtes pas à l’origine de cette action, vous pouvez ignorer ce message.
       </td></tr></table></td></tr></table></body></html>`;
-    const textBody = `${greeting}\n\n${text}${options.highlightCode ? `\n\nCode : ${options.highlightCode}` : ''}\n\n${getActionLabel(options.type || '')} : ${actionUrl}\n\n${SITE_NAME}`;
+    const textBody = `${greeting}\n\n${text}${options.highlightCode ? `\n\nCode : ${options.highlightCode}` : ''}\n\n${getActionLabel(options.type || '')} : ${actionUrl}\n\nContact : ${CONTACT_PHONE}\n${SITE_NAME}`;
     await mailer.sendMail({
       from: process.env.SMTP_FROM || process.env.SMTP_USER,
       to,

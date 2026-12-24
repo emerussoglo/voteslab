@@ -109,7 +109,7 @@ export const TicketingPage: React.FC<{
             </p>
             {event.badge_enabled === 1 && (
               <button type="button" className="btn btn-secondary" style={{ marginTop: 16 }} onClick={() => navigate(`/e/${event.slug}/billets/badge`)}>
-                Créer mon badge « J’y serai »
+                Créer mon badge J’y serai
               </button>
             )}
             <button type="button" className="btn btn-primary" style={{ marginTop: 20 }} onClick={() => navigate(`/e/${event.slug}`)}>
@@ -226,10 +226,10 @@ export const TicketingPage: React.FC<{
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ marginTop: 16 }}
+              style={{ marginTop: 16, minHeight: 48, fontWeight: 700 }}
               onClick={() => navigate(`/e/${event.slug}/billets/badge`)}
             >
-              Créer mon badge « J’y serai »
+              Créer mon badge J’y serai
             </button>
           )}
         </div>
@@ -363,10 +363,17 @@ export const TicketingPage: React.FC<{
                     {formatMoney(subtotal, event.currency)}
                   </div>
                 </div>
-                <button type="submit" className="btn btn-primary" disabled={loading || subtotal === 0}>
-                  {loading && <span className="btn-spinner" />}
-                  Payer &amp; obtenir mes billets
-                </button>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {event.badge_enabled === 1 && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate(`/e/${event.slug}/billets/badge`)}>
+                      Créer mon badge J’y serai
+                    </button>
+                  )}
+                  <button type="submit" className="btn btn-primary" disabled={loading || subtotal === 0}>
+                    {loading && <span className="btn-spinner" />}
+                    Payer &amp; obtenir mes billets
+                  </button>
+                </div>
               </div>
             </form>
           </div>

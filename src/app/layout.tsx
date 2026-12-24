@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { getActiveSession } from '../../server/session.ts';
 import { SessionProvider, type CookieChoice } from '../components/SessionContext';
+import { GlobalCookieConsent } from '../components/GlobalCookieConsent';
 import './global.css';
 
 export const metadata: Metadata = {
@@ -88,6 +89,7 @@ export default async function RootLayout({
       <body>
         <SessionProvider initialDashboardHref={dashboardHref} initialCookieChoice={initialCookieChoice}>
           {children}
+          <GlobalCookieConsent />
         </SessionProvider>
       </body>
     </html>

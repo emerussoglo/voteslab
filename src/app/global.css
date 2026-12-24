@@ -1892,6 +1892,19 @@ textarea {
   box-shadow: var(--shadow-accent);
 }
 
+@media (max-width: 600px) {
+  .partners-grid {
+    grid-template-columns: repeat(auto-fit, minmax(108px, 132px));
+    gap: 20px;
+  }
+
+  .partner-logo-circle {
+    width: 88px;
+    height: 88px;
+    padding: 11px;
+  }
+}
+
 /* Auth Minimalist Centered Page */
 .vl-auth-page {
   position: relative;

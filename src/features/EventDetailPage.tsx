@@ -76,7 +76,7 @@ export interface EventDetailPayload {
   leaderboard: EventDetailPayload['candidates'];
   votePacks: { id: string; quantity: number; price: number; label: string }[];
   ticketTypes: { id: string; name: string; description: string; price: number; remaining: number; stock: number }[];
-  sponsors: { id: string; name: string; logo_text: string; link: string; tier: string }[];
+  sponsors: { id: string; name: string; logo_text: string; link?: string | null; tier: string }[];
   liveFeed: { id: string; quantity: number; source: string; country: string; created_at: string; candidate_name: string }[];
 }
 
@@ -891,8 +891,15 @@ export const EventDetailPage: React.FC<{
 
           {tab === 'sponsors' && (
             <div className="events-grid">
-              {sponsors.map((sp) => (
+              {sponsors.map((sp) => {
+                const partnerLink = sp.link && /^https?:\/\//i.test(sp.link) ? sp.link : '';
+                return (
                 <div key={sp.id} className="vl-card" style={{ padding: 24, display: 'flex', alignItems: 'center', gap: 16 }}>
+                  {partnerLink ? (
+                    <a href={partnerLink} target="_blank" rel="noopener noreferrer" aria-label={`Visiter le site de ${sp.name}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+                      <span className="partner-logo-circle" style={{ width: 76, height: 76, padding: 10 }}>{sp.logo_text}</span>
+                    </a>
+                  ) : (
                   <div
                     style={{
                       width: 56,
@@ -910,12 +917,15 @@ export const EventDetailPage: React.FC<{
                   >
                     {sp.logo_text}
                   </div>
+                  )}
                   <div>
                     <h4 style={{ fontSize: '1.05rem' }}>{sp.name}</h4>
                     <div className="text-soft" style={{ fontSize: '0.85rem' }}>{sp.tier}</div>
+                    {partnerLink && <div className="text-soft" style={{ fontSize: '0.76rem', marginTop: 4 }}>{partnerLink}</div>}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

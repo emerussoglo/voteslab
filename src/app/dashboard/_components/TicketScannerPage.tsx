@@ -20,12 +20,15 @@ interface ScanResult {
   status: string;
   message: string;
   usedAt?: string | null;
+  usedBy?: string | null;
   ticket?: {
     code: string;
     buyerName: string;
-    buyerPhoneMasked?: string;
+    buyerPhone?: string;
+    buyerEmail?: string;
     ticketTypeName: string;
     eventTitle: string;
+    paidAt?: string | null;
   };
 }
 
@@ -41,6 +44,7 @@ interface ScannerTicket {
   buyerPhoneMasked: string;
   status: string;
   usedAt: string | null;
+  usedBy?: string | null;
   ticketTypeName: string;
 }
 
@@ -56,6 +60,9 @@ export function TicketScannerPage({
   const [detail, setDetail] = useState<ScannerDetail | null>(null);
   const [tickets, setTickets] = useState<ScannerTicket[]>([]);
   const [code, setCode] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<ScannerTicket[]>([]);
+  const [searchError, setSearchError] = useState('');
   const [result, setResult] = useState<ScanResult | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -112,6 +119,28 @@ export function TicketScannerPage({
     }
   }, []);
 
+  useEffect(() => {
+    setSuggestions([]);
+    setSearchError('');
+    if (!eventId || searchQuery.trim().length < 2) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      apiFetch<{ tickets: ScannerTicket[] }>(
+        `/api/dashboard/scanner/events/${encodeURIComponent(eventId)}/tickets/search?q=${encodeURIComponent(searchQuery.trim())}`,
+      )
+        .then((response) => {
+          if (active) setSuggestions(response.tickets);
+        })
+        .catch((searchFailure: unknown) => {
+          if (active) setSearchError((searchFailure as Error).message);
+        });
+    }, 220);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [eventId, searchQuery]);
+
   useEffect(() => { void loadEvents(); }, [loadEvents]);
   useEffect(() => {
     void loadDetail(eventId);
@@ -130,9 +159,8 @@ export function TicketScannerPage({
         body: JSON.stringify({ code: value.trim(), eventId }),
       });
       setResult(scanResult);
-      if (scanResult.valid && eventId) {
-        await Promise.all([loadDetail(eventId), loadTickets(eventId)]);
-      }
+      setSearchQuery('');
+      setSuggestions([]);
       setCode('');
     } catch (scanError) {
       setError((scanError as Error).message);
@@ -141,6 +169,26 @@ export function TicketScannerPage({
       setScanLoading(false);
     }
   }, [eventId, loadDetail, loadTickets]);
+
+  const selectSuggestion = (ticket: ScannerTicket) => void performScan(ticket.code);
+
+  const validateEntry = async () => {
+    if (!result?.ticket || result.status !== 'valid' || !eventId) return;
+    setScanLoading(true);
+    setError('');
+    try {
+      const validated = await apiFetch<ScanResult>('/api/dashboard/tickets/validate', {
+        method: 'POST',
+        body: JSON.stringify({ code: result.ticket.code, eventId }),
+      });
+      setResult({ ...result, ...validated, ticket: result.ticket });
+      await Promise.all([loadDetail(eventId), loadTickets(eventId)]);
+    } catch (validationError) {
+      setError((validationError as Error).message);
+    } finally {
+      setScanLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!cameraActive) return;
@@ -290,9 +338,69 @@ export function TicketScannerPage({
               style={{ flex: '1 1 240px' }}
             />
             <button type="submit" className="btn btn-dark" disabled={!code.trim() || scanLoading}>
-              {scanLoading ? 'Vérification…' : 'Vérifier le billet'}
+              {scanLoading ? 'Recherche…' : 'Rechercher le billet'}
             </button>
           </form>
+          <div className="vl-field">
+            <label className="vl-label" htmlFor="scanner-ticket-search">Recherche par nom ou code</label>
+            <input
+              id="scanner-ticket-search"
+              className="vl-input"
+              autoComplete="off"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Saisissez au moins 2 caractères"
+            />
+            {searchError && <p role="alert" style={{ color: 'var(--danger)', marginTop: 6 }}>{searchError}</p>}
+            {suggestions.length > 0 && (
+              <div role="listbox" aria-label="Billets correspondants" className="dash-card" style={{ padding: 8, marginTop: 8, display: 'grid', gap: 4 }}>
+                {suggestions.map((ticket) => (
+                  <button
+                    key={ticket.id}
+                    type="button"
+                    role="option"
+                    aria-selected="false"
+                    className="dash-nav-btn"
+                    onClick={() => selectSuggestion(ticket)}
+                    style={{ whiteSpace: 'normal' }}
+                  >
+                    <span>{ticket.buyerName} · {ticket.ticketTypeName}</span>
+                    <span className="text-soft">{ticket.code} · {ticket.status === 'valid' ? 'Valide' : ticket.status === 'used' ? 'Déjà utilisé' : 'Annulé'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {searchQuery.trim().length >= 2 && !suggestions.length && !searchError && (
+              <p className="text-soft" style={{ marginTop: 6 }}>Aucun billet correspondant.</p>
+            )}
+          </div>
+          {result?.ticket && (
+            <div className="dash-card" role={result.status === 'valid' ? 'status' : 'alert'} style={{ padding: 20, borderColor: result.status === 'used' || result.status === 'cancelled' ? 'var(--danger)' : undefined }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <h2 style={{ fontSize: '1.1rem' }}>Fiche du billet</h2>
+                <span className={`pill-badge ${result.status === 'valid' || result.status === 'validated' ? 'pill-ok' : 'pill-danger'}`}>
+                  {result.status === 'valid' ? 'Valide — entrée non validée' : result.status === 'validated' ? 'Entrée validée' : result.status === 'used' ? 'Déjà utilisé' : 'Annulé / invalide'}
+                </span>
+              </div>
+              <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, margin: '16px 0' }}>
+                <div><dt className="text-soft">Participant</dt><dd>{result.ticket.buyerName}</dd></div>
+                <div><dt className="text-soft">Type de billet</dt><dd>{result.ticket.ticketTypeName}</dd></div>
+                <div><dt className="text-soft">Téléphone</dt><dd>{result.ticket.buyerPhone || '—'}</dd></div>
+                <div><dt className="text-soft">E-mail</dt><dd>{result.ticket.buyerEmail || '—'}</dd></div>
+                <div><dt className="text-soft">Paiement</dt><dd>{result.ticket.paidAt ? new Date(result.ticket.paidAt).toLocaleString('fr-FR') : '—'}</dd></div>
+                <div><dt className="text-soft">Code billet</dt><dd className="tabular-nums">{result.ticket.code}</dd></div>
+              </dl>
+              {result.message && <p style={{ color: result.status === 'used' || result.status === 'cancelled' ? 'var(--danger)' : 'var(--text-soft)', marginBottom: 12 }}>{result.message}</p>}
+              {result.status === 'valid' && (
+                <button type="button" className="btn btn-primary" disabled={scanLoading} onClick={() => void validateEntry()}>
+                  {scanLoading ? 'Validation en cours…' : 'Valider l’entrée'}
+                </button>
+              )}
+              {result.status === 'used' && result.usedAt && (
+                <p style={{ color: 'var(--danger)', fontWeight: 700 }}>Déjà utilisé le {new Date(result.usedAt).toLocaleString('fr-FR')}{result.usedBy ? ` par ${result.usedBy}` : ''}</p>
+              )}
+            </div>
+          )}
           <div>
             <h2 style={{ fontSize: '1rem', marginBottom: 8 }}>Liste d’entrée</h2>
             {tickets.length === 0 ? (
@@ -304,7 +412,7 @@ export function TicketScannerPage({
                   <tbody>
                     {tickets.map((ticket) => (
                       <tr key={ticket.id}>
-                        <td>{ticket.buyerName}</td>
+                        <td><button type="button" className="btn btn-ghost btn-sm" onClick={() => void performScan(ticket.code)}>{ticket.buyerName}</button></td>
                         <td>{ticket.ticketTypeName}</td>
                         <td>{ticket.buyerPhoneMasked}</td>
                         <td>{ticket.status === 'used'
@@ -316,32 +424,6 @@ export function TicketScannerPage({
                 </table>
               </div>
             )}
-          </div>
-        </div>
-      )}
-      {result && (
-        <div
-          className="vl-ticket-scan-result"
-          role="alert"
-          aria-live="assertive"
-          style={{ backgroundColor: result.valid ? '#0A8F5A' : '#C52B35' }}
-        >
-          <div className="vl-ticket-scan-result-card">
-            <div className="vl-ticket-scan-result-icon" aria-hidden="true">{result.valid ? '✓' : '×'}</div>
-            <h2>{result.valid ? 'Billet valide' : result.status === 'used' ? 'Billet déjà utilisé' : 'Billet invalide'}</h2>
-            <p>{result.message}</p>
-            {result.ticket && (
-              <dl>
-                <div><dt>Participant</dt><dd>{result.ticket.buyerName}</dd></div>
-                <div><dt>Billet</dt><dd>{result.ticket.ticketTypeName}</dd></div>
-                <div><dt>Téléphone</dt><dd>{result.ticket.buyerPhoneMasked || 'Masqué'}</dd></div>
-              </dl>
-            )}
-            {result.usedAt && <p>Premier passage : {new Date(result.usedAt).toLocaleString('fr-FR')}</p>}
-            <button type="button" className="btn btn-dark" onClick={() => setResult(null)}>Scanner le suivant</button>
-            <button type="button" className="btn btn-secondary" onClick={() => navigate('/dashboard/scanner')}>
-              Retour aux événements
-            </button>
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import type { InStatement } from '@libsql/client';
 import {
   ADMIN_PASSCODE,
+  CONTACT_PHONE,
   DEFAULT_COUNTRIES,
   PLATFORM_COMMISSION_BPS,
   SESSION_SECRET,
@@ -27,6 +28,7 @@ import {
 import { db } from './db.ts';
 import { notify, notifyAdmins, sendTransactionalEmail } from './notifications.ts';
 import { getActiveSession, revokeSession } from './session.ts';
+import { generateTicketCode } from './ticket-codes.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
 import {
   getPublicR2Url,
@@ -65,6 +67,53 @@ function maskPhone(phone: string): string {
   const digits = phone.replace(/\D/g, '');
   if (!digits) return 'Masqué';
   return `${'•'.repeat(Math.max(4, digits.length - 2))}${digits.slice(-2)}`;
+}
+
+function maskBuyerName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return parts[0] || 'Participant';
+  const lastName = parts[parts.length - 1];
+  return `${parts[0]} ${lastName[0]?.toUpperCase() || ''}.`;
+}
+
+async function createTicketWithUniqueCode(input: {
+  orderId: string;
+  eventId: string;
+  eventTitle: string;
+  ticketTypeId: string;
+  buyerName: string;
+  buyerPhone: string;
+  buyerEmail: string;
+  createdAt: string;
+}): Promise<void> {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const code = generateTicketCode(input.eventTitle);
+    const existing = await db.execute({ sql: 'SELECT id FROM tickets WHERE code = ?', args: [code] });
+    if (existing.rows[0]) continue;
+    try {
+      await db.execute({
+        sql: `INSERT INTO tickets (id, order_id, event_id, ticket_type_id, code, signature, buyer_name, buyer_phone, buyer_email, status, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?)`,
+        args: [
+          generateId('tkt'),
+          input.orderId,
+          input.eventId,
+          input.ticketTypeId,
+          code,
+          signTicketCode(code, input.eventId),
+          input.buyerName,
+          input.buyerPhone,
+          input.buyerEmail,
+          input.createdAt,
+        ],
+      });
+      return;
+    } catch (error) {
+      if (String(error).includes('UNIQUE constraint failed: tickets.code')) continue;
+      throw error;
+    }
+  }
+  throw new Error('Unable to generate a unique ticket code after 10 attempts.');
 }
 
 function hashResetIdentifier(value: string): string {
@@ -495,23 +544,15 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
         args: [qty, item.ticketTypeId],
       });
       for (let i = 0; i < qty; i++) {
-        const code = `VL-${generateId().slice(0, 4).toUpperCase()}-${generateId().slice(0, 4).toUpperCase()}`;
-        const sig = signTicketCode(code, String(order.event_id));
-        await db.execute({
-          sql: `INSERT INTO tickets (id, order_id, event_id, ticket_type_id, code, signature, buyer_name, buyer_phone, buyer_email, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?)`,
-          args: [
-            generateId('tkt'),
-            orderId,
-            order.event_id,
-            item.ticketTypeId,
-            code,
-            sig,
-            order.buyer_name || 'Invité VotesLab',
-            order.phone,
-            order.email || '',
-            nowIso,
-          ],
+        await createTicketWithUniqueCode({
+          orderId,
+          eventId: String(order.event_id),
+          eventTitle: String(event.title),
+          ticketTypeId: item.ticketTypeId,
+          buyerName: String(order.buyer_name || 'Invité VotesLab'),
+          buyerPhone: String(order.phone),
+          buyerEmail: String(order.email || ''),
+          createdAt: nowIso,
         });
       }
     }
@@ -612,14 +653,14 @@ export function createApiRouter(): express.Router {
     const legal = await getSetting('legal_texts', {
       company: `${siteName} Afrique SAS`,
       email: 'contactvoteslab@gmail.com',
-      phone: '+229 01 00 00 00 00',
+      phone: CONTACT_PHONE,
       address: 'Cotonou, Bénin',
     });
     // NEVER expose plans or commissions here
     res.json({
       siteName,
       countries: countries.filter((c) => c.active),
-      legal: { ...legal, email: 'contactvoteslab@gmail.com' },
+      legal: { ...legal, email: 'contactvoteslab@gmail.com', phone: CONTACT_PHONE },
     });
   });
 
@@ -738,8 +779,9 @@ export function createApiRouter(): express.Router {
        ORDER BY e.is_featured DESC, e.created_at DESC`
     );
 
-    const [events, totalVotesRes, totalTicketsRes, countriesRes, blogRes] = await Promise.all([
+    const [events, liveEventsRes, totalVotesRes, totalTicketsRes, countriesRes, blogRes] = await Promise.all([
       enrichPublicEvents(eventsRes.rows as unknown as Record<string, unknown>[]),
+      db.execute(`SELECT COUNT(*) AS cnt FROM events WHERE status IN ('live', 'upcoming')`),
       db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`),
       db.execute(`SELECT COUNT(*) as cnt FROM tickets`),
       db.execute(`SELECT COUNT(DISTINCT country) as cnt FROM events WHERE status IN ('live', 'upcoming', 'ended')`),
@@ -754,6 +796,7 @@ export function createApiRouter(): express.Router {
       stats: {
         totalVotes: Number(totalVotesRes.rows[0]?.cnt ?? 0),
         totalEvents: events.length,
+        liveEvents: Number(liveEventsRes.rows[0]?.cnt ?? 0),
         totalCountries: Number(countriesRes.rows[0]?.cnt ?? 0),
         totalTickets: Number(totalTicketsRes.rows[0]?.cnt ?? 0),
       },
@@ -1553,6 +1596,11 @@ export function createApiRouter(): express.Router {
 
   // ================= DIGITAL TICKETS & PUBLIC VERIFICATION =================
   router.get('/tickets/verify/:code', async (req, res) => {
+    const verificationIp = hashResetIdentifier(req.ip || req.socket.remoteAddress || 'unknown');
+    if (!checkRateLimit(`ticket-verify:${verificationIp}`, 30, 10 * 60 * 1000)) {
+      res.status(429).json({ valid: false, status: 'invalid', message: 'Trop de vérifications. Réessayez plus tard.' });
+      return;
+    }
     const rawCode = sanitizeText(req.params.code, 120);
     // Supports either plain code VL-XXXX-XXXX or full QR payload VLQR:CODE:SIGNATURE
     let code = rawCode;
@@ -1564,40 +1612,50 @@ export function createApiRouter(): express.Router {
     }
 
     const tktRes = await db.execute({
-      sql: `SELECT t.*, e.title as event_title, e.city, e.country, e.starts_at, e.cover_image, tt.name as ticket_type_name
+      sql: `SELECT t.*, e.title as event_title, e.city, e.country, e.starts_at, e.cover_image,
+                   tt.name as ticket_type_name, o.paid_at,
+                   scanner.name AS scanned_by_name
             FROM tickets t
             JOIN events e ON t.event_id = e.id
             JOIN ticket_types tt ON t.ticket_type_id = tt.id
+            LEFT JOIN orders o ON o.id = t.order_id
+            LEFT JOIN users scanner ON scanner.id = t.scanned_by
             WHERE UPPER(t.code) = UPPER(?)`,
       args: [code],
     });
     const t = tktRes.rows[0];
-    if (!t) {
-      res.json({ valid: false, status: 'invalid', message: 'Billet introuvable ou code non reconnu.' });
+    const notFound = { valid: false, status: 'invalid', message: 'Billet introuvable ou code non reconnu.' };
+    if (!t || !code) {
+      res.json(notFound);
       return;
     }
 
     const sigOk = verifyTicketSignature(String(t.code), String(t.event_id), qrSig || String(t.signature));
     if (!sigOk) {
-      res.json({ valid: false, status: 'invalid', message: 'Signature cryptographique invalide (billet falsifié).' });
+      res.json(notFound);
       return;
     }
 
+    const session = await readActiveSession(req.headers.cookie);
+    const accessRole = await getEventAccessRole(String(t.event_id), session || undefined);
+    const isAuthorized = Boolean(accessRole);
+    const status = String(t.status);
+    const usedAt = t.used_at ? String(t.used_at) : null;
     res.json({
-      valid: t.status === 'valid',
-      status: t.status,
-      usedAt: t.used_at,
+      valid: status === 'valid',
+      status,
+      usedAt,
+      usedBy: isAuthorized && t.scanned_by_name ? String(t.scanned_by_name) : null,
       ticket: {
-        code: t.code,
-        eventTitle: t.event_title,
-        city: t.city,
-        startsAt: t.starts_at,
-        ticketTypeName: t.ticket_type_name,
-        buyerInitials: String(t.buyer_name)
-          .split(' ')
-          .map((p) => p[0] || '')
-          .join('')
-          .toUpperCase(),
+        code: String(t.code),
+        eventTitle: String(t.event_title),
+        city: String(t.city),
+        startsAt: String(t.starts_at),
+        ticketTypeName: String(t.ticket_type_name),
+        buyerName: isAuthorized ? String(t.buyer_name || '') : maskBuyerName(String(t.buyer_name || '')),
+        buyerEmail: isAuthorized ? String(t.buyer_email || '') : undefined,
+        buyerPhone: isAuthorized ? String(t.buyer_phone || '') : undefined,
+        paidAt: t.paid_at ? String(t.paid_at) : null,
       },
     });
   });
@@ -1983,6 +2041,56 @@ export function createApiRouter(): express.Router {
     res.json(genericResponse);
   });
 
+  router.post('/auth/password-reset/check', async (req, res) => {
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const genericError = { error: 'Code invalide ou expiré.' };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+      res.status(400).json(genericError);
+      return;
+    }
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(`password-reset-verify:${hashResetIdentifier(ip)}`, 20, 60 * 60 * 1000)) {
+      res.status(400).json(genericError);
+      return;
+    }
+    const emailHash = hashResetIdentifier(email);
+    const transaction = await db.transaction('write');
+    try {
+      const requestResult = await transaction.execute({
+        sql: `SELECT id, user_id, code_hash, expires_at, attempts FROM password_reset_codes
+              WHERE email_hash = ? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+        args: [emailHash],
+      });
+      const request = requestResult.rows[0];
+      const notExpired = request && new Date(String(request.expires_at)).getTime() > Date.now();
+      const attempts = Number(request?.attempts || 0);
+      const valid = Boolean(
+        request?.user_id &&
+        notExpired &&
+        attempts < 5 &&
+        request.code_hash &&
+        matchesResetCode(String(request.code_hash), String(request.id), code),
+      );
+      if (!valid) {
+        if (request && notExpired && attempts < 5) {
+          await transaction.execute({
+            sql: 'UPDATE password_reset_codes SET attempts = attempts + 1 WHERE id = ? AND attempts < 5 AND used_at IS NULL',
+            args: [request.id],
+          });
+        }
+        await transaction.commit();
+        res.status(400).json(genericError);
+        return;
+      }
+      await transaction.commit();
+      res.json({ ok: true });
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+  });
+
   router.post('/auth/password-reset/verify', async (req, res) => {
     const email = sanitizeText(req.body?.email, 120).toLowerCase();
     const code = String(req.body?.code || '').trim();
@@ -1991,7 +2099,10 @@ export function createApiRouter(): express.Router {
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
       !/^\d{6}$/.test(code) ||
       newPassword.length < 8 ||
-      newPassword.length > 128
+      newPassword.length > 128 ||
+      !/[A-Za-z]/.test(newPassword) ||
+      !/\d/.test(newPassword) ||
+      !/[^A-Za-z0-9]/.test(newPassword)
     ) {
       res.status(400).json({ error: 'Code invalide ou expiré.' });
       return;
@@ -2872,7 +2983,7 @@ export function createApiRouter(): express.Router {
         sanitizeText(body.venue, 120),
         sanitizeText(body.address, 200),
         nowIso,
-        body.type === 'ticket' && body.badgeEnabled ? 1 : 0,
+        body.type === 'ticket' && body.badgeEnabled !== false ? 1 : 0,
       ],
     });
 
@@ -3767,9 +3878,28 @@ export function createApiRouter(): express.Router {
   router.post('/dashboard/events/:id/sponsors', requireAuth, async (req: AuthedRequest, res) => {
     const eventId = sanitizeText(req.params.id);
     const { name, tier, link } = req.body || {};
+    const accessRole = await getEventAccessRole(eventId, req.session);
+    if (accessRole !== 'owner' && accessRole !== 'gestionnaire') {
+      res.status(403).json({ error: 'Vous n’êtes pas autorisé à gérer les partenaires de cet événement.' });
+      return;
+    }
     if (!name) {
       res.status(400).json({ error: 'Nom du sponsor requis.' });
       return;
+    }
+    const cleanLink = sanitizeText(link, 200);
+    if (cleanLink) {
+      let parsedLink: URL;
+      try {
+        parsedLink = new URL(cleanLink);
+      } catch {
+        res.status(400).json({ error: 'Saisissez une adresse de site web valide.' });
+        return;
+      }
+      if (!['http:', 'https:'].includes(parsedLink.protocol)) {
+        res.status(400).json({ error: 'Le site web doit commencer par http:// ou https://.' });
+        return;
+      }
     }
     const cleanName = sanitizeText(name, 80);
     const logoText = cleanName
@@ -3780,12 +3910,12 @@ export function createApiRouter(): express.Router {
       .toUpperCase();
     await db.execute({
       sql: `INSERT INTO sponsors (id, event_id, name, logo_text, link, tier) VALUES (?, ?, ?, ?, ?, ?)`,
-      args: [generateId('sp'), eventId, cleanName, logoText, sanitizeText(link, 200), sanitizeText(tier, 60) || 'Partenaire'],
+      args: [generateId('sp'), eventId, cleanName, logoText, cleanLink, sanitizeText(tier, 60) || 'Partenaire'],
     });
     res.status(201).json({ ok: true });
   });
 
-  // Ticket entry QR scanner — strictly rejects double-scan and verifies HMAC signature!
+  // Ticket lookup never validates entry; validation is a separate atomic operation.
   router.post('/dashboard/tickets/scan', requireAuth, async (req: AuthedRequest, res) => {
     const rawInput = sanitizeText(req.body?.code, 160);
     const requestedEventId = sanitizeText(req.body?.eventId, 100);
@@ -3806,17 +3936,24 @@ export function createApiRouter(): express.Router {
       qrSig = parts[2] || '';
     }
 
+    if (!(await getEventAccessRole(requestedEventId, req.session))) {
+      res.status(403).json({ valid: false, status: 'forbidden', message: 'Vous n’êtes pas autorisé à consulter cette billetterie.' });
+      return;
+    }
     const tktRes = await db.execute({
-      sql: `SELECT t.*, e.organization_id, e.title as event_title, tt.name as ticket_type_name
+      sql: `SELECT t.*, e.title as event_title, tt.name as ticket_type_name, o.paid_at,
+                   scanner.name AS scanned_by_name
             FROM tickets t
             JOIN events e ON t.event_id = e.id
             JOIN ticket_types tt ON t.ticket_type_id = tt.id
+            LEFT JOIN orders o ON o.id = t.order_id
+            LEFT JOIN users scanner ON scanner.id = t.scanned_by
             WHERE UPPER(t.code) = UPPER(?)`,
       args: [code],
     });
     const t = tktRes.rows[0];
     if (!t) {
-      res.json({ valid: false, status: 'invalid', message: 'Billet inconnu ou code invalide.' });
+      res.json({ valid: false, status: 'invalid', message: 'Billet introuvable ou code non reconnu.' });
       return;
     }
     if (String(t.event_id) !== requestedEventId) {
@@ -3824,81 +3961,131 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const accessRole = await getEventAccessRole(String(t.event_id), req.session);
-    if (!accessRole) {
-      res.status(403).json({ valid: false, status: 'forbidden', message: "Ce billet appartient à un autre organisateur." });
-      return;
-    }
-
     const sigOk = verifyTicketSignature(String(t.code), String(t.event_id), qrSig || String(t.signature));
     if (!sigOk) {
-      res.json({ valid: false, status: 'invalid', message: 'Signature cryptographique invalide.' });
+      res.json({ valid: false, status: 'invalid', message: 'La signature de ce billet est invalide.' });
       return;
     }
 
-    if (t.status === 'cancelled') {
-      res.json({ valid: false, status: 'cancelled', message: 'Ce billet a été annulé ou remboursé.' });
-      return;
-    }
-
-    if (t.status === 'used') {
-      res.json({
-        valid: false,
-        status: 'used',
-        usedAt: t.used_at,
-        message: `Billet déjà scanné le ${new Date(String(t.used_at)).toLocaleString('fr-FR')}. Entrée refusée.`,
-        ticket: {
-          code: t.code,
-          buyerName: t.buyer_name,
-          buyerPhoneMasked: maskPhone(String(t.buyer_phone || '')),
-          ticketTypeName: t.ticket_type_name,
-          eventTitle: t.event_title,
-        },
-      });
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    const updateRes = await db.execute({
-      sql: `UPDATE tickets SET status = 'used', used_at = ?, scanned_by = ? WHERE id = ? AND status = 'valid'`,
-      args: [nowIso, req.session!.userId, t.id],
+    const status = String(t.status);
+    res.json({
+      valid: status === 'valid',
+      status,
+      usedAt: t.used_at ? String(t.used_at) : null,
+      usedBy: t.scanned_by_name ? String(t.scanned_by_name) : null,
+      message: status === 'used'
+        ? `Déjà utilisé le ${new Date(String(t.used_at)).toLocaleString('fr-FR')}${t.scanned_by_name ? ` par ${String(t.scanned_by_name)}` : ''}.`
+        : status === 'cancelled' ? 'Ce billet a été annulé.' : 'Billet valide. Confirmez l’entrée pour le valider.',
+      ticket: {
+        code: String(t.code),
+        buyerName: String(t.buyer_name || ''),
+        buyerPhone: String(t.buyer_phone || ''),
+        buyerEmail: String(t.buyer_email || ''),
+        ticketTypeName: String(t.ticket_type_name),
+        eventTitle: String(t.event_title),
+        paidAt: t.paid_at ? String(t.paid_at) : null,
+      },
     });
+  });
 
-    if (updateRes.rowsAffected === 0) {
-      const current = await db.execute({ sql: 'SELECT used_at FROM tickets WHERE id = ?', args: [t.id] });
+  router.get('/dashboard/scanner/events/:id/tickets/search', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const query = sanitizeText(req.query.q, 80).replace(/[%_]/g, '').trim();
+    if (!(await getEventAccessRole(eventId, req.session))) {
+      res.status(403).json({ error: 'Vous n’êtes pas autorisé à rechercher dans cette billetterie.' });
+      return;
+    }
+    if (query.length < 2) {
+      res.json({ tickets: [] });
+      return;
+    }
+    const rows = await db.execute({
+      sql: `SELECT t.id, t.code, t.buyer_name, t.buyer_phone, t.buyer_email, t.status, t.used_at,
+                   tt.name AS ticket_type_name, o.paid_at, scanner.name AS scanned_by_name
+            FROM tickets t
+            JOIN ticket_types tt ON tt.id = t.ticket_type_id
+            LEFT JOIN orders o ON o.id = t.order_id
+            LEFT JOIN users scanner ON scanner.id = t.scanned_by
+            WHERE t.event_id = ? AND (t.code LIKE ? OR t.buyer_name LIKE ?)
+            ORDER BY CASE WHEN t.status = 'valid' THEN 0 ELSE 1 END, t.created_at DESC LIMIT 10`,
+      args: [eventId, `%${query}%`, `%${query}%`],
+    });
+    res.json({
+      tickets: rows.rows.map((ticket) => ({
+        id: String(ticket.id),
+        code: String(ticket.code),
+        buyerName: String(ticket.buyer_name || ''),
+        buyerPhone: String(ticket.buyer_phone || ''),
+        buyerEmail: String(ticket.buyer_email || ''),
+        status: String(ticket.status),
+        usedAt: ticket.used_at ? String(ticket.used_at) : null,
+        usedBy: ticket.scanned_by_name ? String(ticket.scanned_by_name) : null,
+        ticketTypeName: String(ticket.ticket_type_name || ''),
+        paidAt: ticket.paid_at ? String(ticket.paid_at) : null,
+      })),
+    });
+  });
+
+  router.post('/dashboard/tickets/validate', requireAuth, async (req: AuthedRequest, res) => {
+    const rawCode = sanitizeText(req.body?.code, 160);
+    const eventId = sanitizeText(req.body?.eventId, 100);
+    const code = rawCode.startsWith('VLQR:') ? rawCode.split(':')[1] || '' : rawCode;
+    const qrSig = rawCode.startsWith('VLQR:') ? rawCode.split(':')[2] || '' : '';
+    if (!code || !eventId || !(await getEventAccessRole(eventId, req.session))) {
+      res.status(403).json({ valid: false, status: 'forbidden', message: 'Billet ou événement non autorisé.' });
+      return;
+    }
+    const ticketResult = await db.execute({
+      sql: `SELECT t.id, t.code, t.event_id, t.signature, t.status, t.used_at, t.buyer_name,
+                   t.buyer_phone, t.buyer_email, t.ticket_type_id, e.title AS event_title,
+                   tt.name AS ticket_type_name
+            FROM tickets t JOIN events e ON e.id = t.event_id
+            JOIN ticket_types tt ON tt.id = t.ticket_type_id
+            WHERE UPPER(t.code) = UPPER(?) AND t.event_id = ?`,
+      args: [code, eventId],
+    });
+    const ticket = ticketResult.rows[0];
+    if (!ticket || !verifyTicketSignature(String(ticket.code), eventId, qrSig || String(ticket.signature))) {
+      res.json({ valid: false, status: 'invalid', message: 'Billet introuvable ou code non reconnu.' });
+      return;
+    }
+    if (String(ticket.status) === 'cancelled') {
+      res.json({ valid: false, status: 'cancelled', message: 'Ce billet a été annulé.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const updated = await db.execute({
+      sql: `UPDATE tickets SET status = 'used', used_at = ?, scanned_by = ?
+            WHERE id = ? AND event_id = ? AND status = 'valid'`,
+      args: [now, req.session!.userId, ticket.id, eventId],
+    });
+    if (updated.rowsAffected !== 1) {
+      const current = await db.execute({
+        sql: `SELECT t.status, t.used_at, u.name AS scanned_by_name
+              FROM tickets t LEFT JOIN users u ON u.id = t.scanned_by WHERE t.id = ?`,
+        args: [ticket.id],
+      });
       const usedAt = current.rows[0]?.used_at ? String(current.rows[0].used_at) : null;
+      const scannerName = current.rows[0]?.scanned_by_name ? String(current.rows[0].scanned_by_name) : null;
       res.json({
         valid: false,
-        status: 'used',
+        status: String(current.rows[0]?.status || 'invalid'),
         usedAt,
+        usedBy: scannerName,
         message: usedAt
-          ? `Billet déjà scanné le ${new Date(usedAt).toLocaleString('fr-FR')}. Entrée refusée.`
-          : 'Billet déjà validé à l’instant sur un autre appareil.',
-        ticket: {
-          code: t.code,
-          buyerName: t.buyer_name,
-          buyerPhoneMasked: maskPhone(String(t.buyer_phone || '')),
-          ticketTypeName: t.ticket_type_name,
-          eventTitle: t.event_title,
-        },
+          ? `Déjà utilisé le ${new Date(usedAt).toLocaleString('fr-FR')}${scannerName ? ` par ${scannerName}` : ''}.`
+          : 'Ce billet ne peut plus être validé.',
       });
       return;
     }
-
-    await logAudit(req.session!.userId, 'SCAN_TICKET_ENTRY', String(t.code), { eventId: t.event_id });
-
+    await logAudit(req.session!.userId, 'SCAN_TICKET_ENTRY', String(ticket.code), { eventId });
+    const scanner = await db.execute({ sql: 'SELECT name FROM users WHERE id = ?', args: [req.session!.userId] });
     res.json({
       valid: true,
-      status: 'valid',
-      message: 'Billet valide — Accès autorisé.',
-      ticket: {
-        code: t.code,
-        buyerName: t.buyer_name,
-        buyerPhoneMasked: maskPhone(String(t.buyer_phone || '')),
-        ticketTypeName: t.ticket_type_name,
-        eventTitle: t.event_title,
-        usedAt: nowIso,
-      },
+      status: 'validated',
+      usedAt: now,
+      usedBy: String(scanner.rows[0]?.name || req.session!.userId),
+      message: 'Entrée validée.',
     });
   });
 

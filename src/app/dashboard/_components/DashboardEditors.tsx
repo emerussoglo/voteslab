@@ -602,7 +602,7 @@ export const TicketEventFormPage: React.FC<{
   const [currency, setCurrency] = useState(
     initial?.currency || config.countries.find((c) => c.code === (initial?.country || defaultCountry))?.currency || 'XOF'
   );
-  const [badgeEnabled, setBadgeEnabled] = useState(Boolean(initial?.badgeEnabled));
+  const [badgeEnabled, setBadgeEnabled] = useState(initial?.badgeEnabled ?? true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});

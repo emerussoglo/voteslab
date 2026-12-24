@@ -32,14 +32,18 @@ export const AuthPage: React.FC<{
   const [phone, setPhone] = useState('');
   const [scannerInvite, setScannerInvite] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [resetStep, setResetStep] = useState<'none' | 'request' | 'verify'>('none');
+  const [resetStep, setResetStep] = useState<'none' | 'request' | 'verify' | 'password' | 'success'>('none');
   const [resetCode, setResetCode] = useState('');
   const [resetPassword, setResetPassword] = useState('');
   const [confirmResetPassword, setConfirmResetPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showResetConfirmation, setShowResetConfirmation] = useState(false);
+  const [resetCooldown, setResetCooldown] = useState(0);
   const [resetNotice, setResetNotice] = useState('');
   const [registrationStep, setRegistrationStep] = useState<1 | 2>(1);
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
   const countryWrapRef = useRef<HTMLDivElement>(null);
+  const resetCodeRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   const [loading, setLoading] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -65,6 +69,22 @@ export const AuthPage: React.FC<{
       setCurrency(matched.currency);
     }
   }, [config.countries, country]);
+
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResetCooldown((remaining) => Math.max(0, remaining - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resetCooldown]);
+
+  useEffect(() => {
+    if (resetStep !== 'success') return;
+    const timer = window.setTimeout(() => {
+      setResetStep('none');
+      setResetNotice('');
+      navigate('/connexion');
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [resetStep, navigate]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -211,7 +231,25 @@ export const AuthPage: React.FC<{
           body: JSON.stringify({ email }),
         });
         setResetStep('verify');
+        setResetCooldown(60);
         setResetNotice('Si un compte correspond à cette adresse, un code a été envoyé. Il est valable 10 minutes.');
+        return;
+      }
+      if (resetStep === 'verify') {
+        if (!/^\d{6}$/.test(resetCode)) {
+          setError('Saisissez les 6 chiffres du code reçu.');
+          return;
+        }
+        await apiFetch('/api/auth/password-reset/check', {
+          method: 'POST',
+          body: JSON.stringify({ email, code: resetCode }),
+        });
+        setResetStep('password');
+        setResetNotice('');
+        return;
+      }
+      if (resetPassword.length < 8 || !/[A-Za-z]/.test(resetPassword) || !/\d/.test(resetPassword) || !/[^A-Za-z0-9]/.test(resetPassword)) {
+        setError('Utilisez au moins 8 caractères avec lettres, chiffres et un caractère spécial.');
         return;
       }
       if (resetPassword !== confirmResetPassword) {
@@ -222,11 +260,8 @@ export const AuthPage: React.FC<{
         method: 'POST',
         body: JSON.stringify({ email, code: resetCode, newPassword: resetPassword }),
       });
-      setResetStep('none');
-      setResetCode('');
-      setResetPassword('');
-      setConfirmResetPassword('');
-      setResetNotice('Votre mot de passe a été modifié. Vous pouvez vous connecter.');
+      setResetStep('success');
+      setResetNotice('Votre mot de passe a été modifié. Redirection vers la connexion…');
     } catch (resetError) {
       setError((resetError as Error).message);
     } finally {
@@ -277,7 +312,11 @@ export const AuthPage: React.FC<{
             {resetStep === 'request'
               ? 'Saisissez votre adresse e-mail pour recevoir un code à 6 chiffres.'
               : resetStep === 'verify'
-                ? 'Saisissez le code reçu et choisissez un nouveau mot de passe.'
+                ? 'Saisissez le code reçu pour continuer.'
+                : resetStep === 'password'
+                  ? 'Choisissez un nouveau mot de passe sécurisé.'
+                  : resetStep === 'success'
+                    ? 'Votre mot de passe est à jour.'
                 : mode === 'bootstrap'
               ? 'Activez le compte super administrateur de la plateforme.'
               : mode === 'register'
@@ -330,6 +369,28 @@ export const AuthPage: React.FC<{
         )}
 
         {resetStep !== 'none' ? (
+          <>
+          <div aria-label="Étapes de réinitialisation" style={{ display: 'flex', justifyContent: 'space-between', gap: 6, marginBottom: 18 }}>
+            {['E-mail', 'Code', 'Mot de passe', 'Terminé'].map((label, index) => {
+              const activeStep = resetStep === 'request' ? 0 : resetStep === 'verify' ? 1 : resetStep === 'password' ? 2 : 3;
+              return (
+                <div key={label} style={{ flex: 1, textAlign: 'center', fontSize: '0.7rem', color: index <= activeStep ? 'var(--accent)' : 'var(--text-soft)', fontWeight: index === activeStep ? 800 : 600 }}>
+                  <span style={{ display: 'block', height: 4, marginBottom: 6, borderRadius: 99, background: index <= activeStep ? 'var(--accent)' : 'var(--line)' }} />
+                  {label}
+                </div>
+              );
+            })}
+          </div>
+          {resetStep === 'success' ? (
+            <div role="status" className="vl-card" style={{ padding: 24, textAlign: 'center' }}>
+              <p>{resetNotice}</p>
+              <PegtopLoader label="Redirection vers la connexion…" scale={0.28} />
+            </div>
+          ) : loading && resetStep === 'verify' ? (
+            <div style={{ minHeight: 200, display: 'grid', placeItems: 'center' }}>
+              <PegtopLoader label="Vérification du code…" />
+            </div>
+          ) : (
           <form noValidate onSubmit={handlePasswordReset} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="vl-field">
               <label className="vl-label" htmlFor="vl-reset-email">Courriel</label>
@@ -344,67 +405,141 @@ export const AuthPage: React.FC<{
               />
             </div>
             {resetStep === 'verify' && (
+              <div className="vl-field">
+                <span className="vl-label">Code à 6 chiffres</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 8 }}>
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <input
+                      key={index}
+                      ref={(element) => { resetCodeRefs.current[index] = element; }}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                      aria-label={`Chiffre ${index + 1} du code`}
+                      maxLength={1}
+                      className="vl-input"
+                      style={{ textAlign: 'center', fontSize: '1.2rem', fontWeight: 800, padding: '12px 4px' }}
+                      value={resetCode[index] || ''}
+                      onChange={(event) => {
+                        const digits = event.target.value.replace(/\D/g, '');
+                        if (!digits) {
+                          setResetCode((current) => `${current.slice(0, index)}${current.slice(index + 1)}`);
+                          return;
+                        }
+                        const inserted = digits.slice(-6);
+                        if (inserted.length > 1) {
+                          setResetCode(inserted);
+                          resetCodeRefs.current[Math.min(inserted.length, 5)]?.focus();
+                          return;
+                        }
+                        setResetCode((current) => `${current.slice(0, index)}${digits}${current.slice(index + 1)}`.slice(0, 6));
+                        if (index < 5) resetCodeRefs.current[index + 1]?.focus();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Backspace' && !resetCode[index] && index > 0) resetCodeRefs.current[index - 1]?.focus();
+                      }}
+                      onPaste={(event) => {
+                        const pasted = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+                        if (!pasted) return;
+                        event.preventDefault();
+                        setResetCode(pasted);
+                        resetCodeRefs.current[Math.min(pasted.length, 5)]?.focus();
+                      }}
+                    />
+                  ))}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, gap: 8 }}>
+                  <span className="text-soft" style={{ fontSize: '0.8rem' }}>
+                    {resetCooldown ? `Vous pourrez renvoyer le code dans ${resetCooldown} s` : 'Vous n’avez pas reçu le code ?'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={resetCooldown > 0 || loading}
+                    onClick={async () => {
+                      setError('');
+                      setLoading(true);
+                      try {
+                        await apiFetch('/api/auth/password-reset/request', { method: 'POST', body: JSON.stringify({ email }) });
+                        setResetCode('');
+                        setResetCooldown(60);
+                        setResetNotice('Si un compte correspond à cette adresse, un code a été envoyé.');
+                      } catch (resendError) {
+                        setError((resendError as Error).message);
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                  >
+                    Renvoyer
+                  </button>
+                </div>
+              </div>
+            )}
+            {resetStep === 'password' && (
               <>
                 <div className="vl-field">
-                  <label className="vl-label" htmlFor="vl-reset-code">Code à 6 chiffres</label>
-                  <input
-                    id="vl-reset-code"
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    className="vl-input"
-                    value={resetCode}
-                    onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                  />
-                </div>
-                <div className="vl-field">
                   <label className="vl-label" htmlFor="vl-reset-password">Nouveau mot de passe</label>
-                  <input
-                    id="vl-reset-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    maxLength={128}
-                    autoComplete="new-password"
-                    className="vl-input"
-                    value={resetPassword}
-                    onChange={(event) => setResetPassword(event.target.value)}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      id="vl-reset-password"
+                      type={showResetPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      className="vl-input"
+                      value={resetPassword}
+                      onChange={(event) => setResetPassword(event.target.value)}
+                    />
+                    <button type="button" className="vl-password-toggle" aria-label={showResetPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'} onClick={() => setShowResetPassword((shown) => !shown)}>
+                      <Icon name={showResetPassword ? 'eyeOff' : 'eye'} size={18} />
+                    </button>
+                  </div>
                 </div>
                 <div className="vl-field">
                   <label className="vl-label" htmlFor="vl-reset-confirm">Confirmer le nouveau mot de passe</label>
-                  <input
-                    id="vl-reset-confirm"
-                    type="password"
-                    required
-                    minLength={8}
-                    maxLength={128}
-                    autoComplete="new-password"
-                    className="vl-input"
-                    value={confirmResetPassword}
-                    onChange={(event) => setConfirmResetPassword(event.target.value)}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      id="vl-reset-confirm"
+                      type={showResetConfirmation ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      className="vl-input"
+                      value={confirmResetPassword}
+                      onChange={(event) => setConfirmResetPassword(event.target.value)}
+                    />
+                    <button type="button" className="vl-password-toggle" aria-label={showResetConfirmation ? 'Masquer la confirmation' : 'Afficher la confirmation'} onClick={() => setShowResetConfirmation((shown) => !shown)}>
+                      <Icon name={showResetConfirmation ? 'eyeOff' : 'eye'} size={18} />
+                    </button>
+                  </div>
                 </div>
               </>
             )}
+            {resetStep === 'password' && (
+              <p className="text-soft" style={{ fontSize: '0.8rem' }}>
+                Choisissez au moins 8 caractères avec des lettres, des chiffres et un caractère spécial.
+              </p>
+            )}
             <button type="submit" className="btn btn-dark" style={{ marginTop: 8, width: '100%' }} disabled={loading}>
-              {loading ? 'Traitement…' : resetStep === 'request' ? 'Envoyer le code' : 'Modifier le mot de passe'}
+              {loading ? 'Traitement…' : resetStep === 'request' ? 'Envoyer le code' : resetStep === 'verify' ? 'Vérifier le code' : 'Modifier le mot de passe'}
             </button>
             <button
               type="button"
               className="btn btn-secondary"
               onClick={() => {
-                setResetStep('none');
+                setResetStep(resetStep === 'password' ? 'verify' : resetStep === 'verify' ? 'request' : 'none');
                 setResetNotice('');
                 setError('');
               }}
             >
-              Retour à la connexion
+              {resetStep === 'password' ? 'Retour au code' : resetStep === 'verify' ? 'Retour à l’e-mail' : 'Retour à la connexion'}
             </button>
           </form>
+          )}
+          </>
         ) : (
         <form noValidate onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {mode === 'register' && (

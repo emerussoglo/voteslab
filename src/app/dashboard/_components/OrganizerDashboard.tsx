@@ -292,6 +292,7 @@ export const OrganizerDashboard: React.FC<{
   scannerMode = false,
   initialScannerEventId,
 }) => {
+  const scannerOnly = scannerMode && userRole === 'user';
   const dashboardUser = useDashboardUser();
   const dashboardUserName = dashboardUser.name;
   const dashboardUserCountry = dashboardUser.country || 'BJ';
@@ -687,18 +688,13 @@ export const OrganizerDashboard: React.FC<{
     downloadPdfReport({
       filename: `releve-financier-voteslab-${new Date().toISOString().slice(0, 10)}.pdf`,
       title: 'Relevé financier — Ventes et paiements',
-      columns: ['Référence', 'Événement', 'Service', 'Client', 'Téléphone', 'Montant', 'Devise', 'Réseau', 'Statut', 'Date'],
+      columns: ['Date', 'Événement', 'Référence', 'Acheteur', 'Montant brut'],
       rows: filteredSales.map((order) => [
-        order.aggregator_ref || order.id,
-        order.event_title,
-        order.type === 'ticket' ? 'Billetterie' : 'Votes',
-        order.buyer_name,
-        order.phone,
-        order.amount,
-        order.currency,
-        networkLabel(order.payment_method),
-        statusLabel(order.status),
         formatDateShort(order.created_at),
+        order.event_title,
+        order.aggregator_ref || order.id,
+        order.buyer_name,
+        `${formatMoney(order.amount, order.currency)} · ${order.type === 'ticket' ? 'Billets' : 'Votes'}`,
       ]),
       summary: [
         { label: 'Montant encaissé', value: formatMoney(gross, 'XOF') },
@@ -934,7 +930,7 @@ export const OrganizerDashboard: React.FC<{
         </a>
 
         <nav className="dash-nav-list" aria-label="Services principaux">
-          {!scannerMode && primaryNav.map((item) => (
+          {!scannerOnly && primaryNav.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -959,7 +955,7 @@ export const OrganizerDashboard: React.FC<{
           </button>
         </nav>
 
-        {!scannerMode && <>
+        {!scannerOnly && <>
         <div className="dash-nav-group-label">Argent</div>
         <nav className="dash-nav-list" aria-label="Finances">
           {financeNav.map((item) => (
@@ -1012,7 +1008,7 @@ export const OrganizerDashboard: React.FC<{
         </>}
       </div>
 
-      {!scannerMode && overview.teamEvents.length > 0 && (
+      {!scannerOnly && overview.teamEvents.length > 0 && (
         <section className="dash-card" style={{ marginTop: 16 }}>
           <h3>Événements d’équipe</h3>
           <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
@@ -1044,7 +1040,7 @@ export const OrganizerDashboard: React.FC<{
       )}
 
       <div className="dash-sidebar-footer">
-        {!scannerMode && <button type="button" className="dash-sidebar-user" onClick={() => switchTab('security')}>
+        {!scannerOnly && <button type="button" className="dash-sidebar-user" onClick={() => switchTab('security')}>
           <span className="dash-sidebar-avatar">
             <span>{userInitials}</span>
           </span>
@@ -1149,7 +1145,7 @@ export const OrganizerDashboard: React.FC<{
           </div>
 
           <div className="dash-header-right">
-            {!scannerMode && <>
+            {!scannerOnly && <>
             {/* Notifications Bell */}
             <div className="dash-popover-wrap" ref={notifWrapRef}>
               <button
@@ -3141,7 +3137,7 @@ export const OrganizerDashboard: React.FC<{
 
       {/* Responsive Mobile Bottom Bar */}
       <nav className="dash-mobile-bar no-print" aria-label="Navigation mobile">
-        {(scannerMode ? [
+        {(scannerOnly ? [
           { id: 'scanner' as const, label: 'Scanner', icon: 'camera' as const },
         ] : [
           { id: 'home' as const, label: 'Accueil', icon: 'home' as const },

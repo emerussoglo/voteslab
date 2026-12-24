@@ -105,6 +105,7 @@ export interface HomeData {
   stats: {
     totalVotes: number;
     totalEvents: number;
+    liveEvents?: number;
     totalCountries: number;
     totalTickets: number;
   };
@@ -259,7 +260,7 @@ export const HomePage: React.FC<{
       .finally(() => setIsLoading(false));
   }, [loadAttempt]);
 
-  const liveEventsCount = data?.events.filter((e) => e.status === 'live').length || 0;
+  const liveEventsCount = data?.stats.liveEvents ?? data?.events.filter((e) => e.status === 'live').length ?? 0;
 
   const filteredEvents = (data?.events || []).filter((ev) => {
     if (filterType === 'vote' && ev.type === 'ticket') return false;

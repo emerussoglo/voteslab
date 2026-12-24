@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { apiFetch, DEFAULT_SITE_NAME } from '@/lib/api';
 import type { AppConfig } from '@/components/PublicLayout';
+import { CONTACT_PHONE } from '../../lib/constants';
 
 const INITIAL_CONFIG: AppConfig = {
   siteName: DEFAULT_SITE_NAME,
@@ -11,7 +12,7 @@ const INITIAL_CONFIG: AppConfig = {
   legal: {
     company: `${DEFAULT_SITE_NAME} Afrique SAS`,
     email: 'contactvoteslab@gmail.com',
-    phone: '+229 01 00 00 00 00',
+    phone: CONTACT_PHONE,
     address: 'Cotonou, Bénin',
   },
 };

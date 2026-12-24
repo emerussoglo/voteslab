@@ -3,6 +3,7 @@ import { apiFetch, withMinDelay } from '../lib/api';
 import { PegtopLoader } from '../components/PegtopLoader';
 import { RotatingGlobe } from '../components/RotatingGlobe';
 import type { AppConfig } from '../components/PublicLayout';
+import { CONTACT_PHONE } from '../../lib/constants';
 
 export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) => void }> = ({
   config,
@@ -162,6 +163,9 @@ export const ContactPage: React.FC<{ config: AppConfig }> = ({ config }) => {
         <h1 style={{ fontSize: 'clamp(2rem, 4vw, 3rem)', marginBottom: 10 }}>Support &amp; contact</h1>
         <p className="text-soft" style={{ marginBottom: 28 }}>
           Une question sur un vote, un billet ou l’organisation d’une cérémonie ? Notre équipe vous répond sous 24h.
+        </p>
+        <p className="text-soft" style={{ marginBottom: 20 }}>
+          Téléphone : <a href={`tel:${CONTACT_PHONE.replace(/\s+/g, '')}`}>{CONTACT_PHONE}</a>
         </p>
 
         {sent ? (

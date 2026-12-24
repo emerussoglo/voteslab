@@ -134,7 +134,7 @@ interface ManageEventPayload {
     created_at?: string;
   }[];
   promos: { id: string; code: string; discount_pct: number; max_uses: number; used_count: number }[];
-  sponsors: { id: string; name: string; tier: string }[];
+  sponsors: { id: string; name: string; tier: string; link?: string | null; logo_text?: string }[];
   visits: { visitor_hash: string; source: string; country: string; device: string; created_at: string }[];
 }
 
@@ -200,6 +200,7 @@ export const EventManagerPanel: React.FC<{
   const [promoCode, setPromoCode] = useState('');
   const [promoPct, setPromoPct] = useState(15);
   const [sponsorName, setSponsorName] = useState('');
+  const [sponsorLink, setSponsorLink] = useState('');
   const [sponsorTier, setSponsorTier] = useState('Partenaire Officiel');
 
   // Feedback banners
@@ -735,6 +736,43 @@ export const EventManagerPanel: React.FC<{
               )}
             </div>
 
+            <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h3>Partenaires de l’événement</h3>
+              <form
+                onSubmit={async (eventSubmit) => {
+                  eventSubmit.preventDefault();
+                  setActionErr('');
+                  try {
+                    await apiFetch(`/api/dashboard/events/${event.id}/sponsors`, {
+                      method: 'POST',
+                      body: JSON.stringify({ name: sponsorName, link: sponsorLink, tier: sponsorTier }),
+                    });
+                    setSponsorName('');
+                    setSponsorLink('');
+                    showToast('Partenaire ajouté.');
+                    load();
+                  } catch (sponsorError) {
+                    setActionErr((sponsorError as Error).message);
+                  }
+                }}
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}
+              >
+                <input className="vl-input" required maxLength={80} placeholder="Nom du partenaire" value={sponsorName} onChange={(eventInput) => setSponsorName(eventInput.target.value)} />
+                <input className="vl-input" maxLength={200} type="url" placeholder="Site web (facultatif)" value={sponsorLink} onChange={(eventInput) => setSponsorLink(eventInput.target.value)} />
+                <input className="vl-input" maxLength={60} placeholder="Type de partenariat" value={sponsorTier} onChange={(eventInput) => setSponsorTier(eventInput.target.value)} />
+                <button type="submit" className="btn btn-dark btn-sm">Ajouter le partenaire</button>
+              </form>
+              {sponsors.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  {sponsors.map((sponsor) => (
+                    <div key={sponsor.id} className="pill-badge pill-neutral">
+                      {sponsor.name}{sponsor.link ? ` · ${sponsor.link}` : ''}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Codes Promo Card */}
             <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <h3>Codes promo billetterie</h3>
@@ -928,8 +966,8 @@ export const EventManagerPanel: React.FC<{
                     exportPdf(
                       `paiements-${event.slug}.pdf`,
                       `Relevé financier — ${event.title}`,
-                      ['Référence', 'Client', 'Téléphone', 'Montant', 'Réseau', 'Statut', 'Date'],
-                      orders.map((o) => [o.aggregator_ref || o.id, o.buyer_name, o.phone, formatMoney(o.amount, o.currency), methodLabel(o.payment_method), statusLabel(o.status), formatDateShort(o.created_at)]),
+                      ['Date', 'Référence', 'Client', 'Montant'],
+                      orders.map((o) => [formatDateShort(o.created_at), o.aggregator_ref || o.id, o.buyer_name, formatMoney(o.amount, o.currency)]),
                       [
                         { label: 'Montant encaissé', value: formatMoney(grossRevenue, event.currency) },
                         { label: `Commission VotesLab (${commissionRates.ticket} %)`, value: formatMoney(commissionAmount, event.currency) },
@@ -1463,8 +1501,8 @@ export const EventManagerPanel: React.FC<{
               exportPdf(
                 `votes-${event.slug}.pdf`,
                 `Historique des votes — ${event.title}`,
-                ['ID', 'Candidat', 'Votes', 'Source', 'Pays', 'Date', 'Statut'],
-                filteredVotes.map((v) => [v.id, v.candidate_name, v.quantity, v.source, v.country, formatDateShort(v.created_at), v.cancelled ? 'Annulé' : 'Valide']),
+                ['Candidat', 'Votes', 'Source', 'Date', 'Statut'],
+                filteredVotes.map((v) => [v.candidate_name, v.quantity, v.source, formatDateShort(v.created_at), v.cancelled ? 'Annulé' : 'Valide']),
                 [
                   { label: 'Votes valides', value: formatNumber(candidates.reduce((sum, candidate) => sum + Number(candidate.votes_sum || 0), 0)) },
                   { label: 'Montant encaissé', value: formatMoney(grossRevenue, event.currency) },
@@ -1582,8 +1620,8 @@ export const EventManagerPanel: React.FC<{
               exportPdf(
                 `paiements-votes-${event.slug}.pdf`,
                 `Relevé financier des votes — ${event.title}`,
-                ['Référence', 'Client', 'Téléphone', 'Montant', 'Réseau', 'Statut', 'Date'],
-                orders.map((o) => [o.aggregator_ref || o.id, o.buyer_name, o.phone, formatMoney(o.amount, o.currency), methodLabel(o.payment_method), statusLabel(o.status), formatDateShort(o.created_at)]),
+                ['Date', 'Référence', 'Client', 'Montant'],
+                orders.map((o) => [formatDateShort(o.created_at), o.aggregator_ref || o.id, o.buyer_name, formatMoney(o.amount, o.currency)]),
                 [
                   { label: 'Montant encaissé', value: formatMoney(grossRevenue, event.currency) },
                   { label: `Commission VotesLab (${commissionRates.vote} %)`, value: formatMoney(commissionAmount, event.currency) },

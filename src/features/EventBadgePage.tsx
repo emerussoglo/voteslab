@@ -18,6 +18,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   const [error, setError] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [photoLoaded, setPhotoLoaded] = useState(false);
+  const [attendeeName, setAttendeeName] = useState('');
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [exporting, setExporting] = useState(false);
@@ -162,6 +163,9 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
       context.font = '500 26px Arial, sans-serif';
       context.fillText([event.venue || event.address, event.city, event.country].filter(Boolean).join(' · '), 540, 1120, 980);
       context.fillStyle = '#25204d';
+      context.font = '700 34px Arial, sans-serif';
+      context.fillText(attendeeName.trim().slice(0, 42), 540, 1180, 980);
+      context.fillStyle = '#25204d';
       context.font = '900 66px Arial, sans-serif';
       context.fillText('J’Y SERAI !', 540, 1240);
       context.fillStyle = '#77748b';
@@ -208,7 +212,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   }
 
   const { event } = data;
-  const location = [event.venue || event.address, event.city].filter(Boolean).join(' · ');
+  const location = [event.venue || event.address, event.city, event.country].filter(Boolean).join(' · ');
 
   return (
     <section className="section section-mist" style={{ minHeight: '80vh' }}>
@@ -226,6 +230,17 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 28, alignItems: 'start' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="vl-card" style={{ padding: 20 }}>
+                <label className="vl-label" htmlFor="badge-name">Votre nom</label>
+                <input
+                  id="badge-name"
+                  type="text"
+                  maxLength={80}
+                  className="vl-input"
+                  style={{ marginTop: 8, marginBottom: 14 }}
+                  value={attendeeName}
+                  onChange={(eventChange) => setAttendeeName(eventChange.target.value)}
+                  placeholder="Nom à afficher sur le badge"
+                />
                 <label className="vl-label" htmlFor="badge-photo">Votre photo</label>
                 <input
                   id="badge-photo"
@@ -256,7 +271,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                 </div>
               )}
               {exportError && <p role="alert" style={{ color: 'var(--danger)' }}>{exportError}</p>}
-              <button type="button" className="btn btn-primary" disabled={!photoLoaded || exporting} onClick={downloadBadge}>
+              <button type="button" className="btn btn-primary" disabled={!photoLoaded || !attendeeName.trim() || exporting} onClick={downloadBadge}>
                 {exporting ? 'Création du badge…' : 'Télécharger mon badge PNG'}
               </button>
             </div>
@@ -327,11 +342,12 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                   <span className="text-soft" style={{ display: 'grid', placeItems: 'center', height: '100%', fontSize: '0.8rem' }}>Votre photo ici</span>
                 )}
               </div>
-              <div style={{ position: 'absolute', top: '81%', left: 10, right: 10, color: '#5b45d6', fontWeight: 800 }}>
+              <div style={{ position: 'absolute', top: '78%', left: 10, right: 10, color: '#5b45d6', fontWeight: 800 }}>
                 {formatDateShort(event.starts_at)}
                 <div style={{ color: '#5b5a70', fontWeight: 500, fontSize: '0.8rem', marginTop: 4 }}>{location}</div>
+                <div style={{ color: '#25204d', fontWeight: 700, marginTop: 8 }}>{attendeeName || 'Votre nom'}</div>
               </div>
-              <div style={{ position: 'absolute', bottom: '5%', left: 0, right: 0, color: '#25204d', fontWeight: 900, fontSize: '1.8rem' }}>J’Y SERAI !</div>
+              <div style={{ position: 'absolute', bottom: '3%', left: 0, right: 0, color: '#25204d', fontWeight: 900, fontSize: '1.55rem' }}>J’Y SERAI !</div>
             </div>
           </div>
         </div>

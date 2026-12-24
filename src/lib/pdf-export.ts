@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { CONTACT_PHONE } from '../../lib/constants';
 
 export interface PdfReport {
   filename: string;
@@ -8,116 +9,137 @@ export interface PdfReport {
   summary?: { label: string; value: string }[];
 }
 
-export function downloadPdfReport(report: PdfReport): void {
-  const doc = new jsPDF({
-    orientation: report.columns.length > 6 ? 'landscape' : 'portrait',
-    unit: 'pt',
-    format: 'a4',
-  });
+const ACCENT = [112, 87, 151] as const;
+const INK = [39, 40, 49] as const;
+const MUTED = [105, 108, 119] as const;
+const BORDER = [224, 225, 231] as const;
+const PAPER = [248, 248, 250] as const;
+
+export function createPdfReport(report: PdfReport): jsPDF {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 36;
-  const tableWidth = pageWidth - margin * 2;
+  const margin = 54;
+  const contentWidth = pageWidth - margin * 2;
   const exportDate = new Date().toLocaleString('fr-FR');
+  const columns = report.columns.length ? report.columns : ['Détail'];
+  let cursorY = 0;
 
   const drawHeader = () => {
-    doc.setFillColor(17, 19, 26);
-    doc.rect(0, 0, pageWidth, 104, 'F');
-    doc.setFillColor(113, 69, 232);
-    doc.roundedRect(margin, 22, 38, 38, 10, 10, 'F');
+    doc.setFillColor(...ACCENT);
+    doc.circle(margin + 10, 47, 10, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
-    doc.text('VL', margin + 19, 46, { align: 'center' });
-    doc.setFontSize(18);
-    doc.text('VotesLab', margin + 49, 47);
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    doc.text(exportDate, pageWidth - margin, 45, { align: 'right' });
+    doc.setFontSize(11);
+    doc.text('V', margin + 10, 51, { align: 'center' });
+    doc.setTextColor(...ACCENT);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
-    doc.text(doc.splitTextToSize(report.title, tableWidth), margin, 84);
+    doc.text('VotesLab', margin + 27, 52);
+    doc.setDrawColor(...BORDER);
+    doc.setLineWidth(0.8);
+    doc.line(margin, 66, pageWidth - margin, 66);
+    doc.setTextColor(...INK);
+    doc.setFontSize(15);
+    doc.text(doc.splitTextToSize(report.title, contentWidth), margin, 94);
+    doc.setTextColor(...MUTED);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(exportDate, pageWidth - margin, 94, { align: 'right' });
+    cursorY = 120;
   };
 
-  const drawFooter = (page: number, pageCount: number) => {
-    doc.setDrawColor(225, 227, 233);
-    doc.line(margin, pageHeight - 30, pageWidth - margin, pageHeight - 30);
-    doc.setTextColor(105, 111, 124);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(`VotesLab · Exporté le ${exportDate}`, margin, pageHeight - 16);
-    doc.text(`${page} / ${pageCount}`, pageWidth - margin, pageHeight - 16, { align: 'right' });
+  const drawTableHeader = () => {
+    const columnWidth = contentWidth / columns.length;
+    doc.setFillColor(...PAPER);
+    doc.rect(margin, cursorY, contentWidth, 25, 'F');
+    doc.setDrawColor(...BORDER);
+    doc.line(margin, cursorY, pageWidth - margin, cursorY);
+    doc.line(margin, cursorY + 25, pageWidth - margin, cursorY + 25);
+    doc.setTextColor(...ACCENT);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    columns.forEach((column, index) => {
+      doc.text(doc.splitTextToSize(column, Math.max(28, columnWidth - 12)), margin + index * columnWidth + 6, cursorY + 16);
+    });
+    cursorY += 25;
+  };
+
+  const newPage = () => {
+    doc.addPage('a4', 'portrait');
+    drawHeader();
+    drawTableHeader();
   };
 
   drawHeader();
-  let cursorY = 124;
-  if (report.summary?.length) {
-    const gap = 8;
-    const cardWidth = (tableWidth - gap * (report.summary.length - 1)) / report.summary.length;
-    for (const [index, item] of report.summary.entries()) {
-      const x = margin + index * (cardWidth + gap);
-      doc.setFillColor(247, 246, 251);
-      doc.roundedRect(x, cursorY, cardWidth, 42, 7, 7, 'F');
-      doc.setTextColor(105, 111, 124);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.text(doc.splitTextToSize(item.label, cardWidth - 14), x + 7, cursorY + 13);
-      doc.setTextColor(23, 25, 35);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.text(doc.splitTextToSize(item.value, cardWidth - 14), x + 7, cursorY + 31);
-    }
-    cursorY += 56;
-  }
-
-  const columnWidth = tableWidth / report.columns.length;
-  const drawTableHeader = () => {
-    doc.setFillColor(113, 69, 232);
-    doc.rect(margin, cursorY, tableWidth, 26, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    report.columns.forEach((column, index) => {
-      doc.text(doc.splitTextToSize(column, columnWidth - 10), margin + index * columnWidth + 5, cursorY + 16);
-    });
-    cursorY += 26;
-  };
   drawTableHeader();
-
   const rows = report.rows.length ? report.rows : [['Aucune donnée']];
   rows.forEach((row, rowIndex) => {
-    const cellLines = report.columns.map((_, columnIndex) =>
-      doc.splitTextToSize(String(row[columnIndex] ?? ''), Math.max(24, columnWidth - 12)),
+    const columnWidth = contentWidth / columns.length;
+    const cells = columns.map((_, index) =>
+      doc.splitTextToSize(String(row[index] ?? ''), Math.max(28, columnWidth - 12)),
     );
-    const lineCount = Math.max(1, ...cellLines.map((lines) => lines.length));
-    const rowHeight = Math.max(24, lineCount * 10 + 10);
-    if (cursorY + rowHeight > pageHeight - 42) {
-      doc.addPage();
-      drawHeader();
-      cursorY = 124;
-      drawTableHeader();
+    const lineCount = Math.max(1, ...cells.map((cell) => cell.length));
+    const rowHeight = Math.max(25, lineCount * 10 + 12);
+    if (cursorY + rowHeight > pageHeight - 92) newPage();
+    if (rowIndex % 2 === 1) {
+      doc.setFillColor(252, 252, 253);
+      doc.rect(margin, cursorY, contentWidth, rowHeight, 'F');
     }
-    if (rowIndex % 2 === 0) {
-      doc.setFillColor(248, 249, 251);
-      doc.rect(margin, cursorY, tableWidth, rowHeight, 'F');
-    }
-    doc.setTextColor(35, 39, 49);
+    doc.setTextColor(...INK);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    cellLines.forEach((lines, columnIndex) => {
-      doc.text(lines, margin + columnIndex * columnWidth + 5, cursorY + 14);
+    cells.forEach((lines, index) => {
+      doc.text(lines, margin + index * columnWidth + 6, cursorY + 14);
     });
-    doc.setDrawColor(232, 234, 239);
+    doc.setDrawColor(...BORDER);
+    doc.setLineWidth(0.4);
     doc.line(margin, cursorY + rowHeight, pageWidth - margin, cursorY + rowHeight);
     cursorY += rowHeight;
   });
 
+  if (report.summary?.length) {
+    const summaryHeight = report.summary.length * 22 + 34;
+    if (cursorY + summaryHeight > pageHeight - 88) {
+      doc.addPage('a4', 'portrait');
+      drawHeader();
+    }
+    cursorY += 20;
+    doc.setTextColor(...ACCENT);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text('Totaux', margin, cursorY);
+    cursorY += 14;
+    report.summary.forEach((item) => {
+      doc.setTextColor(...MUTED);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.text(doc.splitTextToSize(item.label, contentWidth * 0.62), margin, cursorY + 10);
+      doc.setTextColor(...INK);
+      doc.setFont('helvetica', 'bold');
+      doc.text(doc.splitTextToSize(item.value, contentWidth * 0.34), pageWidth - margin, cursorY + 10, { align: 'right' });
+      doc.setDrawColor(...BORDER);
+      doc.line(margin, cursorY + 16, pageWidth - margin, cursorY + 16);
+      cursorY += 22;
+    });
+  }
+
   const pageCount = doc.getNumberOfPages();
   for (let page = 1; page <= pageCount; page += 1) {
     doc.setPage(page);
-    drawFooter(page, pageCount);
+    doc.setDrawColor(...BORDER);
+    doc.line(margin, pageHeight - 44, pageWidth - margin, pageHeight - 44);
+    doc.setTextColor(...MUTED);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(`VotesLab · ${CONTACT_PHONE}`, margin, pageHeight - 28);
+    doc.text(`${page} / ${pageCount}`, pageWidth - margin, pageHeight - 28, { align: 'right' });
   }
 
+  return doc;
+}
+
+export function downloadPdfReport(report: PdfReport): void {
   const filename = report.filename.replace(/\.csv$/i, '').replace(/\.pdf$/i, '');
-  doc.save(`${filename || 'export-voteslab'}.pdf`);
+  createPdfReport(report).save(`${filename || 'export-voteslab'}.pdf`);
 }

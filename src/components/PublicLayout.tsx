@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { countryName, formatMoney, statusLabel, typeLabel } from '../lib/format';
 import { Icon } from './Icons';
-import { CookieConsent } from './CookieConsent';
 import { useSessionContext } from './SessionContext';
+import { CONTACT_PHONE } from '../../lib/constants';
 
 export interface AppConfig {
   siteName: string;
@@ -600,8 +600,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 {config.legal.email}
               </a>
               {' · '}
-              <a href={`tel:${config.legal.phone.replace(/\s+/g, '')}`} className="footer-link" style={{ fontSize: '0.8rem' }}>
-                {config.legal.phone}
+              <a href={`tel:${CONTACT_PHONE.replace(/\s+/g, '')}`} className="footer-link" style={{ fontSize: '0.8rem' }}>
+                {CONTACT_PHONE}
               </a>
             </span>
             <a href="/mentions-legales" className="footer-link" style={{ fontSize: '0.8rem' }} onClick={(e) => { e.preventDefault(); navigate('/mentions-legales'); }}>
@@ -610,7 +610,6 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
           </div>
         </div>
       </footer>
-      <CookieConsent navigate={navigate} />
     </div>
   );
 };

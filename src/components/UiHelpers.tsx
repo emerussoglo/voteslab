@@ -6,7 +6,7 @@ export const Reveal: React.FC<{ children: React.ReactNode; delay?: number; style
   children,
   delay = 0,
   style,
-}) => {
+}) => { 
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
 

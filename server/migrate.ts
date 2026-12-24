@@ -53,6 +53,7 @@ async function applyPayoutMigration(): Promise<void> {
 try {
   await initDatabase();
   await applyPayoutMigration();
+  await ensureColumn('events', 'badge_enabled', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('organizations', 'slug', "TEXT NOT NULL DEFAULT ''");
   await ensureColumn('notifications', 'user_id', 'TEXT');
   await ensureColumn('notifications', 'type', 'TEXT');
@@ -72,6 +73,21 @@ try {
     created_at TEXT NOT NULL
   )`);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions (user_id)`);
+  await db.execute(`CREATE TABLE IF NOT EXISTS password_reset_codes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    email_hash TEXT NOT NULL,
+    ip_hash TEXT NOT NULL,
+    code_hash TEXT,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    used_at TEXT
+  )`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_password_reset_email_created
+    ON password_reset_codes (email_hash, created_at)`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_password_reset_ip_created
+    ON password_reset_codes (ip_hash, created_at)`);
   await db.execute(`CREATE TABLE IF NOT EXISTS event_collaborator_invitations (
     id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL,

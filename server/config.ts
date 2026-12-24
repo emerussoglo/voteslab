@@ -8,8 +8,18 @@ if (!Number.isInteger(commissionBasisPoints) || commissionBasisPoints < 0 || com
 }
 export const PLATFORM_COMMISSION_BPS = commissionBasisPoints;
 
-export const VOTE_WITHDRAWAL_COMMISSION_BPS = 1500;
-export const TICKET_WITHDRAWAL_COMMISSION_BPS = 1500;
+function readCommissionPercent(name: string, fallback: number): number {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isInteger(value) || value < 0 || value > 100) {
+    throw new Error(`${name} must be an integer between 0 and 100.`);
+  }
+  return value;
+}
+
+export const VOTE_COMMISSION_PERCENT = readCommissionPercent('VOTE_COMMISSION_PERCENT', 15);
+export const TICKET_COMMISSION_PERCENT = readCommissionPercent('TICKET_COMMISSION_PERCENT', 10);
+export const VOTE_WITHDRAWAL_COMMISSION_BPS = VOTE_COMMISSION_PERCENT * 100;
+export const TICKET_WITHDRAWAL_COMMISSION_BPS = TICKET_COMMISSION_PERCENT * 100;
 
 // In production, set SESSION_SECRET and use explicit service keys when external integrations require them.
 const ephemeralSecret = crypto.randomBytes(32).toString('hex');

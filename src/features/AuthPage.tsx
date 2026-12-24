@@ -32,6 +32,11 @@ export const AuthPage: React.FC<{
   const [phone, setPhone] = useState('');
   const [scannerInvite, setScannerInvite] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetStep, setResetStep] = useState<'none' | 'request' | 'verify'>('none');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [confirmResetPassword, setConfirmResetPassword] = useState('');
+  const [resetNotice, setResetNotice] = useState('');
   const [registrationStep, setRegistrationStep] = useState<1 | 2>(1);
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
   const countryWrapRef = useRef<HTMLDivElement>(null);
@@ -194,8 +199,45 @@ export const AuthPage: React.FC<{
     }
   };
 
+  const handlePasswordReset = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setResetNotice('');
+    setLoading(true);
+    try {
+      if (resetStep === 'request') {
+        await apiFetch('/api/auth/password-reset/request', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        });
+        setResetStep('verify');
+        setResetNotice('Si un compte correspond à cette adresse, un code a été envoyé. Il est valable 10 minutes.');
+        return;
+      }
+      if (resetPassword !== confirmResetPassword) {
+        setError('La confirmation du mot de passe ne correspond pas.');
+        return;
+      }
+      await apiFetch('/api/auth/password-reset/verify', {
+        method: 'POST',
+        body: JSON.stringify({ email, code: resetCode, newPassword: resetPassword }),
+      });
+      setResetStep('none');
+      setResetCode('');
+      setResetPassword('');
+      setConfirmResetPassword('');
+      setResetNotice('Votre mot de passe a été modifié. Vous pouvez vous connecter.');
+    } catch (resetError) {
+      setError((resetError as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const switchMode = (next: 'login' | 'register' | 'bootstrap') => {
     setMode(next);
+    setResetStep('none');
+    setResetNotice('');
     setRegistrationStep(1);
     setError('');
   };
@@ -222,7 +264,9 @@ export const AuthPage: React.FC<{
           />
 
           <h1 style={{ fontSize: '2rem', marginBottom: 8 }}>
-            {mode === 'bootstrap'
+            {resetStep !== 'none'
+              ? 'Mot de passe oublié'
+              : mode === 'bootstrap'
               ? `Admin ${config.siteName}`
               : mode === 'register'
                 ? 'Commencer'
@@ -230,7 +274,11 @@ export const AuthPage: React.FC<{
           </h1>
 
           <p className="text-soft" style={{ fontSize: '0.96rem' }}>
-            {mode === 'bootstrap'
+            {resetStep === 'request'
+              ? 'Saisissez votre adresse e-mail pour recevoir un code à 6 chiffres.'
+              : resetStep === 'verify'
+                ? 'Saisissez le code reçu et choisissez un nouveau mot de passe.'
+                : mode === 'bootstrap'
               ? 'Activez le compte super administrateur de la plateforme.'
               : mode === 'register'
                 ? scannerInvite
@@ -263,6 +311,101 @@ export const AuthPage: React.FC<{
           </div>
         )}
 
+        {resetNotice && (
+          <div
+            role="status"
+            style={{
+              padding: '10px 14px',
+              borderRadius: 14,
+              backgroundColor: 'var(--ok-tint)',
+              color: 'var(--ok)',
+              marginBottom: 16,
+              fontSize: '0.88rem',
+              textAlign: 'center',
+              fontWeight: 600,
+            }}
+          >
+            {resetNotice}
+          </div>
+        )}
+
+        {resetStep !== 'none' ? (
+          <form noValidate onSubmit={handlePasswordReset} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="vl-field">
+              <label className="vl-label" htmlFor="vl-reset-email">Courriel</label>
+              <input
+                id="vl-reset-email"
+                type="email"
+                required
+                className="vl-input"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </div>
+            {resetStep === 'verify' && (
+              <>
+                <div className="vl-field">
+                  <label className="vl-label" htmlFor="vl-reset-code">Code à 6 chiffres</label>
+                  <input
+                    id="vl-reset-code"
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    className="vl-input"
+                    value={resetCode}
+                    onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  />
+                </div>
+                <div className="vl-field">
+                  <label className="vl-label" htmlFor="vl-reset-password">Nouveau mot de passe</label>
+                  <input
+                    id="vl-reset-password"
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    className="vl-input"
+                    value={resetPassword}
+                    onChange={(event) => setResetPassword(event.target.value)}
+                  />
+                </div>
+                <div className="vl-field">
+                  <label className="vl-label" htmlFor="vl-reset-confirm">Confirmer le nouveau mot de passe</label>
+                  <input
+                    id="vl-reset-confirm"
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    className="vl-input"
+                    value={confirmResetPassword}
+                    onChange={(event) => setConfirmResetPassword(event.target.value)}
+                  />
+                </div>
+              </>
+            )}
+            <button type="submit" className="btn btn-dark" style={{ marginTop: 8, width: '100%' }} disabled={loading}>
+              {loading ? 'Traitement…' : resetStep === 'request' ? 'Envoyer le code' : 'Modifier le mot de passe'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setResetStep('none');
+                setResetNotice('');
+                setError('');
+              }}
+            >
+              Retour à la connexion
+            </button>
+          </form>
+        ) : (
         <form noValidate onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {mode === 'register' && (
             <div className="vl-registration-steps" aria-label={`Étape ${registrationStep} sur 2`}>
@@ -454,6 +597,7 @@ export const AuthPage: React.FC<{
                 : 'Connexion'}
           </button>
         </form>
+        )}
 
         <div style={{ textAlign: 'center', marginTop: 20, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.9rem' }}>
           {mode === 'register' && (
@@ -484,7 +628,7 @@ export const AuthPage: React.FC<{
             </p>
           )}
 
-          {mode === 'login' ? (
+          {mode === 'login' && resetStep === 'none' ? (
             <p className="text-soft">
               Vous n&apos;avez pas encore de compte ?{' '}
               <button
@@ -503,7 +647,7 @@ export const AuthPage: React.FC<{
                 Inscrivez-vous
               </button>
             </p>
-          ) : (
+          ) : mode !== 'login' && resetStep === 'none' ? (
             <p className="text-soft">
               Vous avez déjà un compte ?{' '}
               <button
@@ -522,6 +666,28 @@ export const AuthPage: React.FC<{
                 Se connecter
               </button>
             </p>
+          ) : null}
+
+          {mode === 'login' && resetStep === 'none' && (
+            <button
+              type="button"
+              onClick={() => {
+                setResetStep('request');
+                setResetNotice('');
+                setError('');
+              }}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--accent)',
+                fontWeight: 700,
+                textDecoration: 'underline',
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              Mot de passe oublié ?
+            </button>
           )}
 
           {needsBootstrap && mode !== 'bootstrap' && (

@@ -107,6 +107,11 @@ export const TicketingPage: React.FC<{
             <p className="text-soft" style={{ marginTop: 8 }}>
               La billetterie de cet événement sera ouverte dès que des billets seront publiés.
             </p>
+            {event.badge_enabled === 1 && (
+              <button type="button" className="btn btn-secondary" style={{ marginTop: 16 }} onClick={() => navigate(`/e/${event.slug}/billets/badge`)}>
+                Créer mon badge « J’y serai »
+              </button>
+            )}
             <button type="button" className="btn btn-primary" style={{ marginTop: 20 }} onClick={() => navigate(`/e/${event.slug}`)}>
               Retour à l’événement
             </button>
@@ -217,6 +222,16 @@ export const TicketingPage: React.FC<{
           <p className="text-soft" style={{ marginTop: 8 }}>
             Recevez instantanément votre billet numérique avec QR code signé infalsifiable.
           </p>
+          {event.badge_enabled === 1 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ marginTop: 16 }}
+              onClick={() => navigate(`/e/${event.slug}/billets/badge`)}
+            >
+              Créer mon badge « J’y serai »
+            </button>
+          )}
         </div>
 
         {step === 'cart' && (

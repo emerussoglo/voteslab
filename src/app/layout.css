@@ -196,6 +196,29 @@
   gap: 8px;
 }
 
+.dash-scanner-event-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 14px;
+}
+
+.dash-scanner-event-card {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: 100%;
+  padding: 20px;
+  border: 1px solid #e5e7eb;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-scanner-event-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 8px 22px rgba(10, 12, 16, 0.08);
+}
+
 .dash-sidebar-user {
   display: flex;
   align-items: center;

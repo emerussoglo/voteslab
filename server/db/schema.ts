@@ -116,6 +116,7 @@ export const events = sqliteTable(
     venue: text('venue').notNull().default(''),
     address: text('address').notNull().default(''),
     createdAt: text('created_at').notNull(),
+    badgeEnabled: integer('badge_enabled').notNull().default(0),
   },
   (table) => [index('idx_events_slug').on(table.slug)],
 );
@@ -353,6 +354,25 @@ export const authSessions = sqliteTable('auth_sessions', {
   revokedAt: text('revoked_at'),
   createdAt: text('created_at').notNull(),
 });
+
+export const passwordResetCodes = sqliteTable(
+  'password_reset_codes',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id'),
+    emailHash: text('email_hash').notNull(),
+    ipHash: text('ip_hash').notNull(),
+    codeHash: text('code_hash'),
+    expiresAt: text('expires_at').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    usedAt: text('used_at'),
+  },
+  (table) => [
+    index('idx_password_reset_email_created').on(table.emailHash, table.createdAt),
+    index('idx_password_reset_ip_created').on(table.ipHash, table.createdAt),
+  ],
+);
 
 export const eventCollaboratorInvitations = sqliteTable(
   'event_collaborator_invitations',

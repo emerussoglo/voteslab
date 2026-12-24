@@ -44,7 +44,13 @@ interface ScannerTicket {
   ticketTypeName: string;
 }
 
-export function TicketScannerPage() {
+export function TicketScannerPage({
+  initialEventId = '',
+  navigate,
+}: {
+  initialEventId?: string;
+  navigate: (path: string) => void;
+}) {
   const [events, setEvents] = useState<ScannerEvent[]>([]);
   const [eventId, setEventId] = useState('');
   const [detail, setDetail] = useState<ScannerDetail | null>(null);
@@ -65,15 +71,16 @@ export function TicketScannerPage() {
     try {
       const response = await apiFetch<{ events: ScannerEvent[] }>('/api/dashboard/scanner/events');
       setEvents(response.events);
-      setEventId((current) => current && response.events.some((event) => event.id === current)
-        ? current
-        : response.events[0]?.id || '');
+      setEventId((current) => {
+        if (initialEventId && response.events.some((event) => event.id === initialEventId)) return initialEventId;
+        return current && response.events.some((event) => event.id === current) ? current : '';
+      });
     } catch (loadError) {
       setError((loadError as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [initialEventId]);
 
   const loadDetail = useCallback(async (id: string) => {
     if (!id) {
@@ -205,16 +212,33 @@ export function TicketScannerPage() {
         <div className="dash-card" role="status" style={{ padding: 28 }}>Chargement des billetteries autorisées…</div>
       ) : events.length === 0 ? (
         <div className="dash-card" style={{ padding: 28 }}>Aucune billetterie disponible pour le contrôle.</div>
+      ) : !eventId ? (
+        <div className="dash-scanner-event-list">
+          {events.map((event) => (
+            <button
+              key={event.id}
+              type="button"
+              className="dash-card dash-scanner-event-card"
+              onClick={() => navigate(`/dashboard/scanner/${encodeURIComponent(event.id)}`)}
+            >
+              <span className="dash-eyebrow">{event.role === 'scanner' ? 'Scanneur' : event.role === 'gestionnaire' ? 'Gestionnaire' : 'Propriétaire'}</span>
+              <strong>{event.title}</strong>
+              <span className="text-soft">{new Date(event.starts_at).toLocaleDateString('fr-FR')}</span>
+              <span className="pill-badge pill-neutral">{event.checked_in} entrée(s) contrôlée(s)</span>
+            </button>
+          ))}
+        </div>
       ) : (
         <div className="dash-card" style={{ display: 'grid', gap: 18, maxWidth: 760 }}>
-          <label className="vl-field">
-            <span className="vl-label">Événement</span>
-            <select className="vl-select" value={eventId} onChange={(event) => { setEventId(event.target.value); setResult(null); }}>
-              {events.map((item) => (
-                <option key={item.id} value={item.id}>{item.title} · {item.role}</option>
-              ))}
-            </select>
-          </label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              <div className="dash-eyebrow">{selectedEvent?.role === 'scanner' ? 'Scanneur' : selectedEvent?.role === 'gestionnaire' ? 'Gestionnaire' : 'Propriétaire'}</div>
+              <h2>{selectedEvent?.title || detail?.event.title || 'Événement'}</h2>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/dashboard/scanner')}>
+              ← Retour aux événements
+            </button>
+          </div>
           {selectedEvent && detail && (
             <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
               <div className="pill-badge pill-neutral" role="status">
@@ -315,6 +339,9 @@ export function TicketScannerPage() {
             )}
             {result.usedAt && <p>Premier passage : {new Date(result.usedAt).toLocaleString('fr-FR')}</p>}
             <button type="button" className="btn btn-dark" onClick={() => setResult(null)}>Scanner le suivant</button>
+            <button type="button" className="btn btn-secondary" onClick={() => navigate('/dashboard/scanner')}>
+              Retour aux événements
+            </button>
           </div>
         </div>
       )}

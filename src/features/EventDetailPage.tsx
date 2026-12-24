@@ -34,6 +34,7 @@ export interface EventDetailPayload {
     rules_text?: string;
     venue?: string;
     address?: string;
+    badge_enabled?: number;
     stage_mode: string;
     current_stage: string;
     jury_weight_pct: number;

@@ -14,6 +14,18 @@ interface AdminSummary {
     tickets_sold: number;
   };
   financials: { currency: string; gross: number; commission: number }[];
+  payoutRequests: {
+    id: string;
+    amount: number;
+    currency: string;
+    status: string;
+    method: string;
+    account_details: string;
+    commission_amount: number;
+    net_amount: number;
+    requested_at: string;
+    organization_name: string;
+  }[];
 }
 
 const countCards: { key: keyof AdminSummary['counts']; label: string }[] = [
@@ -85,6 +97,39 @@ export default function AdminOverviewPage() {
             )}
           </article>
         ))}
+      </section>
+      <section className="admin-panel" style={{ marginTop: 20 }}>
+        <h2>Demandes de retrait à traiter</h2>
+        {summary?.payoutRequests.length ? (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Organisation</th>
+                  <th>Montant brut</th>
+                  <th>Commission</th>
+                  <th>Net à verser</th>
+                  <th>Compte</th>
+                  <th>Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.payoutRequests.map((payout) => (
+                  <tr key={payout.id}>
+                    <td>{payout.organization_name}<small>{payout.status}</small></td>
+                    <td>{amount(payout.amount, payout.currency)}</td>
+                    <td>{amount(payout.commission_amount, payout.currency)}</td>
+                    <td><strong>{amount(payout.net_amount, payout.currency)}</strong></td>
+                    <td>{payout.method} · {payout.account_details}</td>
+                    <td>{new Date(payout.requested_at).toLocaleDateString('fr-FR')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="admin-muted">{loading ? 'Chargement…' : 'Aucune demande en attente.'}</p>
+        )}
       </section>
     </main>
   );

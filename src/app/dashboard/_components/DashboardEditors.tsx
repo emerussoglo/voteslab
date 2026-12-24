@@ -574,6 +574,7 @@ export interface TicketEventFormInitial {
   city?: string;
   country?: string;
   currency?: string;
+  badgeEnabled?: boolean;
 }
 
 export const TicketEventFormPage: React.FC<{
@@ -601,6 +602,7 @@ export const TicketEventFormPage: React.FC<{
   const [currency, setCurrency] = useState(
     initial?.currency || config.countries.find((c) => c.code === (initial?.country || defaultCountry))?.currency || 'XOF'
   );
+  const [badgeEnabled, setBadgeEnabled] = useState(Boolean(initial?.badgeEnabled));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -650,6 +652,7 @@ export const TicketEventFormPage: React.FC<{
         city: city.trim(),
         country,
         currency,
+        badgeEnabled,
       };
 
       if (mode === 'edit' && initial?.id) {
@@ -827,6 +830,21 @@ export const TicketEventFormPage: React.FC<{
               />
               <FieldError id="vl-ticket-end-error" message={fieldErrors.endsAt} />
             </div>
+
+            <label className="dash-card" style={{ display: 'flex', alignItems: 'flex-start', gap: 12, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={badgeEnabled}
+                onChange={(event) => setBadgeEnabled(event.target.checked)}
+                style={{ marginTop: 4 }}
+              />
+              <span>
+                <strong>Activer le badge « J’y serai »</strong>
+                <span className="text-soft" style={{ display: 'block', fontSize: '0.82rem', marginTop: 4 }}>
+                  Les visiteurs pourront créer et télécharger un badge personnalisé depuis la billetterie.
+                </span>
+              </span>
+            </label>
           </div>
         </div>
 

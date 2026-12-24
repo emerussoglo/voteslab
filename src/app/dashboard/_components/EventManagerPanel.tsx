@@ -14,9 +14,11 @@ import type { AppConfig } from '../../../components/PublicLayout';
 import { ShareModal } from '../../../components/ShareModal';
 import { CandidateAvatar } from '../../../components/UiHelpers';
 import { EventCollaboratorsPanel } from './EventCollaboratorsPanel';
+import { downloadPdfReport } from '@/lib/pdf-export';
 
 interface ManageEventPayload {
   accessRole: 'owner' | 'gestionnaire';
+  commissionRates: { vote: number; ticket: number };
   event: {
     id: string;
     slug: string;
@@ -39,6 +41,7 @@ interface ManageEventPayload {
     address?: string;
     city: string;
     country: string;
+    badge_enabled?: number;
     stage_mode: string;
     current_stage: string;
     jury_weight_pct: number;
@@ -285,6 +288,10 @@ export const EventManagerPanel: React.FC<{
   }
 
   const { event, settings, categories, candidates, votes, orders, ticketTypes, tickets, promos, sponsors } = data;
+  const commissionRates = data.commissionRates || { vote: 15, ticket: 10 };
+  const commissionRateLabel = event.type === 'both'
+    ? `${commissionRates.ticket} % billets / ${commissionRates.vote} % votes`
+    : `${event.type === 'ticket' ? commissionRates.ticket : commissionRates.vote} %`;
   const isTicketOnly = event.type === 'ticket';
   const publicUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}${isTicketOnly ? `/e/${event.slug}/billets` : `/e/${event.slug}`}`;
 
@@ -310,6 +317,7 @@ export const EventManagerPanel: React.FC<{
             city: event.city,
             country: event.country,
             currency: event.currency,
+            badgeEnabled: Boolean(event.badge_enabled),
           }}
           onCancel={() => setEditingPage(false)}
           onSaved={() => {
@@ -431,22 +439,33 @@ export const EventManagerPanel: React.FC<{
     });
   };
 
-  const exportCsv = (filename: string, header: string, rows: string[]) => {
-    const blob = new Blob([`${header}\n${rows.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
+  const exportPdf = (
+    filename: string,
+    title: string,
+    columns: string[],
+    rows: (string | number)[][],
+    summary?: { label: string; value: string }[],
+  ) => {
+    downloadPdfReport({ filename, title, columns, rows, summary });
   };
 
   // Computed metrics
   const paidOrders = orders.filter((o) => o.status === 'paid');
   const failedOrdersCount = orders.filter((o) => o.status === 'failed').length;
   const grossRevenue = paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
-  const netRevenue = paidOrders.reduce(
-    (s, o) => s + Math.max(0, Number(o.amount) - Number(o.payment_fee ?? 0)),
-    0
-  );
+  const commissionAmount = paidOrders.reduce((sum, order) => {
+    const rate = order.type === 'ticket' ? commissionRates.ticket : commissionRates.vote;
+    const afterPaymentFee = Math.max(0, Number(order.amount || 0) - Number(order.payment_fee || 0));
+    return sum + Math.round((afterPaymentFee * rate) / 100);
+  }, 0);
+  const netRevenue = paidOrders.reduce((sum, order) => {
+    const rate = order.type === 'ticket' ? commissionRates.ticket : commissionRates.vote;
+    const afterPaymentFee = Math.max(0, Number(order.amount || 0) - Number(order.payment_fee || 0));
+    return sum + Math.max(
+      0,
+      afterPaymentFee - Math.round((afterPaymentFee * rate) / 100),
+    );
+  }, 0);
 
   const conversionPct =
     audienceStats.unique > 0
@@ -754,22 +773,25 @@ export const EventManagerPanel: React.FC<{
             {/* 4 KPI Cards */}
             <div className="dash-kpi-grid">
               <div className="dash-kpi-card">
-                <div className="dash-kpi-label">Chiffre brut</div>
+                <div className="dash-kpi-label">Montant encaissé</div>
                 <div className="dash-kpi-value tabular-nums">{formatMoney(grossRevenue, event.currency)}</div>
               </div>
               <div className="dash-kpi-card">
-                <div className="dash-kpi-label">Net après frais de paiement</div>
+                <div className="dash-kpi-label">Commission VotesLab ({commissionRates.ticket} %)</div>
+                <div className="dash-kpi-value tabular-nums">{formatMoney(commissionAmount, event.currency)}</div>
+              </div>
+              <div className="dash-kpi-card">
+                <div className="dash-kpi-label">Votre revenu net</div>
                 <div className="dash-kpi-value tabular-nums">{formatMoney(netRevenue, event.currency)}</div>
               </div>
               <div className="dash-kpi-card">
                 <div className="dash-kpi-label">Places restantes</div>
                 <div className="dash-kpi-value tabular-nums">{formatNumber(remainingPlaces)}</div>
-                <div className="dash-kpi-sub">sur {formatNumber(totalStock)} au total</div>
+                <div className="dash-kpi-sub">Entrées : {scannedCount} / {tickets.length} · sur {formatNumber(totalStock)}</div>
               </div>
-              <div className="dash-kpi-card">
-                <div className="dash-kpi-label">Entrées</div>
-                <div className="dash-kpi-value tabular-nums">{scannedCount} / {tickets.length}</div>
-              </div>
+              <p className="text-soft" style={{ gridColumn: '1 / -1', fontSize: '0.77rem', margin: 0 }}>
+                La commission est prélevée au moment du retrait.
+              </p>
             </div>
 
             {/* Participants Card */}
@@ -781,14 +803,16 @@ export const EventManagerPanel: React.FC<{
                   className="btn btn-secondary btn-sm"
                   style={{ backgroundColor: '#FFFFFF' }}
                   onClick={() =>
-                    exportCsv(
-                      `participants-${event.slug}.csv`,
-                      'Code,Nom,Telephone,Billet,Statut',
-                      filteredTickets.map((t) => `"${t.code}","${t.buyer_name}","${t.buyer_phone}","${t.ticket_type_name}",${statusLabel(t.status)}`)
+                    exportPdf(
+                      `participants-${event.slug}.pdf`,
+                      `Liste des acheteurs et billets — ${event.title}`,
+                      ['Code billet', 'Acheteur', 'Téléphone', 'Billet', 'Statut'],
+                      filteredTickets.map((t) => [t.code, t.buyer_name, t.buyer_phone, t.ticket_type_name, statusLabel(t.status)]),
+                      [{ label: 'Billets dans la liste', value: formatNumber(filteredTickets.length) }],
                     )
                   }
                 >
-                  <Icon name="download" size={14} /> Export CSV
+                  <Icon name="download" size={14} /> Export PDF
                 </button>
               </div>
 
@@ -901,14 +925,20 @@ export const EventManagerPanel: React.FC<{
                   className="btn btn-secondary btn-sm"
                   style={{ backgroundColor: '#FFFFFF' }}
                   onClick={() =>
-                    exportCsv(
-                      `paiements-${event.slug}.csv`,
-                      'Ref,Client,Telephone,Montant,Reseau,Statut,Date',
-                      orders.map((o) => `"${o.aggregator_ref || o.id}","${o.buyer_name}","${o.phone}",${o.amount},${methodLabel(o.payment_method)},${statusLabel(o.status)},${o.created_at}`)
+                    exportPdf(
+                      `paiements-${event.slug}.pdf`,
+                      `Relevé financier — ${event.title}`,
+                      ['Référence', 'Client', 'Téléphone', 'Montant', 'Réseau', 'Statut', 'Date'],
+                      orders.map((o) => [o.aggregator_ref || o.id, o.buyer_name, o.phone, formatMoney(o.amount, o.currency), methodLabel(o.payment_method), statusLabel(o.status), formatDateShort(o.created_at)]),
+                      [
+                        { label: 'Montant encaissé', value: formatMoney(grossRevenue, event.currency) },
+                        { label: `Commission VotesLab (${commissionRates.ticket} %)`, value: formatMoney(commissionAmount, event.currency) },
+                        { label: 'Votre revenu net', value: formatMoney(netRevenue, event.currency) },
+                      ],
                     )
                   }
                 >
-                  <Icon name="download" size={14} /> Export CSV
+                  <Icon name="download" size={14} /> Export PDF
                 </button>
               </div>
 
@@ -1199,7 +1229,7 @@ export const EventManagerPanel: React.FC<{
         </div>
       )}
 
-      {/* 4 Top KPIs */}
+      {/* Key event metrics */}
       <div className="dash-kpi-grid">
         <div className="dash-kpi-card">
           <div className="dash-kpi-label">Votes totaux</div>
@@ -1210,8 +1240,17 @@ export const EventManagerPanel: React.FC<{
           <div className="dash-kpi-value tabular-nums">{formatNumber(totalPaidVotes)}</div>
         </div>
         <div className="dash-kpi-card">
-          <div className="dash-kpi-label">Revenus bruts</div>
+          <div className="dash-kpi-label">Montant encaissé</div>
           <div className="dash-kpi-value tabular-nums">{formatMoney(grossRevenue, event.currency)}</div>
+        </div>
+        <div className="dash-kpi-card">
+          <div className="dash-kpi-label">Commission VotesLab ({commissionRateLabel})</div>
+          <div className="dash-kpi-value tabular-nums">{formatMoney(commissionAmount, event.currency)}</div>
+        </div>
+        <div className="dash-kpi-card">
+          <div className="dash-kpi-label">Votre revenu net</div>
+          <div className="dash-kpi-value tabular-nums">{formatMoney(netRevenue, event.currency)}</div>
+          <div className="dash-kpi-sub">La commission est prélevée au moment du retrait.</div>
         </div>
         <div className="dash-kpi-card">
           <div className="dash-kpi-label">Clôture dans</div>
@@ -1283,7 +1322,7 @@ export const EventManagerPanel: React.FC<{
               {formatMoney(netRevenue, event.currency)}
             </div>
             <div className="dash-kpi-sub" style={{ marginTop: 6 }}>
-              Brut {formatMoney(grossRevenue, event.currency)} · Commission prélevée au retrait (15 %)
+              Brut {formatMoney(grossRevenue, event.currency)} · Commission prélevée au retrait ({commissionRateLabel})
             </div>
           </div>
         </div>
@@ -1421,14 +1460,21 @@ export const EventManagerPanel: React.FC<{
             className="btn btn-secondary btn-sm"
             style={{ backgroundColor: '#FFFFFF' }}
             onClick={() =>
-              exportCsv(
-                `votes-${event.slug}.csv`,
-                'ID,Candidat,Votes,Source,Pays,Date,Statut',
-                filteredVotes.map((v) => `${v.id},"${v.candidate_name}",${v.quantity},${v.source},${v.country},${v.created_at},${v.cancelled ? 'Annulé' : 'Valide'}`)
+              exportPdf(
+                `votes-${event.slug}.pdf`,
+                `Historique des votes — ${event.title}`,
+                ['ID', 'Candidat', 'Votes', 'Source', 'Pays', 'Date', 'Statut'],
+                filteredVotes.map((v) => [v.id, v.candidate_name, v.quantity, v.source, v.country, formatDateShort(v.created_at), v.cancelled ? 'Annulé' : 'Valide']),
+                [
+                  { label: 'Votes valides', value: formatNumber(candidates.reduce((sum, candidate) => sum + Number(candidate.votes_sum || 0), 0)) },
+                  { label: 'Montant encaissé', value: formatMoney(grossRevenue, event.currency) },
+                  { label: `Commission VotesLab (${commissionRateLabel})`, value: formatMoney(commissionAmount, event.currency) },
+                  { label: 'Votre revenu net', value: formatMoney(netRevenue, event.currency) },
+                ],
               )
             }
           >
-            <Icon name="download" size={14} /> Export CSV
+            <Icon name="download" size={14} /> Export PDF
           </button>
         </div>
 
@@ -1533,34 +1579,44 @@ export const EventManagerPanel: React.FC<{
             className="btn btn-secondary btn-sm"
             style={{ backgroundColor: '#FFFFFF' }}
             onClick={() =>
-              exportCsv(
-                `paiements-votes-${event.slug}.csv`,
-                'Ref,Votant,Telephone,Montant,Reseau,Statut,Date',
-                orders.map((o) => `"${o.aggregator_ref || o.id}","${o.buyer_name}","${o.phone}",${o.amount},${methodLabel(o.payment_method)},${statusLabel(o.status)},${o.created_at}`)
+              exportPdf(
+                `paiements-votes-${event.slug}.pdf`,
+                `Relevé financier des votes — ${event.title}`,
+                ['Référence', 'Client', 'Téléphone', 'Montant', 'Réseau', 'Statut', 'Date'],
+                orders.map((o) => [o.aggregator_ref || o.id, o.buyer_name, o.phone, formatMoney(o.amount, o.currency), methodLabel(o.payment_method), statusLabel(o.status), formatDateShort(o.created_at)]),
+                [
+                  { label: 'Montant encaissé', value: formatMoney(grossRevenue, event.currency) },
+                  { label: `Commission VotesLab (${commissionRates.vote} %)`, value: formatMoney(commissionAmount, event.currency) },
+                  { label: 'Votre revenu net', value: formatMoney(netRevenue, event.currency) },
+                ],
               )
             }
           >
-            <Icon name="download" size={14} /> Export CSV
+            <Icon name="download" size={14} /> Export PDF
           </button>
         </div>
 
         <div className="dash-sales-kpis">
           <div className="dash-kpi-card">
-            <div className="dash-kpi-label">Total payé</div>
+            <div className="dash-kpi-label">Montant encaissé</div>
             <div className="dash-kpi-value tabular-nums">{formatMoney(grossRevenue, event.currency)}</div>
           </div>
           <div className="dash-kpi-card">
-            <div className="dash-kpi-label">Transactions</div>
-            <div className="dash-kpi-value tabular-nums">{formatNumber(paidOrders.length)}</div>
+            <div className="dash-kpi-label">Commission VotesLab ({commissionRateLabel})</div>
+            <div className="dash-kpi-value tabular-nums">{formatMoney(commissionAmount, event.currency)}</div>
           </div>
           <div className="dash-kpi-card">
-            <div className="dash-kpi-label">Échoués</div>
-            <div className="dash-kpi-value tabular-nums">{formatNumber(failedOrdersCount)}</div>
-          </div>
-          <div className="dash-kpi-card is-dark">
-            <div className="dash-kpi-label">Net encaissé</div>
+            <div className="dash-kpi-label">Votre revenu net</div>
             <div className="dash-kpi-value tabular-nums">{formatMoney(netRevenue, event.currency)}</div>
           </div>
+          <div className="dash-kpi-card is-dark">
+            <div className="dash-kpi-label">Transactions payées</div>
+            <div className="dash-kpi-value tabular-nums">{formatNumber(paidOrders.length)}</div>
+            <div className="dash-kpi-sub">{formatNumber(failedOrdersCount)} échouée(s)</div>
+          </div>
+          <p className="text-soft" style={{ gridColumn: '1 / -1', fontSize: '0.77rem', margin: 0 }}>
+            La commission est prélevée au moment du retrait.
+          </p>
         </div>
 
         <div className="dash-card">

@@ -10,6 +10,7 @@ import { PegtopLoader } from '../../../components/PegtopLoader';
 import type { AppConfig } from '../../../components/PublicLayout';
 import { uploadPrivateKycFile } from '../../../lib/upload';
 import { useDashboardUser } from '../DashboardUserContext';
+import { downloadPdfReport } from '@/lib/pdf-export';
 
 interface DashboardNotification {
   id: string;
@@ -139,8 +140,13 @@ interface FinancesPayload {
     gross: number;
     paymentFee: number;
     commission: number;
+    commissionPaid: number;
     net: number;
     availableBalance: number;
+    availableVoteBalance: number;
+    availableTicketBalance: number;
+    voteCommissionPercent: number;
+    ticketCommissionPercent: number;
   };
   ledger: {
     id: string;
@@ -274,7 +280,18 @@ export const OrganizerDashboard: React.FC<{
   navigate: (path: string) => void;
   onLogout: () => void;
   scannerMode?: boolean;
-}> = ({ config, userRole, initialTab, initialCreateMode = null, initialKycRequest, navigate, onLogout, scannerMode = false }) => {
+  initialScannerEventId?: string;
+}> = ({
+  config,
+  userRole,
+  initialTab,
+  initialCreateMode = null,
+  initialKycRequest,
+  navigate,
+  onLogout,
+  scannerMode = false,
+  initialScannerEventId,
+}) => {
   const dashboardUser = useDashboardUser();
   const dashboardUserName = dashboardUser.name;
   const dashboardUserCountry = dashboardUser.country || 'BJ';
@@ -653,19 +670,43 @@ export const OrganizerDashboard: React.FC<{
     });
   }, [overview?.recentOrders, salesService, salesStatus, salesNetwork, salesPeriod, salesDateFrom, salesDateTo, salesQuery]);
 
-  const exportSalesCsv = () => {
-    const header = 'Reference,Evenement,Service,Client,Telephone,Montant,Devise,Reseau,Statut,Date\n';
-    const rows = filteredSales
-      .map(
-        (o) =>
-          `"${o.aggregator_ref || o.id}","${o.event_title}",${o.type === 'ticket' ? 'Billetterie' : 'Votes'},"${o.buyer_name}","${o.phone}",${o.amount},${o.currency},${networkLabel(o.payment_method)},${statusLabel(o.status)},${o.created_at}`
-      )
-      .join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `ventes-voteslab-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
+  const exportSalesPdf = () => {
+    const paid = filteredSales.filter((order) => order.status === 'paid');
+    const gross = paid.reduce((sum, order) => sum + Number(order.amount || 0), 0);
+    const paymentFees = paid.reduce((sum, order) => sum + Math.round(Number(order.amount || 0) * 0.025), 0);
+    const commission = paid.reduce((sum, order) => {
+      const rate = order.type === 'ticket'
+        ? finances?.summary.ticketCommissionPercent ?? 10
+        : finances?.summary.voteCommissionPercent ?? 15;
+      const afterPaymentFee = Math.max(
+        0,
+        Number(order.amount || 0) - Math.round(Number(order.amount || 0) * 0.025),
+      );
+      return sum + Math.round((afterPaymentFee * rate) / 100);
+    }, 0);
+    downloadPdfReport({
+      filename: `releve-financier-voteslab-${new Date().toISOString().slice(0, 10)}.pdf`,
+      title: 'Relevé financier — Ventes et paiements',
+      columns: ['Référence', 'Événement', 'Service', 'Client', 'Téléphone', 'Montant', 'Devise', 'Réseau', 'Statut', 'Date'],
+      rows: filteredSales.map((order) => [
+        order.aggregator_ref || order.id,
+        order.event_title,
+        order.type === 'ticket' ? 'Billetterie' : 'Votes',
+        order.buyer_name,
+        order.phone,
+        order.amount,
+        order.currency,
+        networkLabel(order.payment_method),
+        statusLabel(order.status),
+        formatDateShort(order.created_at),
+      ]),
+      summary: [
+        { label: 'Montant encaissé', value: formatMoney(gross, 'XOF') },
+        { label: 'Frais de paiement', value: formatMoney(paymentFees, 'XOF') },
+        { label: 'Commission', value: formatMoney(commission, 'XOF') },
+        { label: 'Votre revenu net', value: formatMoney(Math.max(0, gross - paymentFees - commission), 'XOF') },
+      ],
+    });
   };
 
   const handlePayoutRequest = async (e: React.FormEvent) => {
@@ -1253,7 +1294,7 @@ export const OrganizerDashboard: React.FC<{
 
         <main className="dash-main">
           {scannerMode ? (
-            <TicketScannerPage />
+            <TicketScannerPage initialEventId={initialScannerEventId} navigate={navigate} />
           ) : overviewLoading && !createMode && !selectedEventId ? (
             <div className="dash-animate-in" role="status" aria-live="polite" aria-busy="true">
               <p className="text-soft" style={{ marginBottom: 16 }}>Chargement du tableau de bord…</p>
@@ -1352,8 +1393,8 @@ export const OrganizerDashboard: React.FC<{
               )}
 
               {tab === 'sales' && (
-                <button type="button" className="btn btn-dark" onClick={exportSalesCsv}>
-                  <Icon name="download" size={15} /> Export CSV
+                <button type="button" className="btn btn-dark" onClick={exportSalesPdf}>
+                  <Icon name="download" size={15} /> Export PDF
                 </button>
               )}
 
@@ -1362,18 +1403,50 @@ export const OrganizerDashboard: React.FC<{
                   <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={() => switchTab('sales')}>
                     <Icon name="receipt" size={15} /> Détail des ventes
                   </button>
-                  <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={() => window.print()}>
-                    <Icon name="download" size={15} /> PDF
-                  </button>
-                  <button type="button" className="btn btn-dark" onClick={exportSalesCsv}>
-                    <Icon name="download" size={15} /> CSV
+                  <button type="button" className="btn btn-dark" onClick={exportSalesPdf}>
+                    <Icon name="download" size={15} /> Export PDF
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {createMode === 'vote' ? (
+          {createMode && dashboardUser.platform_role === 'user' ? (
+            <section className="dash-card dash-animate-in" role="alert" style={{ maxWidth: 720, padding: 28 }}>
+              <div className="dash-eyebrow">Accès réservé</div>
+              <h1>Votre compte est dédié au scan</h1>
+              <p className="text-soft" style={{ marginTop: 10 }}>
+                Un compte scanneur peut uniquement consulter les événements qui lui sont attribués et scanner leurs billets.
+              </p>
+              <button type="button" className="btn btn-dark" style={{ marginTop: 20 }} onClick={() => navigate('/dashboard/scanner')}>
+                Accéder au scan
+              </button>
+            </section>
+          ) : createMode && userRole !== 'super_admin' && dashboardUser.platform_role !== 'super_admin' &&
+          dashboardUser.kycStatus !== 'verified' ? (
+            <section className="dash-card dash-animate-in" role="alert" style={{ maxWidth: 720, padding: 28 }}>
+              <div className="dash-eyebrow">Vérification requise</div>
+              <h1>Vérifiez votre identité d’abord</h1>
+              <p className="text-soft" style={{ marginTop: 10 }}>
+                Votre identité doit être approuvée avant de créer ou soumettre un vote ou une billetterie.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 20 }}>
+                <button type="button" className="btn btn-dark" onClick={() => navigate('/dashboard/identite')}>
+                  Vérifier mon identité
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setCreateMode(null);
+                    navigate('/dashboard');
+                  }}
+                >
+                  Retour au dashboard
+                </button>
+              </div>
+            </section>
+          ) : createMode === 'vote' ? (
             <VoteFormPage
               mode="create"
               config={config}
@@ -1495,11 +1568,14 @@ export const OrganizerDashboard: React.FC<{
                     </div>
 
                     <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-                      <div className="dash-kpi-label">Revenus nets</div>
+                      <div className="dash-kpi-label">Montant encaissé</div>
                       <div className="dash-kpi-value tabular-nums" style={{ fontSize: '1.6rem' }}>
-                        {formatMoney(overview.kpis.netRevenue, 'XOF')}
+                        {formatMoney(overview.kpis.grossRevenue, 'XOF')}
                       </div>
-                      <div className="dash-kpi-sub tabular-nums">Brut {formatMoney(overview.kpis.grossRevenue, 'XOF')}</div>
+                      <div className="dash-kpi-sub tabular-nums">
+                        Commission estimée {formatMoney(overview.kpis.commission, 'XOF')}
+                        {' · '}Votre revenu net {formatMoney(overview.kpis.netRevenue, 'XOF')}
+                      </div>
                     </div>
 
                     <div className="dash-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
@@ -2018,7 +2094,9 @@ export const OrganizerDashboard: React.FC<{
                     <div className="dash-kpi-card">
                       <div className="dash-kpi-label">Commission prélevée au retrait</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(finances?.summary.commission ?? 0, 'XOF')}</div>
-                      <div className="dash-kpi-sub">15 % votes · 10 % billets</div>
+                      <div className="dash-kpi-sub">
+                        {finances?.summary.voteCommissionPercent ?? 15} % votes · {finances?.summary.ticketCommissionPercent ?? 10} % billets
+                      </div>
                     </div>
                     <div className="dash-kpi-card">
                       <div className="dash-kpi-label">Remboursements</div>
@@ -2069,11 +2147,11 @@ export const OrganizerDashboard: React.FC<{
                       <div style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                           <span className="text-soft">Votes</span>
-                          <strong>15 %</strong>
+                          <strong>{finances?.summary.voteCommissionPercent ?? 15} %</strong>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                           <span className="text-soft">Billetterie</span>
-                          <strong>10 %</strong>
+                          <strong>{finances?.summary.ticketCommissionPercent ?? 10} %</strong>
                         </div>
                       </div>
                     </div>
@@ -2164,9 +2242,14 @@ export const OrganizerDashboard: React.FC<{
                       <span className="pill-badge" style={{ backgroundColor: '#8A4CF3', color: '#FFFFFF' }}>
                         Commission appliquée au retrait
                       </span>
-                      <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)', marginTop: 12 }}>Solde disponible après clôture des événements</div>
+                      <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)', marginTop: 12 }}>
+                        Solde disponible après clôture · votes {finances.summary.voteCommissionPercent} % · billets {finances.summary.ticketCommissionPercent} %
+                      </div>
                       <div className="tabular-nums" style={{ fontFamily: 'var(--font-display)', fontSize: '1.9rem', fontWeight: 800, marginTop: 2 }}>
                         {formatMoney(finances.summary.availableBalance, 'XOF')}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.7)', marginTop: 5 }}>
+                        La commission est prélevée au moment du retrait.
                       </div>
                     </div>
                     <button
@@ -2180,7 +2263,7 @@ export const OrganizerDashboard: React.FC<{
 
                   <div className="dash-kpi-grid">
                     <div className="dash-kpi-card">
-                      <div className="dash-kpi-label">Revenus bruts</div>
+                      <div className="dash-kpi-label">Montant encaissé</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(finances.summary.gross, 'XOF')}</div>
                     </div>
                     <div className="dash-kpi-card">
@@ -2188,11 +2271,11 @@ export const OrganizerDashboard: React.FC<{
                       <div className="dash-kpi-value tabular-nums">{formatMoney(finances.summary.paymentFee, 'XOF')}</div>
                     </div>
                     <div className="dash-kpi-card">
-                      <div className="dash-kpi-label">Commission {config.siteName}</div>
+                      <div className="dash-kpi-label">Commission VotesLab</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(finances.summary.commission, 'XOF')}</div>
                     </div>
                     <div className="dash-kpi-card">
-                      <div className="dash-kpi-label">Net crédité</div>
+                      <div className="dash-kpi-label">Votre revenu net</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(finances.summary.net, 'XOF')}</div>
                     </div>
                   </div>
@@ -2208,14 +2291,15 @@ export const OrganizerDashboard: React.FC<{
                           <th>Type</th>
                           <th>Brut</th>
                           <th>Frais</th>
-                          <th>Net organisateur</th>
+                          <th>Commission</th>
+                          <th>Votre revenu net</th>
                           <th>Date</th>
                         </tr>
                       </thead>
                       <tbody>
                         {finances.ledger.length === 0 ? (
                           <tr>
-                            <td colSpan={6} style={{ textAlign: 'center', color: '#6B7280', padding: 24 }}>
+                            <td colSpan={7} style={{ textAlign: 'center', color: '#6B7280', padding: 24 }}>
                               Aucun mouvement enregistré.
                             </td>
                           </tr>
@@ -2226,8 +2310,28 @@ export const OrganizerDashboard: React.FC<{
                               <td>{row.order_type === 'ticket' ? 'Billetterie' : 'Votes'}</td>
                               <td className="tabular-nums">{formatMoney(row.gross_amount, row.currency)}</td>
                               <td className="tabular-nums">{formatMoney(row.payment_fee, row.currency)}</td>
+                              <td className="tabular-nums">
+                                {formatMoney(
+                                  Math.round(
+                                    Math.max(0, row.gross_amount - row.payment_fee) *
+                                      (row.order_type === 'ticket'
+                                        ? finances.summary.ticketCommissionPercent
+                                        : finances.summary.voteCommissionPercent) / 100,
+                                  ),
+                                  row.currency,
+                                )}
+                              </td>
                               <td className="tabular-nums" style={{ fontWeight: 700, color: 'var(--ok)' }}>
-                                +{formatMoney(Math.max(0, row.gross_amount - row.payment_fee), row.currency)}
+                                +{formatMoney(
+                                  Math.max(0, row.gross_amount - row.payment_fee) -
+                                    Math.round(
+                                      Math.max(0, row.gross_amount - row.payment_fee) *
+                                        (row.order_type === 'ticket'
+                                          ? finances.summary.ticketCommissionPercent
+                                          : finances.summary.voteCommissionPercent) / 100,
+                                    ),
+                                  row.currency,
+                                )}
                               </td>
                               <td style={{ color: '#6B7280', fontSize: '0.78rem' }}>{formatDateShort(row.created_at)}</td>
                             </tr>
@@ -2288,9 +2392,31 @@ export const OrganizerDashboard: React.FC<{
                         <label className="vl-label">Nom du titulaire du numéro</label>
                         <input type="text" required className="vl-input" value={payoutHolderName} onChange={(e) => setPayoutHolderName(e.target.value)} />
                       </div>
-                      <p className="text-soft" style={{ fontSize: '0.77rem' }}>
-                        Commission au retrait : 15 % sur la part des votes et 10 % sur la part des billets. Seuls les revenus d’événements clôturés sont retirables.
-                      </p>
+                      {(() => {
+                        const requested = Math.max(0, Math.floor(Number(payoutAmount) || 0));
+                        const voteAvailable = finances.summary.availableVoteBalance;
+                        const ticketAvailable = finances.summary.availableTicketBalance;
+                        const availableTotal = voteAvailable + ticketAvailable;
+                        const votePart = availableTotal > 0
+                          ? Math.min(requested, Math.round((requested * voteAvailable) / availableTotal))
+                          : 0;
+                        const ticketPart = Math.max(0, requested - votePart);
+                        const commission = Math.round((votePart * finances.summary.voteCommissionPercent) / 100) +
+                          Math.round((ticketPart * finances.summary.ticketCommissionPercent) / 100);
+                        return (
+                          <div className="dash-card" style={{ padding: 12, display: 'grid', gap: 5, fontSize: '0.8rem' }}>
+                            <div>Montant demandé (brut) : <strong>{formatMoney(requested, 'XOF')}</strong></div>
+                            <div>
+                              Commission ({finances.summary.voteCommissionPercent} % votes · {finances.summary.ticketCommissionPercent} % billets) :{' '}
+                              <strong>{formatMoney(commission, 'XOF')}</strong>
+                            </div>
+                            <div>Net à verser : <strong>{formatMoney(Math.max(0, requested - commission), 'XOF')}</strong></div>
+                            <p className="text-soft" style={{ margin: 0 }}>
+                              La commission est prélevée au moment du retrait. Les revenus ne sont retirables qu’après la clôture de l’événement.
+                            </p>
+                          </div>
+                        );
+                      })()}
                       <button type="submit" className="btn btn-dark" disabled={payoutSaving}>
                         {payoutSaving ? 'Envoi en cours…' : 'Envoyer la demande'}
                       </button>
@@ -2360,12 +2486,12 @@ export const OrganizerDashboard: React.FC<{
                   {/* 6 KPI Cards Row */}
                   <div className="dash-reports-kpis">
                     <div className="dash-kpi-card is-dark">
-                      <div className="dash-kpi-label">Net organisateur</div>
+                      <div className="dash-kpi-label">Votre revenu net</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(overview.kpis.netRevenue, 'XOF')}</div>
                       <div className="dash-kpi-sub">après commission</div>
                     </div>
                     <div className="dash-kpi-card">
-                      <div className="dash-kpi-label">Chiffre brut</div>
+                      <div className="dash-kpi-label">Montant encaissé</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(overview.kpis.grossRevenue, 'XOF')}</div>
                     </div>
                     <div className="dash-kpi-card">
@@ -2374,7 +2500,7 @@ export const OrganizerDashboard: React.FC<{
                       <div className="dash-kpi-sub">passerelles Mobile Money</div>
                     </div>
                     <div className="dash-kpi-card">
-                      <div className="dash-kpi-label">Commission {config.siteName}</div>
+                      <div className="dash-kpi-label">Commission VotesLab</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(overview.kpis.commission, 'XOF')}</div>
                     </div>
                     <div className="dash-kpi-card">

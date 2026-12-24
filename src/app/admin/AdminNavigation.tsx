@@ -12,7 +12,6 @@ const links: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin/kyc', label: 'KYC', icon: 'idCard' },
   { href: '/admin/utilisateurs', label: 'Utilisateurs', icon: 'users' },
   { href: '/admin/evenements', label: 'Événements', icon: 'calendar' },
-  { href: '/admin/notifications', label: 'Notifications', icon: 'bell' },
 ];
 
 export function AdminNavigation() {
@@ -83,16 +82,13 @@ export function AdminNavigation() {
         <span className="admin-nav-link-icon"><Icon name={icon} size={18} /></span>
         <span>{label}</span>
         {((href === '/admin/kyc' && (pendingKyc ?? 0) > 0) ||
-          (href === '/admin/evenements' && (pendingEvents ?? 0) > 0) ||
-          (href === '/admin/notifications' && unreadNotifications > 0)) && (
+          (href === '/admin/evenements' && (pendingEvents ?? 0) > 0)) && (
           <span className="admin-nav-badge" aria-label={
             href === '/admin/kyc'
               ? `${pendingKyc} demande(s) KYC en attente`
-              : href === '/admin/evenements'
-                ? `${pendingEvents} événement(s) en attente de validation`
-                : `${unreadNotifications} notification(s) non lue(s)`
+              : `${pendingEvents} événement(s) en attente de validation`
           }>
-            {href === '/admin/kyc' ? pendingKyc : href === '/admin/evenements' ? pendingEvents : unreadNotifications}
+            {href === '/admin/kyc' ? pendingKyc : pendingEvents}
           </span>
         )}
       </Link>
@@ -110,16 +106,39 @@ export function AdminNavigation() {
           <p className="admin-nav-heading">Menu principal</p>
           {renderLinks()}
         </nav>
-        <div className="admin-sidebar-footer">
-          <button type="button" className="admin-logout" onClick={() => void logout()} disabled={loggingOut}>
-            <Icon name="logout" size={17} />
-            <span>{loggingOut ? 'Déconnexion…' : 'Déconnexion'}</span>
-          </button>
-          {(logoutError || refreshError) && (
-            <span className="admin-nav-error" role="status">{logoutError || refreshError}</span>
-          )}
-        </div>
       </aside>
+      <div className="admin-topbar">
+        <div className="admin-topbar-actions">
+          <Link
+            className="admin-top-action"
+            href="/admin/notifications"
+            aria-label={unreadNotifications > 0
+              ? `Notifications, ${unreadNotifications} non lues`
+              : 'Notifications'}
+            title="Notifications"
+          >
+            <Icon name="bell" size={19} />
+            {unreadNotifications > 0 && (
+              <span className="admin-top-badge" aria-hidden="true">
+                {unreadNotifications > 99 ? '99+' : unreadNotifications}
+              </span>
+            )}
+          </Link>
+          <button
+            type="button"
+            className="admin-logout"
+            onClick={() => void logout()}
+            disabled={loggingOut}
+            aria-label={loggingOut ? 'Déconnexion en cours' : 'Déconnexion'}
+            title={loggingOut ? 'Déconnexion en cours' : 'Déconnexion'}
+          >
+            <Icon name="logout" size={18} />
+          </button>
+        </div>
+        {(logoutError || refreshError) && (
+          <span className="admin-nav-error" role="status">{logoutError || refreshError}</span>
+        )}
+      </div>
       <nav className="admin-mobile-nav" aria-label="Navigation admin mobile">
         {renderLinks()}
       </nav>

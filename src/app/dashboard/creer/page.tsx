@@ -4,6 +4,7 @@ import { use } from 'react';
 import { OrganizerDashboard } from '../_components/OrganizerDashboard';
 import { usePublicRuntime } from '@/hooks/usePublicRuntime';
 import { logoutAndRedirect } from '@/lib/auth';
+import { getActiveSession } from '../../../../server/session.ts';
 
 export default function Page({
   searchParams,

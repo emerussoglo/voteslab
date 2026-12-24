@@ -1,12 +1,15 @@
 import 'express-async-errors';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { InStatement } from '@libsql/client';
 import {
   ADMIN_PASSCODE,
   DEFAULT_COUNTRIES,
   PLATFORM_COMMISSION_BPS,
+  SESSION_SECRET,
   SITE_NAME,
+  TICKET_COMMISSION_PERCENT,
+  VOTE_COMMISSION_PERCENT,
 } from './config.ts';
 import { calculatePayoutAmounts } from './payouts.ts';
 import {
@@ -22,7 +25,7 @@ import {
   type SessionPayload,
 } from './crypto.ts';
 import { db } from './db.ts';
-import { notify, notifyAdmins } from './notifications.ts';
+import { notify, notifyAdmins, sendTransactionalEmail } from './notifications.ts';
 import { getActiveSession, revokeSession } from './session.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
 import {
@@ -62,6 +65,20 @@ function maskPhone(phone: string): string {
   const digits = phone.replace(/\D/g, '');
   if (!digits) return 'Masqué';
   return `${'•'.repeat(Math.max(4, digits.length - 2))}${digits.slice(-2)}`;
+}
+
+function hashResetIdentifier(value: string): string {
+  return createHmac('sha256', SESSION_SECRET).update(value).digest('hex');
+}
+
+function hashResetCode(requestId: string, code: string): string {
+  return createHmac('sha256', SESSION_SECRET).update(`${requestId}:${code}`).digest('hex');
+}
+
+function matchesResetCode(expectedHash: string, requestId: string, code: string): boolean {
+  const expected = Buffer.from(expectedHash, 'hex');
+  const supplied = Buffer.from(hashResetCode(requestId, code), 'hex');
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -968,6 +985,7 @@ export function createApiRouter(): express.Router {
         starts_at: ev.starts_at,
         ends_at: ev.ends_at,
         cover_image: ev.cover_image,
+        badge_enabled: Number(ev.badge_enabled || 0),
         vote_price: settings.show_vote_price ? Number(ev.vote_price) : Number(ev.vote_price),
         currency: ev.currency,
         stage_mode: ev.stage_mode,
@@ -1887,6 +1905,191 @@ export function createApiRouter(): express.Router {
     res.status(201).json({ ok: true, role });
   });
 
+  router.post('/auth/password-reset/request', async (req, res) => {
+    const genericResponse = {
+      ok: true,
+      message: 'Si un compte correspond à cette adresse, un code de réinitialisation sera envoyé.',
+    };
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const emailHash = hashResetIdentifier(email);
+    const ipHash = hashResetIdentifier(ip);
+    const ipAllowed = checkRateLimit(`password-reset-ip:${ipHash}`, 10, 60 * 60 * 1000);
+    const emailAllowed = checkRateLimit(`password-reset-email:${emailHash}`, 3, 60 * 60 * 1000);
+    if (!ipAllowed || !emailAllowed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.json(genericResponse);
+      return;
+    }
+
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const [emailRequestCount, ipRequestCount] = await Promise.all([
+      db.execute({
+        sql: 'SELECT COUNT(*) AS count FROM password_reset_codes WHERE email_hash = ? AND created_at >= ?',
+        args: [emailHash, hourAgo],
+      }),
+      db.execute({
+        sql: 'SELECT COUNT(*) AS count FROM password_reset_codes WHERE ip_hash = ? AND created_at >= ?',
+        args: [ipHash, hourAgo],
+      }),
+    ]);
+    if (
+      Number(emailRequestCount.rows[0]?.count || 0) >= 3 ||
+      Number(ipRequestCount.rows[0]?.count || 0) >= 10
+    ) {
+      res.json(genericResponse);
+      return;
+    }
+
+    const userResult = await db.execute({
+      sql: `SELECT id, email, name FROM users WHERE lower(email) = ? AND status = 'active' LIMIT 1`,
+      args: [email],
+    });
+    const user = userResult.rows[0];
+    const requestId = generateId('prc');
+    const code = user ? String(randomInt(0, 1_000_000)).padStart(6, '0') : null;
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+    await db.execute({
+      sql: `UPDATE password_reset_codes SET used_at = ?
+            WHERE email_hash = ? AND used_at IS NULL`,
+      args: [createdAt, emailHash],
+    });
+    await db.execute({
+      sql: `INSERT INTO password_reset_codes
+              (id, user_id, email_hash, ip_hash, code_hash, expires_at, attempts, created_at, used_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL)`,
+      args: [
+        requestId,
+        user?.id ? String(user.id) : null,
+        emailHash,
+        ipHash,
+        code ? hashResetCode(requestId, code) : null,
+        expiresAt,
+        createdAt,
+      ],
+    });
+    if (user && code) {
+      await sendTransactionalEmail({
+        to: String(user.email),
+        name: String(user.name || ''),
+        subject: 'Votre code de réinitialisation VotesLab',
+        message: 'Saisissez ce code pour choisir un nouveau mot de passe. Il est valable pendant 10 minutes et ne peut être utilisé qu’une seule fois.',
+        type: 'password_reset',
+        link: '/connexion',
+        highlightCode: code,
+      });
+    }
+    res.json(genericResponse);
+  });
+
+  router.post('/auth/password-reset/verify', async (req, res) => {
+    const email = sanitizeText(req.body?.email, 120).toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      !/^\d{6}$/.test(code) ||
+      newPassword.length < 8 ||
+      newPassword.length > 128
+    ) {
+      res.status(400).json({ error: 'Code invalide ou expiré.' });
+      return;
+    }
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(`password-reset-verify:${hashResetIdentifier(ip)}`, 20, 60 * 60 * 1000)) {
+      res.status(400).json({ error: 'Code invalide ou expiré.' });
+      return;
+    }
+
+    const emailHash = hashResetIdentifier(email);
+    const transaction = await db.transaction('write');
+    let user: Record<string, unknown> | undefined;
+    const invalidCode = () => res.status(400).json({ error: 'Code invalide ou expiré.' });
+    try {
+      const requestResult = await transaction.execute({
+        sql: `SELECT id, user_id, code_hash, expires_at, attempts
+              FROM password_reset_codes
+              WHERE email_hash = ? AND used_at IS NULL
+              ORDER BY created_at DESC LIMIT 1`,
+        args: [emailHash],
+      });
+      const resetRequest = requestResult.rows[0];
+      const notExpired = resetRequest && new Date(String(resetRequest.expires_at)).getTime() > Date.now();
+      const attempts = Number(resetRequest?.attempts || 0);
+      const storedHash = String(resetRequest?.code_hash || '');
+      const correctCode = Boolean(
+        resetRequest &&
+        resetRequest.user_id &&
+        notExpired &&
+        attempts < 5 &&
+        storedHash &&
+        matchesResetCode(storedHash, String(resetRequest.id), code),
+      );
+
+      if (!correctCode) {
+        if (resetRequest && notExpired && attempts < 5) {
+          await transaction.execute({
+            sql: `UPDATE password_reset_codes SET attempts = attempts + 1
+                  WHERE id = ? AND used_at IS NULL AND attempts < 5`,
+            args: [resetRequest.id],
+          });
+        }
+        await transaction.commit();
+        invalidCode();
+        return;
+      }
+
+      const userResult = await transaction.execute({
+        sql: `SELECT id, email, name FROM users WHERE id = ? AND status = 'active' LIMIT 1`,
+        args: [resetRequest.user_id],
+      });
+      user = userResult.rows[0] as Record<string, unknown> | undefined;
+      if (!user) {
+        await transaction.rollback();
+        invalidCode();
+        return;
+      }
+      const userId = String(user.id);
+      const now = new Date().toISOString();
+      const consumed = await transaction.execute({
+        sql: `UPDATE password_reset_codes SET used_at = ?
+              WHERE id = ? AND used_at IS NULL AND attempts < 5 AND expires_at > ?`,
+        args: [now, resetRequest.id, now],
+      });
+      if (consumed.rowsAffected !== 1) {
+        await transaction.rollback();
+        invalidCode();
+        return;
+      }
+      await transaction.execute({
+        sql: 'UPDATE users SET password_hash = ? WHERE id = ?',
+        args: [hashPassword(newPassword), userId],
+      });
+      await transaction.execute({
+        sql: `UPDATE auth_sessions SET revoked_at = ?
+              WHERE user_id = ? AND revoked_at IS NULL`,
+        args: [now, userId],
+      });
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+
+    if (user) {
+      await sendTransactionalEmail({
+        to: String(user.email),
+        name: String(user.name || ''),
+        subject: 'Mot de passe modifié',
+        message: 'Le mot de passe de votre compte VotesLab vient d’être modifié. Toutes vos sessions précédentes ont été déconnectées.',
+        type: 'password_changed',
+        link: '/connexion',
+      });
+    }
+    res.json({ ok: true });
+  });
+
   router.post('/auth/login', async (req, res) => {
     const ip = req.ip || 'unknown';
     if (!checkRateLimit(`login:${ip}`, 10, 60_000)) {
@@ -1994,10 +2197,22 @@ export function createApiRouter(): express.Router {
       db.execute({
         sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
                    COALESCE(SUM(payment_fee), 0) as fees,
-                   0 as commissions,
-                   COALESCE(SUM(gross_amount - payment_fee), 0) as net
-            FROM transactions_ledger WHERE organization_id = ?`,
-        args: [orgId],
+                   COALESCE(SUM(CASE WHEN o.type = 'ticket'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as commission,
+                   COALESCE(SUM(l.gross_amount - l.payment_fee - CASE WHEN o.type = 'ticket'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as net
+            FROM transactions_ledger l
+            JOIN orders o ON o.id = l.order_id
+            WHERE l.organization_id = ?`,
+        args: [
+          TICKET_COMMISSION_PERCENT,
+          VOTE_COMMISSION_PERCENT,
+          TICKET_COMMISSION_PERCENT,
+          VOTE_COMMISSION_PERCENT,
+          orgId,
+        ],
       }),
       db.execute({
         sql: `SELECT o.*, e.title as event_title, e.type as event_type
@@ -2158,7 +2373,7 @@ export function createApiRouter(): express.Router {
         netRevenue,
         grossRevenue: Number(ledgerRes.rows[0]?.gross ?? 0),
         paymentFee: Number(ledgerRes.rows[0]?.fees ?? 0),
-        commission: Number(paidOutRes.rows[0]?.commissions ?? 0),
+        commission: Number(ledgerRes.rows[0]?.commission ?? 0),
         ticketsSold: totalTickets,
         candidatesCount: totalCandidates,
         failedPayments: failedCount,
@@ -2407,6 +2622,7 @@ export function createApiRouter(): express.Router {
         type: 'scanner_invitation',
         title: `Invitation contrôleur — ${String(event.rows[0]?.title || 'VotesLab')}`,
         message: `On vous a attribué le rôle de contrôleur de QR code pour l’événement « ${String(event.rows[0]?.title || '')} ». Inscrivez-vous avec cet email pour accéder au scan. Invitation envoyée par ${String(addedBy.rows[0]?.name || 'VotesLab')}. ${new URL(signupUrl, process.env.PUBLIC_APP_URL || 'https://voteslab.com').toString()}`,
+        link: signupUrl,
         emailMode: 'immediate',
       }).catch((error: unknown) => console.error('Could not notify the new collaborator:', error));
       res.status(202).json({ ok: true, pending: true, signupUrl });
@@ -2536,12 +2752,11 @@ export function createApiRouter(): express.Router {
       res.status(403).json({ error: 'La publication directe est réservée à l’administration.' });
       return;
     }
-    if (
-      (body.publishNow || submitForReview) &&
-      req.session?.role !== 'super_admin' &&
-      !(await organizationHasApprovedKyc(orgId))
-    ) {
-      res.status(403).json({ error: 'Votre identité doit être approuvée avant de soumettre un événement. Vous pouvez toujours enregistrer un brouillon.' });
+    if (req.session?.role !== 'super_admin' && !(await organizationHasApprovedKyc(orgId))) {
+      res.status(403).json({
+        error: 'Vérifiez votre identité avant de créer ou soumettre un événement.',
+        code: 'KYC_REQUIRED',
+      });
       return;
     }
     const title = sanitizeText(body.title, 160);
@@ -2630,8 +2845,8 @@ export function createApiRouter(): express.Router {
 
     const creationStatements: { sql: string; args: (string | number)[] }[] = [];
     creationStatements.push({
-      sql: `INSERT INTO events (id, organization_id, slug, title, description, country, city, category_tag, type, status, starts_at, ends_at, cover_image, logo_image, accent_choice, vote_price, currency, is_featured, stage_mode, current_stage, jury_weight_pct, visibility, vote_mode, rules_text, venue, address, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '#2F5BFF', ?, ?, 0, ?, 'finale', ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO events (id, organization_id, slug, title, description, country, city, category_tag, type, status, starts_at, ends_at, cover_image, logo_image, accent_choice, vote_price, currency, is_featured, stage_mode, current_stage, jury_weight_pct, visibility, vote_mode, rules_text, venue, address, created_at, badge_enabled)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '#2F5BFF', ?, ?, 0, ?, 'finale', ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         eventId,
         orgId,
@@ -2657,6 +2872,7 @@ export function createApiRouter(): express.Router {
         sanitizeText(body.venue, 120),
         sanitizeText(body.address, 200),
         nowIso,
+        body.type === 'ticket' && body.badgeEnabled ? 1 : 0,
       ],
     });
 
@@ -2889,6 +3105,10 @@ export function createApiRouter(): express.Router {
       visits,
       auditLogs,
       accessRole,
+      commissionRates: {
+        vote: VOTE_COMMISSION_PERCENT,
+        ticket: TICKET_COMMISSION_PERCENT,
+      },
     });
   });
 
@@ -3022,7 +3242,7 @@ export function createApiRouter(): express.Router {
       sql: `UPDATE events SET
               title = ?, description = ?, rules_text = ?, category_tag = ?, visibility = ?, vote_mode = ?, vote_price = ?, currency = ?,
               starts_at = ?, ends_at = ?, venue = ?, address = ?, city = ?, country = ?, cover_image = ?, logo_image = ?,
-              status = ?, rejection_reason = CASE WHEN status = 'rejected' THEN NULL ELSE rejection_reason END,
+              status = ?, badge_enabled = ?, rejection_reason = CASE WHEN status = 'rejected' THEN NULL ELSE rejection_reason END,
               current_stage = ?, jury_weight_pct = ?
             WHERE id = ?`,
       args: [
@@ -3043,6 +3263,7 @@ export function createApiRouter(): express.Router {
         coverImage,
         logoImage,
         allowedStatus,
+        b.badgeEnabled === undefined ? Number(ev.badge_enabled || 0) : b.badgeEnabled ? 1 : 0,
         sanitizeText(b.current_stage, 32) || ev.current_stage,
         Number(b.jury_weight_pct ?? ev.jury_weight_pct),
         eventId,
@@ -3711,31 +3932,55 @@ export function createApiRouter(): express.Router {
       db.execute({
         sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
                    COALESCE(SUM(payment_fee), 0) as payment_fee,
-                   0 as commission,
-                   COALESCE(SUM(gross_amount - payment_fee), 0) as net
-            FROM transactions_ledger WHERE organization_id = ?`,
-        args: [orgId],
+                   COALESCE(SUM(CASE WHEN o.type = 'ticket'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as commission,
+                   COALESCE(SUM(l.gross_amount - l.payment_fee - CASE WHEN o.type = 'ticket'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as net
+            FROM transactions_ledger l
+            JOIN orders o ON o.id = l.order_id
+            WHERE l.organization_id = ?`,
+        args: [
+          TICKET_COMMISSION_PERCENT,
+          VOTE_COMMISSION_PERCENT,
+          TICKET_COMMISSION_PERCENT,
+          VOTE_COMMISSION_PERCENT,
+          orgId,
+        ],
       }),
       db.execute({
         sql: `SELECT COALESCE(SUM(amount), 0) as total,
-                     COALESCE(SUM(commission_amount), 0) as commissions
+                     COALESCE(SUM(commission_amount), 0) as commissions,
+                     COALESCE(SUM(vote_amount), 0) as vote_amount,
+                     COALESCE(SUM(ticket_amount), 0) as ticket_amount
               FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
+        sql: `SELECT o.type, COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
               FROM transactions_ledger l
               JOIN orders o ON o.id = l.order_id
               JOIN events e ON e.id = o.event_id
               WHERE l.organization_id = ?
                 AND (e.status IN ('ended', 'closed')
-                  OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))`,
+                  OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))
+              GROUP BY o.type`,
         args: [orgId, new Date().toISOString()],
       }),
     ]);
 
     const netTotal = Number(totals.rows[0]?.net ?? 0);
-    const withdrawn = Number(paidOut.rows[0]?.total ?? 0);
+    const availableVoteBalance = Math.max(
+      0,
+      Number(eligibleBalance.rows.find((row) => row.type === 'vote')?.total || 0) -
+        Number(paidOut.rows[0]?.vote_amount || 0),
+    );
+    const availableTicketBalance = Math.max(
+      0,
+      Number(eligibleBalance.rows.find((row) => row.type === 'ticket')?.total || 0) -
+        Number(paidOut.rows[0]?.ticket_amount || 0),
+    );
 
     res.json({
       organization: orgRes.rows[0]
@@ -3744,9 +3989,14 @@ export function createApiRouter(): express.Router {
       summary: {
         gross: Number(totals.rows[0]?.gross ?? 0),
         paymentFee: Number(totals.rows[0]?.payment_fee ?? 0),
-        commission: Number(paidOut.rows[0]?.commissions ?? 0),
+        commission: Number(totals.rows[0]?.commission ?? 0),
+        commissionPaid: Number(paidOut.rows[0]?.commissions ?? 0),
         net: netTotal,
-        availableBalance: Math.max(0, Number(eligibleBalance.rows[0]?.total ?? 0) - withdrawn),
+        availableBalance: Math.max(0, availableVoteBalance + availableTicketBalance),
+        availableVoteBalance,
+        availableTicketBalance,
+        voteCommissionPercent: VOTE_COMMISSION_PERCENT,
+        ticketCommissionPercent: TICKET_COMMISSION_PERCENT,
       },
       ledger: ledgerRes.rows,
       payouts: payoutsRes.rows,
@@ -3811,13 +4061,22 @@ export function createApiRouter(): express.Router {
         args: [orgId, new Date().toISOString()],
       });
       const withdrawnRes = await transaction.execute({
-        sql: `SELECT COALESCE(SUM(amount), 0) as total
+        sql: `SELECT COALESCE(SUM(vote_amount), 0) as vote_amount,
+                     COALESCE(SUM(ticket_amount), 0) as ticket_amount
               FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
         args: [orgId],
       });
-      const voteBalance = Number(eligibleRes.rows.find((row) => row.type === 'vote')?.amount ?? 0);
-      const ticketBalance = Number(eligibleRes.rows.find((row) => row.type === 'ticket')?.amount ?? 0);
-      const available = Math.max(0, voteBalance + ticketBalance - Number(withdrawnRes.rows[0]?.total ?? 0));
+      const voteBalance = Math.max(
+        0,
+        Number(eligibleRes.rows.find((row) => row.type === 'vote')?.amount ?? 0) -
+          Number(withdrawnRes.rows[0]?.vote_amount ?? 0),
+      );
+      const ticketBalance = Math.max(
+        0,
+        Number(eligibleRes.rows.find((row) => row.type === 'ticket')?.amount ?? 0) -
+          Number(withdrawnRes.rows[0]?.ticket_amount ?? 0),
+      );
+      const available = voteBalance + ticketBalance;
       if (reqAmount > available) {
         await transaction.rollback();
         res.status(400).json({ error: `Solde disponible insuffisant (${available} XOF). Les revenus deviennent retirables après la clôture de l’événement.` });
@@ -3874,7 +4133,9 @@ export function createApiRouter(): express.Router {
       throw error;
     }
 
-    const payoutAdminMessage = `Demande de retrait de ${reqAmount} ${payoutCountry.currency} par l’organisateur.`;
+    const payoutAdminMessage =
+      `Nouvelle demande de retrait : montant brut ${reqAmount} ${payoutCountry.currency}, ` +
+      `commission ${commissionAmount} ${payoutCountry.currency}, net à verser ${netAmount} ${payoutCountry.currency}.`;
     await notifyAdmins({
       type: 'payout_requested',
       title: 'Nouvelle demande de retrait',
@@ -4428,7 +4689,7 @@ export function createApiRouter(): express.Router {
   });
 
   router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
-    const [counts, financials, payoutCommissions] = await Promise.all([
+    const [counts, financials, payoutCommissions, payoutRequests] = await Promise.all([
       db.execute(
         `SELECT
            (SELECT COUNT(*) FROM users) AS users,
@@ -4453,6 +4714,16 @@ export function createApiRouter(): express.Router {
          WHERE status IN ('paid', 'pending', 'approved')
          GROUP BY currency`,
       ),
+      db.execute({
+        sql: `SELECT p.id, p.amount, p.currency, p.status, p.method, p.account_details,
+                     p.commission_amount, p.net_amount, p.requested_at,
+                     o.name AS organization_name
+              FROM payouts p
+              JOIN organizations o ON o.id = p.organization_id
+              WHERE p.status IN ('pending', 'approved')
+              ORDER BY p.requested_at DESC
+              LIMIT 100`,
+      }),
     ]);
     const payoutCommissionByCurrency = new Map(
       payoutCommissions.rows.map((row) => [String(row.currency), Number(row.commission)]),
@@ -4461,7 +4732,7 @@ export function createApiRouter(): express.Router {
       ...row,
       commission: payoutCommissionByCurrency.get(String(row.currency)) || 0,
     }));
-    res.json({ counts: counts.rows[0], financials: mergedFinancials });
+    res.json({ counts: counts.rows[0], financials: mergedFinancials, payoutRequests: payoutRequests.rows });
   });
 
   router.get('/admin/users', requireSuperAdmin, async (req, res) => {

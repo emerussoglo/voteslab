@@ -1,4 +1,5 @@
 import { createClient, type Client } from '@libsql/client';
+import { VOTE_COMMISSION_PERCENT } from './config.ts';
 
 const dbUrl = process.env.TURSO_DATABASE_URL || 'file:voteslab.db';
 const dbAuthToken = process.env.TURSO_AUTH_TOKEN || undefined;
@@ -41,7 +42,7 @@ async function ensureDefaultPlans(): Promise<void> {
     {
       id: 'plan_starter',
       name: 'Starter',
-      commissionBp: 1200,
+      commissionBp: VOTE_COMMISSION_PERCENT * 100,
       options: {
         earlyPayout: false,
         maxEvents: 3,
@@ -54,7 +55,7 @@ async function ensureDefaultPlans(): Promise<void> {
     {
       id: 'plan_pro',
       name: 'Pro',
-      commissionBp: 850,
+      commissionBp: VOTE_COMMISSION_PERCENT * 100,
       options: {
         earlyPayout: true,
         maxEvents: 25,
@@ -67,7 +68,7 @@ async function ensureDefaultPlans(): Promise<void> {
     {
       id: 'plan_custom',
       name: 'Sur mesure',
-      commissionBp: 600,
+      commissionBp: VOTE_COMMISSION_PERCENT * 100,
       options: {
         earlyPayout: true,
         maxEvents: 999,

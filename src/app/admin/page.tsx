@@ -13,7 +13,7 @@ interface AdminSummary {
     votes: number;
     tickets_sold: number;
   };
-  financials: { currency: string; gross: number; commission: number }[];
+  financials: { currency: string; gross: number; commission: number; donations_gross: number; donationCommission: number }[];
   payoutRequests: {
     id: string;
     amount: number;
@@ -81,16 +81,24 @@ export default function AdminOverviewPage() {
             <strong>{loading || !summary ? '—' : Number(summary.counts[key] || 0).toLocaleString('fr-FR')}</strong>
           </article>
         ))}
-        {(['gross', 'commission'] as const).map((metric) => (
+        {(['gross', 'commission', 'donations_gross', 'donationCommission'] as const).map((metric) => (
           <article className="admin-metric-card" key={metric}>
-            <span>{metric === 'gross' ? 'Volume brut' : 'Commissions générées'}</span>
+            <span>
+              {metric === 'gross' ? 'Volume brut' : metric === 'commission' ? 'Commissions générées' : metric === 'donations_gross' ? 'Dons encaissés' : 'Commissions sur dons'}
+            </span>
             {loading || !summary ? <strong>—</strong> : (
               <div className="admin-money-list">
                 {summary.financials.length === 0
                   ? <strong>{amount(0, 'XOF')}</strong>
                   : summary.financials.map((row) => (
                     <strong key={row.currency}>
-                      {amount(metric === 'gross' ? row.gross : row.commission, row.currency)}
+                      {amount(
+                        metric === 'gross' ? row.gross
+                          : metric === 'commission' ? row.commission
+                            : metric === 'donations_gross' ? row.donations_gross
+                              : row.donationCommission,
+                        row.currency,
+                      )}
                     </strong>
                   ))}
               </div>

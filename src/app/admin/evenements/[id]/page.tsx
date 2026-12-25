@@ -35,10 +35,21 @@ interface EventReview {
   categories: { id: string; name: string; description: string }[];
   candidates: { id: string; name: string; number: string; bio: string; photo: string; category_id: string }[];
   ticketTypes: { id: string; name: string; description: string; price: number; stock: number; sales_start: string; sales_end: string }[];
+  donationCampaign: { goal_amount: number | null; suggested_amounts_json: string; allow_custom_amount: number } | null;
 }
 
 const dateText = (value: string) =>
   new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+
+const parseSuggestedAmounts = (json: string): number[] => {
+  try {
+    const parsed: unknown = JSON.parse(json || '[]');
+    return Array.isArray(parsed) ? parsed.map(Number).filter(Number.isFinite) : [];
+  } catch (error) {
+    console.error('Unable to parse suggested campaign amounts:', error);
+    return [];
+  }
+};
 
 export default function AdminEventReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -88,7 +99,7 @@ export default function AdminEventReviewPage({ params }: { params: Promise<{ id:
     return <main className="admin-page"><div className="admin-alert" role="alert">{error || 'Événement introuvable.'}</div></main>;
   }
 
-  const { event, settings, categories, candidates, ticketTypes } = data;
+  const { event, settings, categories, candidates, ticketTypes, donationCampaign } = data;
 
   return (
     <main className="admin-page">
@@ -105,20 +116,27 @@ export default function AdminEventReviewPage({ params }: { params: Promise<{ id:
         <h2>Aperçu</h2>
         {event.cover_image && <img className="admin-event-cover" src={event.cover_image} alt={`Couverture de ${event.title}`} />}
         <dl className="admin-details">
-          <div><dt>Type</dt><dd>{event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</dd></div>
+          <div><dt>Type</dt><dd>{event.type === 'donation' ? 'Campagne de dons' : event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</dd></div>
           <div><dt>Statut</dt><dd>{event.status}</dd></div>
           <div><dt>Pays / ville</dt><dd>{event.country} · {event.city || '—'}</dd></div>
           <div><dt>Catégorie</dt><dd>{event.category_tag || '—'}</dd></div>
           <div><dt>Début</dt><dd>{dateText(event.starts_at)}</dd></div>
           <div><dt>Fin</dt><dd>{dateText(event.ends_at)}</dd></div>
           <div><dt>Lieu</dt><dd>{[event.venue, event.address].filter(Boolean).join(' · ') || '—'}</dd></div>
-          {event.type !== 'ticket' && <div><dt>Vote</dt><dd>{event.vote_mode} · {Number(event.vote_price).toLocaleString('fr-FR')} {event.currency}</dd></div>}
+          {event.type !== 'ticket' && event.type !== 'donation' && <div><dt>Vote</dt><dd>{event.vote_mode} · {Number(event.vote_price).toLocaleString('fr-FR')} {event.currency}</dd></div>}
         </dl>
         <h3 className="admin-subheading">Description</h3>
         <p>{event.description || event.rules_text || 'Aucune description.'}</p>
+        {event.type === 'donation' && donationCampaign && (
+          <dl className="admin-details">
+            <div><dt>Objectif de collecte</dt><dd>{donationCampaign.goal_amount ? `${Number(donationCampaign.goal_amount).toLocaleString('fr-FR')} ${event.currency}` : 'Aucun objectif défini'}</dd></div>
+            <div><dt>Montants suggérés</dt><dd>{parseSuggestedAmounts(donationCampaign.suggested_amounts_json).map((amount) => amount.toLocaleString('fr-FR')).join(' · ') || 'Aucun'}</dd></div>
+            <div><dt>Montant libre</dt><dd>{donationCampaign.allow_custom_amount ? 'Autorisé' : 'Désactivé'}</dd></div>
+          </dl>
+        )}
       </section>
 
-      {event.type !== 'ticket' && (
+      {event.type !== 'ticket' && event.type !== 'donation' && (
         <section className="admin-panel">
           <h2>Candidats et catégories</h2>
           {categories.map((category) => (
@@ -141,7 +159,7 @@ export default function AdminEventReviewPage({ params }: { params: Promise<{ id:
         </section>
       )}
 
-      {event.type !== 'vote' && (
+      {event.type !== 'vote' && event.type !== 'donation' && (
         <section className="admin-panel">
           <h2>Types de billets</h2>
           {ticketTypes.length ? ticketTypes.map((ticket) => (

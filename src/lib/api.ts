@@ -39,7 +39,16 @@ export async function apiFetch<T = unknown>(url: string, options: RequestInit = 
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError((data as { error?: string }).error || `Erreur serveur (${res.status})`, res.status);
+    const errorData = data as { error?: string; code?: string };
+    if (
+      res.status === 401 &&
+      errorData.code === 'SESSION_EXPIRED' &&
+      typeof window !== 'undefined' &&
+      window.location.pathname !== '/connexion'
+    ) {
+      window.location.replace('/connexion?expired=1');
+    }
+    throw new ApiError(errorData.error || `Erreur serveur (${res.status})`, res.status);
   }
   return data as T;
 }

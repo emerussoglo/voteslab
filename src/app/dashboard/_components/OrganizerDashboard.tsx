@@ -5,6 +5,7 @@ import { CountryFlag } from '../../../components/CountryFlag';
 import { TicketEventFormPage, VoteFormPage } from './DashboardEditors';
 import { EventManagerPanel } from './EventManagerPanel';
 import { TicketScannerPage } from './TicketScannerPage';
+import { DonationCampaignsPanel } from './DonationCampaignsPanel';
 import { Icon, type IconName } from '../../../components/Icons';
 import { PegtopLoader } from '../../../components/PegtopLoader';
 import type { AppConfig } from '../../../components/PublicLayout';
@@ -45,6 +46,9 @@ interface DashboardOrder {
   phone: string;
   aggregator_ref: string;
   created_at: string;
+  payment_fee: number | null;
+  platform_commission: number | null;
+  organizer_net: number | null;
 }
 
 interface OverviewPayload {
@@ -74,6 +78,7 @@ interface OverviewPayload {
     selfieName?: string;
   };
   availableBalance: number;
+  commissionRates: { vote: number; ticket: number; donation: number };
   notifications: DashboardNotification[];
   teamEvents: TeamEventSummary[];
   organization: {
@@ -145,8 +150,10 @@ interface FinancesPayload {
     availableBalance: number;
     availableVoteBalance: number;
     availableTicketBalance: number;
+    availableDonationBalance: number;
     voteCommissionPercent: number;
     ticketCommissionPercent: number;
+    donationCommissionPercent: number;
   };
   ledger: {
     id: string;
@@ -184,6 +191,7 @@ export type DashTab =
   | 'wallet'
   | 'payouts'
   | 'reports'
+  | 'donations'
   | 'kyc'
   | 'team'
   | 'security'
@@ -197,6 +205,7 @@ export const DASHBOARD_TAB_PATHS: Record<DashTab, string> = {
   wallet: '/dashboard/portefeuille',
   payouts: '/dashboard/retraits',
   reports: '/dashboard/rapports',
+  donations: '/dashboard/dons',
   kyc: '/dashboard/identite',
   team: '/dashboard/equipe',
   security: '/dashboard/profil',
@@ -210,6 +219,7 @@ export const DASHBOARD_SECTION_TABS: Record<string, DashTab> = {
   portefeuille: 'wallet',
   retraits: 'payouts',
   rapports: 'reports',
+  dons: 'donations',
   identite: 'kyc',
   equipe: 'team',
   profil: 'security',
@@ -221,6 +231,7 @@ const EMPTY_OVERVIEW: OverviewPayload = {
   kycRequest: null,
   kycData: {},
   availableBalance: 0,
+  commissionRates: { vote: 12, ticket: 8, donation: 8 },
   notifications: [],
   teamEvents: [],
   organization: {
@@ -303,7 +314,7 @@ export const OrganizerDashboard: React.FC<{
     const qTab = typeof window === 'undefined'
       ? null
       : new URLSearchParams(window.location.search).get('tab');
-    const valid: DashTab[] = ['home', 'ticketing', 'votes', 'sales', 'wallet', 'payouts', 'reports', 'kyc', 'team', 'security'];
+    const valid: DashTab[] = ['home', 'ticketing', 'votes', 'sales', 'wallet', 'payouts', 'reports', 'donations', 'kyc', 'team', 'security'];
     return qTab && valid.includes(qTab as DashTab) ? (qTab as DashTab) : 'home';
   });
   const serverKycRequest = initialKycRequest === undefined ? dashboardUser.kycRequest : initialKycRequest;
@@ -356,7 +367,7 @@ export const OrganizerDashboard: React.FC<{
   // Sales Filters
   const [salesPeriod, setSalesPeriod] = useState<'7d' | '30d' | 'month' | 'all'>('all');
   const [salesQuery, setSalesQuery] = useState('');
-  const [salesService, setSalesService] = useState<'all' | 'vote' | 'ticket'>('all');
+  const [salesService, setSalesService] = useState<'all' | 'vote' | 'ticket' | 'donation'>('all');
   const [salesStatus, setSalesStatus] = useState<'all' | 'paid' | 'pending' | 'failed'>('all');
   const [salesNetwork, setSalesNetwork] = useState('all');
   const [salesDateFrom, setSalesDateFrom] = useState('');
@@ -674,16 +685,14 @@ export const OrganizerDashboard: React.FC<{
   const exportSalesPdf = () => {
     const paid = filteredSales.filter((order) => order.status === 'paid');
     const gross = paid.reduce((sum, order) => sum + Number(order.amount || 0), 0);
-    const paymentFees = paid.reduce((sum, order) => sum + Math.round(Number(order.amount || 0) * 0.025), 0);
+    const paymentFees = paid.reduce((sum, order) => sum + Number(order.payment_fee || 0), 0);
     const commission = paid.reduce((sum, order) => {
       const rate = order.type === 'ticket'
-        ? finances?.summary.ticketCommissionPercent ?? 10
-        : finances?.summary.voteCommissionPercent ?? 15;
-      const afterPaymentFee = Math.max(
-        0,
-        Number(order.amount || 0) - Math.round(Number(order.amount || 0) * 0.025),
-      );
-      return sum + Math.round((afterPaymentFee * rate) / 100);
+        ? overview.commissionRates.ticket
+        : order.type === 'donation'
+          ? overview.commissionRates.donation
+          : overview.commissionRates.vote;
+      return sum + Math.round(Math.max(0, Number(order.amount || 0) - Number(order.payment_fee || 0)) * rate / 100);
     }, 0);
     downloadPdfReport({
       filename: `releve-financier-voteslab-${new Date().toISOString().slice(0, 10)}.pdf`,
@@ -694,7 +703,7 @@ export const OrganizerDashboard: React.FC<{
         order.event_title,
         order.aggregator_ref || order.id,
         order.buyer_name,
-        `${formatMoney(order.amount, order.currency)} · ${order.type === 'ticket' ? 'Billets' : 'Votes'}`,
+        `${formatMoney(order.amount, order.currency)} · ${order.type === 'ticket' ? 'Billets' : order.type === 'donation' ? 'Dons' : 'Votes'}`,
       ]),
       summary: [
         { label: 'Montant encaissé', value: formatMoney(gross, 'XOF') },
@@ -870,10 +879,20 @@ export const OrganizerDashboard: React.FC<{
   // Sales breakdown summaries
   const paidSales = filteredSales.filter((s) => s.status === 'paid');
   const salesGross = paidSales.reduce((sum, s) => sum + Number(s.amount || 0), 0);
-  const salesNet = Math.max(0, salesGross - Math.round(salesGross * 0.025));
+  const salesPaymentFees = paidSales.reduce((sum, sale) => sum + Number(sale.payment_fee || 0), 0);
+  const salesCommission = paidSales.reduce((sum, sale) => {
+    const rate = sale.type === 'ticket'
+      ? overview.commissionRates.ticket
+      : sale.type === 'donation'
+        ? overview.commissionRates.donation
+        : overview.commissionRates.vote;
+    return sum + Math.round(Math.max(0, Number(sale.amount || 0) - Number(sale.payment_fee || 0)) * rate / 100);
+  }, 0);
+  const salesNet = Math.max(0, salesGross - salesPaymentFees - salesCommission);
 
-  const voteSalesTotal = paidSales.filter((s) => s.type !== 'ticket').reduce((sum, s) => sum + Number(s.amount || 0), 0);
+  const voteSalesTotal = paidSales.filter((s) => s.type === 'vote').reduce((sum, s) => sum + Number(s.amount || 0), 0);
   const ticketSalesTotal = paidSales.filter((s) => s.type === 'ticket').reduce((sum, s) => sum + Number(s.amount || 0), 0);
+  const donationSalesTotal = paidSales.filter((s) => s.type === 'donation').reduce((sum, s) => sum + Number(s.amount || 0), 0);
 
   const networkBreakdown = Array.from(
     paidSales.reduce((acc, s) => {
@@ -896,6 +915,7 @@ export const OrganizerDashboard: React.FC<{
   ];
 
   const accountNav: { id: DashTab; label: string; icon: IconName }[] = [
+    { id: 'donations', label: 'Dons', icon: 'wallet' },
     { id: 'kyc', label: 'Identité (KYC)', icon: 'idCard' },
     { id: 'team', label: 'Équipe', icon: 'users' },
     { id: 'security', label: 'Sécurité', icon: 'shield' },
@@ -909,6 +929,7 @@ export const OrganizerDashboard: React.FC<{
     wallet: { eyebrow: 'Argent', title: 'Portefeuille' },
     payouts: { eyebrow: 'Argent', title: 'Retraits' },
     reports: { eyebrow: 'Argent', title: 'Rapports' },
+    donations: { eyebrow: 'Collecte solidaire', title: 'Dons' },
     kyc: { eyebrow: 'Compte', title: 'Identité (KYC)' },
     team: { eyebrow: 'Compte', title: 'Équipe' },
     security: { eyebrow: 'Compte', title: 'Sécurité & Profil' },
@@ -1407,6 +1428,8 @@ export const OrganizerDashboard: React.FC<{
             </div>
           )}
 
+          {tab === 'donations' && <DonationCampaignsPanel navigate={navigate} kycVerified={kycStatus === 'verified'} />}
+
           {createMode && dashboardUser.platform_role === 'user' ? (
             <section className="dash-card dash-animate-in" role="alert" style={{ maxWidth: 720, padding: 28 }}>
               <div className="dash-eyebrow">Accès réservé</div>
@@ -1715,7 +1738,7 @@ export const OrganizerDashboard: React.FC<{
                                   {ord.event_title}
                                 </div>
                                 <div style={{ fontSize: '0.72rem', color: '#6B7280' }}>
-                                  {ord.type === 'ticket' ? 'Billetterie' : 'Votes'} · {networkLabel(ord.payment_method)}
+                                  {ord.type === 'ticket' ? 'Billetterie' : ord.type === 'donation' ? 'Don' : 'Votes'} · {networkLabel(ord.payment_method)}
                                 </div>
                               </div>
                               <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -2056,6 +2079,7 @@ export const OrganizerDashboard: React.FC<{
                         <option value="all">Tous les services</option>
                         <option value="vote">Votes</option>
                         <option value="ticket">Billetterie</option>
+                        <option value="donation">Dons</option>
                       </select>
 
                       <select className="vl-select" value={salesStatus} onChange={(e) => setSalesStatus(e.target.value as typeof salesStatus)}>
@@ -2091,7 +2115,7 @@ export const OrganizerDashboard: React.FC<{
                       <div className="dash-kpi-label">Commission prélevée au retrait</div>
                       <div className="dash-kpi-value tabular-nums">{formatMoney(finances?.summary.commission ?? 0, 'XOF')}</div>
                       <div className="dash-kpi-sub">
-                        {finances?.summary.voteCommissionPercent ?? 15} % votes · {finances?.summary.ticketCommissionPercent ?? 10} % billets
+                        {overview.commissionRates.vote} % votes · {overview.commissionRates.ticket} % billets · {overview.commissionRates.donation} % dons
                       </div>
                     </div>
                     <div className="dash-kpi-card">
@@ -2119,6 +2143,10 @@ export const OrganizerDashboard: React.FC<{
                           <span className="text-soft">Billetterie QR</span>
                           <strong className="tabular-nums">{formatMoney(ticketSalesTotal, 'XOF')}</strong>
                         </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span className="text-soft">Dons reçus</span>
+                          <strong className="tabular-nums">{formatMoney(donationSalesTotal, 'XOF')}</strong>
+                        </div>
                       </div>
                     </div>
 
@@ -2143,11 +2171,15 @@ export const OrganizerDashboard: React.FC<{
                       <div style={{ fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                           <span className="text-soft">Votes</span>
-                          <strong>{finances?.summary.voteCommissionPercent ?? 15} %</strong>
+                          <strong>{overview.commissionRates.vote} %</strong>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                           <span className="text-soft">Billetterie</span>
-                          <strong>{finances?.summary.ticketCommissionPercent ?? 10} %</strong>
+                          <strong>{overview.commissionRates.ticket} %</strong>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span className="text-soft">Dons</span>
+                          <strong>{overview.commissionRates.donation} %</strong>
                         </div>
                       </div>
                     </div>
@@ -2180,7 +2212,7 @@ export const OrganizerDashboard: React.FC<{
                               <td className="tabular-nums" style={{ fontWeight: 600 }}>{ord.aggregator_ref || ord.id}</td>
                               <td>
                                 <div style={{ fontWeight: 600 }}>{ord.event_title}</div>
-                                <div style={{ fontSize: '0.73rem', color: '#6B7280' }}>{ord.type === 'ticket' ? 'Billetterie' : 'Votes'}</div>
+                                <div style={{ fontSize: '0.73rem', color: '#6B7280' }}>{ord.type === 'ticket' ? 'Billetterie' : ord.type === 'donation' ? 'Dons' : 'Votes'}</div>
                               </td>
                               <td>
                                 <div>{ord.buyer_name || 'Votant'}</div>
@@ -2303,7 +2335,7 @@ export const OrganizerDashboard: React.FC<{
                           finances.ledger.map((row) => (
                             <tr key={row.id}>
                               <td style={{ fontWeight: 600 }}>{row.event_title}</td>
-                              <td>{row.order_type === 'ticket' ? 'Billetterie' : 'Votes'}</td>
+                              <td>{row.order_type === 'ticket' ? 'Billetterie' : row.order_type === 'donation' ? 'Dons' : 'Votes'}</td>
                               <td className="tabular-nums">{formatMoney(row.gross_amount, row.currency)}</td>
                               <td className="tabular-nums">{formatMoney(row.payment_fee, row.currency)}</td>
                               <td className="tabular-nums">
@@ -2312,7 +2344,9 @@ export const OrganizerDashboard: React.FC<{
                                     Math.max(0, row.gross_amount - row.payment_fee) *
                                       (row.order_type === 'ticket'
                                         ? finances.summary.ticketCommissionPercent
-                                        : finances.summary.voteCommissionPercent) / 100,
+                                        : row.order_type === 'donation'
+                                          ? finances.summary.donationCommissionPercent
+                                          : finances.summary.voteCommissionPercent) / 100,
                                   ),
                                   row.currency,
                                 )}
@@ -2324,7 +2358,9 @@ export const OrganizerDashboard: React.FC<{
                                       Math.max(0, row.gross_amount - row.payment_fee) *
                                         (row.order_type === 'ticket'
                                           ? finances.summary.ticketCommissionPercent
-                                          : finances.summary.voteCommissionPercent) / 100,
+                                          : row.order_type === 'donation'
+                                            ? finances.summary.donationCommissionPercent
+                                            : finances.summary.voteCommissionPercent) / 100,
                                     ),
                                   row.currency,
                                 )}
@@ -2392,18 +2428,24 @@ export const OrganizerDashboard: React.FC<{
                         const requested = Math.max(0, Math.floor(Number(payoutAmount) || 0));
                         const voteAvailable = finances.summary.availableVoteBalance;
                         const ticketAvailable = finances.summary.availableTicketBalance;
-                        const availableTotal = voteAvailable + ticketAvailable;
+                        const donationAvailable = finances.summary.availableDonationBalance;
+                        const availableTotal = voteAvailable + ticketAvailable + donationAvailable;
                         const votePart = availableTotal > 0
                           ? Math.min(requested, Math.round((requested * voteAvailable) / availableTotal))
                           : 0;
-                        const ticketPart = Math.max(0, requested - votePart);
+                        const ticketPart = Math.min(
+                          Math.max(0, requested - votePart),
+                          availableTotal > 0 ? Math.round((requested * ticketAvailable) / availableTotal) : 0,
+                        );
+                        const donationPart = Math.max(0, requested - votePart - ticketPart);
                         const commission = Math.round((votePart * finances.summary.voteCommissionPercent) / 100) +
-                          Math.round((ticketPart * finances.summary.ticketCommissionPercent) / 100);
+                          Math.round((ticketPart * finances.summary.ticketCommissionPercent) / 100) +
+                          Math.round((donationPart * finances.summary.donationCommissionPercent) / 100);
                         return (
                           <div className="dash-card" style={{ padding: 12, display: 'grid', gap: 5, fontSize: '0.8rem' }}>
                             <div>Montant demandé (brut) : <strong>{formatMoney(requested, 'XOF')}</strong></div>
                             <div>
-                              Commission ({finances.summary.voteCommissionPercent} % votes · {finances.summary.ticketCommissionPercent} % billets) :{' '}
+                              Commission ({finances.summary.voteCommissionPercent} % votes · {finances.summary.ticketCommissionPercent} % billets · {finances.summary.donationCommissionPercent} % dons) :{' '}
                               <strong>{formatMoney(commission, 'XOF')}</strong>
                             </div>
                             <div>Net à verser : <strong>{formatMoney(Math.max(0, requested - commission), 'XOF')}</strong></div>

@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AppConfig } from '../components/PublicLayout';
 import { PegtopLoader } from '../components/PegtopLoader';
 import { apiFetch, ApiError } from '../lib/api';
-import { formatDateShort } from '../lib/format';
 import type { EventDetailPayload } from './EventDetailPage';
 
 type EventBadgePageProps = {
@@ -13,18 +12,153 @@ type EventBadgePageProps = {
   navigate: (path: string) => void;
 };
 
+const BADGE_WIDTH = 1080;
+const BADGE_HEIGHT = 1350;
+const PHOTO_SIZE = 480;
+const PHOTO_CENTER_X = BADGE_WIDTH / 2;
+const PHOTO_CENTER_Y = 680;
+
+const loadImage = (src: string, allowCrossOrigin = false) => new Promise<HTMLImageElement>((resolve, reject) => {
+  const image = new Image();
+  image.onload = () => {
+    if (image.naturalWidth && image.naturalHeight) resolve(image);
+    else reject(new Error('Image invalide.'));
+  };
+  image.onerror = () => reject(new Error('Impossible de charger cette image.'));
+  if (allowCrossOrigin && /^https?:\/\//i.test(src)) image.crossOrigin = 'anonymous';
+  image.src = src;
+});
+
+const waitForImage = (image: HTMLImageElement) => new Promise<HTMLImageElement>((resolve, reject) => {
+  if (image.complete) {
+    if (image.naturalWidth && image.naturalHeight) resolve(image);
+    else reject(new Error('Image invalide.'));
+    return;
+  }
+  image.onload = () => resolve(image);
+  image.onerror = () => reject(new Error('Impossible de charger cette image.'));
+});
+
+const wrapText = (context: CanvasRenderingContext2D, text: string, maxWidth: number) => {
+  const lines: string[] = [];
+  let line = '';
+  text.split(/\s+/).filter(Boolean).forEach((word) => {
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && context.measureText(candidate).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  });
+  if (line) lines.push(line);
+  return lines;
+};
+
+const renderBadge = (
+  context: CanvasRenderingContext2D,
+  event: EventDetailPayload['event'],
+  cover: HTMLImageElement | null,
+  photo: HTMLImageElement,
+  attendeeName: string,
+  zoom: number,
+  offset: { x: number; y: number },
+) => {
+  context.clearRect(0, 0, BADGE_WIDTH, BADGE_HEIGHT);
+  context.fillStyle = '#28205c';
+  context.fillRect(0, 0, BADGE_WIDTH, BADGE_HEIGHT);
+
+  if (cover) {
+    const scale = Math.max(BADGE_WIDTH / cover.naturalWidth, BADGE_HEIGHT / cover.naturalHeight);
+    const width = cover.naturalWidth * scale;
+    const height = cover.naturalHeight * scale;
+    context.drawImage(cover, (BADGE_WIDTH - width) / 2, (BADGE_HEIGHT - height) / 2, width, height);
+  }
+
+  context.fillStyle = 'rgba(20, 16, 54, 0.36)';
+  context.fillRect(0, 0, BADGE_WIDTH, BADGE_HEIGHT);
+
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = '#ffffff';
+  context.shadowColor = 'rgba(20, 16, 54, 0.5)';
+  context.shadowBlur = 14;
+
+  let titleFontSize = 68;
+  let titleLines: string[];
+  do {
+    context.font = `800 ${titleFontSize}px Arial, sans-serif`;
+    titleLines = wrapText(context, event.title, 920);
+    if (titleLines.length <= 3 || titleFontSize <= 40) break;
+    titleFontSize -= 2;
+  } while (titleFontSize > 0);
+
+  if (titleLines.length > 3) {
+    titleLines = titleLines.slice(0, 3);
+    let lastLine = titleLines[2];
+    while (lastLine && context.measureText(`${lastLine}…`).width > 920) lastLine = lastLine.slice(0, -1);
+    titleLines[2] = `${lastLine}…`;
+  }
+  const titleLineHeight = titleFontSize * 1.2;
+  const titleStartY = 245 - ((titleLines.length - 1) * titleLineHeight) / 2;
+  titleLines.forEach((line, index) => {
+    context.fillText(line, PHOTO_CENTER_X, titleStartY + index * titleLineHeight, 920);
+  });
+
+  context.shadowBlur = 0;
+  context.save();
+  context.beginPath();
+  context.arc(PHOTO_CENTER_X, PHOTO_CENTER_Y, PHOTO_SIZE / 2, 0, Math.PI * 2);
+  context.clip();
+  const photoScale = Math.max(PHOTO_SIZE / photo.naturalWidth, PHOTO_SIZE / photo.naturalHeight) * zoom;
+  const photoWidth = photo.naturalWidth * photoScale;
+  const photoHeight = photo.naturalHeight * photoScale;
+  context.drawImage(
+    photo,
+    PHOTO_CENTER_X - photoWidth / 2 + offset.x,
+    PHOTO_CENTER_Y - photoHeight / 2 + offset.y,
+    photoWidth,
+    photoHeight,
+  );
+  context.restore();
+
+  context.beginPath();
+  context.arc(PHOTO_CENTER_X, PHOTO_CENTER_Y, PHOTO_SIZE / 2, 0, Math.PI * 2);
+  context.lineWidth = 12;
+  context.strokeStyle = '#ffffff';
+  context.stroke();
+
+  context.shadowBlur = 14;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = '#ffffff';
+  context.font = '800 54px Arial, sans-serif';
+  context.fillText(attendeeName.trim().slice(0, 80) || 'Votre nom', PHOTO_CENTER_X, 1120, 940);
+  context.font = '900 82px Arial, sans-serif';
+  context.fillText('J’y serai', PHOTO_CENTER_X, 1240, 940);
+  context.shadowBlur = 0;
+};
+
 export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }) => {
   const [data, setData] = useState<EventDetailPayload | null>(null);
   const [error, setError] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [photoLoaded, setPhotoLoaded] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [coverImage, setCoverImage] = useState<HTMLImageElement | null>(null);
+  const [loadedCoverUrl, setLoadedCoverUrl] = useState('');
+  const [coverStatus, setCoverStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [previewError, setPreviewError] = useState('');
   const [attendeeName, setAttendeeName] = useState('');
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const photoRef = useRef<HTMLImageElement>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const coverUrl = data?.event.cover_image || '';
+  const coverReady = coverStatus === 'ready' && (!coverUrl || Boolean(coverImage && loadedCoverUrl === coverUrl));
 
   useEffect(() => {
     let active = true;
@@ -43,6 +177,33 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
     };
   }, [slug]);
 
+  useEffect(() => {
+    let active = true;
+    setCoverImage(null);
+    setLoadedCoverUrl('');
+    if (!coverUrl) {
+      setCoverStatus('ready');
+      return () => {
+        active = false;
+      };
+    }
+
+    setCoverStatus('loading');
+    loadImage(coverUrl, true)
+      .then((image) => {
+        if (!active) return;
+        setCoverImage(image);
+        setLoadedCoverUrl(coverUrl);
+        setCoverStatus('ready');
+      })
+      .catch(() => {
+        if (active) setCoverStatus('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [coverUrl]);
+
   useEffect(() => () => {
     if (photoUrl) URL.revokeObjectURL(photoUrl);
   }, [photoUrl]);
@@ -50,127 +211,62 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   const choosePhoto = (file?: File) => {
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     setPhotoLoaded(false);
+    setPhotoError('');
+    setPreviewError('');
+    setExportError('');
     setOffset({ x: 0, y: 0 });
     setZoom(1);
     setPhotoUrl(file ? URL.createObjectURL(file) : '');
   };
 
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!photoUrl) return;
+  const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!photoLoaded || !coverReady) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { x: event.clientX, y: event.clientY };
   };
 
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (!dragRef.current) return;
-    const deltaX = event.clientX - dragRef.current.x;
-    const deltaY = event.clientY - dragRef.current.y;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const deltaX = (event.clientX - dragRef.current.x) * BADGE_WIDTH / bounds.width;
+    const deltaY = (event.clientY - dragRef.current.y) * BADGE_HEIGHT / bounds.height;
     dragRef.current = { x: event.clientX, y: event.clientY };
     setOffset((current) => ({ x: current.x + deltaX, y: current.y + deltaY }));
   };
 
-  const drawCover = (context: CanvasRenderingContext2D, image: HTMLImageElement) => {
-    const width = 1080;
-    const height = 390;
-    const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
-    const drawWidth = image.naturalWidth * scale;
-    const drawHeight = image.naturalHeight * scale;
-    context.save();
-    context.beginPath();
-    context.rect(0, 0, width, height);
-    context.clip();
-    context.drawImage(image, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
-    context.restore();
-  };
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    const photo = photoRef.current;
+    const event = data?.event;
+    if (!canvas || !event || !coverReady || !photoLoaded || !photo?.naturalWidth) return;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      setPreviewError('Votre navigateur ne permet pas de créer l’aperçu du badge.');
+      return;
+    }
+    try {
+      renderBadge(context, event, coverImage, photo, attendeeName, zoom, offset);
+      setPreviewError('');
+    } catch {
+      setPreviewError('Impossible de dessiner les images du badge. Vérifiez la photo et les autorisations de la couverture.');
+    }
+  }, [data, coverImage, coverReady, photoLoaded, photoUrl, attendeeName, zoom, offset]);
 
   const downloadBadge = async () => {
     const photo = photoRef.current;
     const event = data?.event;
-    if (!photo || !photo.complete || !photo.naturalWidth || !event) return;
+    if (!photo || !event || !coverReady || !photoLoaded) return;
 
     setExportError('');
     setExporting(true);
     try {
+      await Promise.all([waitForImage(photo), coverImage ? waitForImage(coverImage) : Promise.resolve()]);
       const canvas = document.createElement('canvas');
-      canvas.width = 1080;
-      canvas.height = 1350;
+      canvas.width = BADGE_WIDTH;
+      canvas.height = BADGE_HEIGHT;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Votre navigateur ne permet pas de créer l’image du badge.');
-
-      context.fillStyle = '#f4f2ff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-
-      if (event.cover_image) {
-        try {
-          const cover = new Image();
-          cover.crossOrigin = 'anonymous';
-          cover.src = event.cover_image;
-          await new Promise<void>((resolve, reject) => {
-            cover.onload = () => resolve();
-            cover.onerror = () => reject(new Error('Image de couverture indisponible.'));
-          });
-          drawCover(context, cover);
-        } catch {
-          context.fillStyle = '#28205c';
-          context.fillRect(0, 0, canvas.width, 390);
-        }
-      }
-
-      const gradient = context.createLinearGradient(0, 0, 0, 390);
-      gradient.addColorStop(0, 'rgba(20, 16, 54, 0.12)');
-      gradient.addColorStop(1, 'rgba(20, 16, 54, 0.72)');
-      context.fillStyle = gradient;
-      context.fillRect(0, 0, 1080, 390);
-      context.fillStyle = '#ffffff';
-      context.font = '700 34px Arial, sans-serif';
-      context.fillText('VOTESLAB', 54, 72);
-
-      context.fillStyle = '#25204d';
-      context.textAlign = 'center';
-      context.font = '700 46px Arial, sans-serif';
-      const title = event.title.length > 36 ? `${event.title.slice(0, 34)}…` : event.title;
-      context.fillText(title, 540, 470, 980);
-
-      const photoSize = 450;
-      const photoCenterX = 540;
-      const photoCenterY = 760;
-      context.save();
-      context.beginPath();
-      context.arc(photoCenterX, photoCenterY, photoSize / 2, 0, Math.PI * 2);
-      context.clip();
-      const imageScale = Math.max(photoSize / photo.naturalWidth, photoSize / photo.naturalHeight) * zoom;
-      const imageWidth = photo.naturalWidth * imageScale;
-      const imageHeight = photo.naturalHeight * imageScale;
-      const exportOffsetScale = 2.55;
-      context.drawImage(
-        photo,
-        photoCenterX - imageWidth / 2 + offset.x * exportOffsetScale,
-        photoCenterY - imageHeight / 2 + offset.y * exportOffsetScale,
-        imageWidth,
-        imageHeight,
-      );
-      context.restore();
-      context.beginPath();
-      context.arc(photoCenterX, photoCenterY, photoSize / 2, 0, Math.PI * 2);
-      context.lineWidth = 12;
-      context.strokeStyle = '#ffffff';
-      context.stroke();
-
-      context.fillStyle = '#5b45d6';
-      context.font = '800 32px Arial, sans-serif';
-      context.fillText(formatDateShort(event.starts_at), 540, 1075);
-      context.fillStyle = '#5b5a70';
-      context.font = '500 26px Arial, sans-serif';
-      context.fillText([event.venue || event.address, event.city, event.country].filter(Boolean).join(' · '), 540, 1120, 980);
-      context.fillStyle = '#25204d';
-      context.font = '700 34px Arial, sans-serif';
-      context.fillText(attendeeName.trim().slice(0, 42), 540, 1180, 980);
-      context.fillStyle = '#25204d';
-      context.font = '900 66px Arial, sans-serif';
-      context.fillText('J’Y SERAI !', 540, 1240);
-      context.fillStyle = '#77748b';
-      context.font = '500 22px Arial, sans-serif';
-      context.fillText('Partagé avec VotesLab', 540, 1302);
+      renderBadge(context, event, coverImage, photo, attendeeName, zoom, offset);
 
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob((result) => {
@@ -185,7 +281,9 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
       link.click();
       URL.revokeObjectURL(downloadUrl);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Impossible de télécharger le badge.');
+      setExportError(err instanceof DOMException && err.name === 'SecurityError'
+        ? 'La couverture ne permet pas l’export. Vérifiez les autorisations CORS de l’image sur R2, puis réessayez.'
+        : err instanceof Error ? err.message : 'Impossible de télécharger le badge.');
     } finally {
       setExporting(false);
     }
@@ -212,7 +310,6 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   }
 
   const { event } = data;
-  const location = [event.venue || event.address, event.city, event.country].filter(Boolean).join(' · ');
 
   return (
     <section className="section section-mist" style={{ minHeight: '80vh' }}>
@@ -271,83 +368,104 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                 </div>
               )}
               {exportError && <p role="alert" style={{ color: 'var(--danger)' }}>{exportError}</p>}
-              <button type="button" className="btn btn-primary" disabled={!photoLoaded || !attendeeName.trim() || exporting} onClick={downloadBadge}>
+              <button type="button" className="btn btn-primary" disabled={!photoLoaded || !coverReady || !attendeeName.trim() || exporting} onClick={downloadBadge}>
                 {exporting ? 'Création du badge…' : 'Télécharger mon badge PNG'}
               </button>
             </div>
 
-            <div
-              aria-label="Aperçu du badge"
-              style={{
-                position: 'relative',
-                width: '100%',
-                maxWidth: 400,
-                aspectRatio: '4 / 5',
-                justifySelf: 'center',
-                overflow: 'hidden',
-                borderRadius: 28,
-                background: '#f4f2ff',
-                boxShadow: '0 18px 50px rgba(37, 32, 77, 0.16)',
-                textAlign: 'center',
-              }}
-            >
-              <div style={{ position: 'absolute', inset: '0 0 auto', height: '31%', background: `linear-gradient(0deg, rgba(20,16,54,.68), rgba(20,16,54,.08)), url("${event.cover_image}") center/cover`, color: '#fff', textAlign: 'left', padding: 22, fontWeight: 800, letterSpacing: 2 }}>
-                VOTESLAB
-              </div>
-              <div style={{ position: 'absolute', top: '34%', left: 18, right: 18, color: '#25204d', fontWeight: 800, fontSize: 'clamp(1.05rem, 4vw, 1.4rem)' }}>
-                {event.title}
-              </div>
-              <div
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={() => { dragRef.current = null; }}
-                onPointerCancel={() => { dragRef.current = null; }}
-                style={{
-                  position: 'absolute',
-                  top: '43%',
-                  left: '50%',
-                  width: '48%',
-                  aspectRatio: '1',
-                  transform: 'translateX(-50%)',
-                  overflow: 'hidden',
-                  borderRadius: '50%',
-                  border: '6px solid #fff',
-                  background: '#dedaf6',
-                  touchAction: 'none',
-                  cursor: photoUrl ? 'grab' : 'default',
-                  boxShadow: '0 8px 25px rgba(37, 32, 77, .18)',
-                }}
-              >
-                {photoUrl ? (
-                  <img
-                    ref={photoRef}
-                    src={photoUrl}
-                    alt="Aperçu de votre photo pour le badge"
-                    onLoad={() => setPhotoLoaded(true)}
-                    onError={() => {
-                      setPhotoLoaded(false);
-                      setExportError('Impossible de lire cette image. Choisissez un autre fichier.');
-                    }}
-                    draggable={false}
+            <div style={{ width: '100%', maxWidth: 400, justifySelf: 'center' }}>
+              {photoUrl && (
+                <img
+                  ref={photoRef}
+                  src={photoUrl}
+                  alt=""
+                  onLoad={() => {
+                    setPhotoLoaded(true);
+                    setPhotoError('');
+                  }}
+                  onError={() => {
+                    setPhotoLoaded(false);
+                    setPhotoError('Impossible de lire cette image. Choisissez un autre fichier.');
+                  }}
+                  style={{ display: 'none' }}
+                />
+              )}
+              {photoError || coverStatus === 'error' ? (
+                <div
+                  role="alert"
+                  style={{
+                    aspectRatio: '4 / 5',
+                    display: 'grid',
+                    placeItems: 'center',
+                    padding: 24,
+                    borderRadius: 20,
+                    background: '#28205c',
+                    color: '#fff',
+                    textAlign: 'center',
+                  }}
+                >
+                  {photoError || 'La couverture ne peut pas être chargée. Vérifiez son accès et sa configuration CORS, puis réessayez.'}
+                </div>
+              ) : !coverReady || !photoLoaded ? (
+                <div
+                  aria-label="Aperçu du badge en attente des images"
+                  style={{
+                    aspectRatio: '4 / 5',
+                    display: 'grid',
+                    placeItems: 'center',
+                    padding: 24,
+                    borderRadius: 20,
+                    background: '#28205c',
+                    color: '#fff',
+                    textAlign: 'center',
+                    boxShadow: '0 18px 50px rgba(37, 32, 77, 0.16)',
+                  }}
+                >
+                  {!coverReady ? 'Chargement de la couverture…' : photoUrl ? 'Chargement de votre photo…' : 'Choisissez une photo pour afficher votre badge.'}
+                </div>
+              ) : (
+                <div style={{ position: 'relative' }}>
+                  <canvas
+                    ref={previewCanvasRef}
+                    width={BADGE_WIDTH}
+                    height={BADGE_HEIGHT}
+                    role="img"
+                    aria-label={`Aperçu du badge : ${event.title}, ${attendeeName || 'Votre nom'}, J’y serai`}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={() => { dragRef.current = null; }}
+                    onPointerCancel={() => { dragRef.current = null; }}
                     style={{
+                      display: 'block',
                       width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                      transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-                      pointerEvents: 'none',
-                      userSelect: 'none',
+                      height: 'auto',
+                      aspectRatio: '4 / 5',
+                      borderRadius: 20,
+                      boxShadow: '0 18px 50px rgba(37, 32, 77, 0.16)',
+                      touchAction: 'none',
+                      cursor: 'grab',
                     }}
                   />
-                ) : (
-                  <span className="text-soft" style={{ display: 'grid', placeItems: 'center', height: '100%', fontSize: '0.8rem' }}>Votre photo ici</span>
-                )}
-              </div>
-              <div style={{ position: 'absolute', top: '78%', left: 10, right: 10, color: '#5b45d6', fontWeight: 800 }}>
-                {formatDateShort(event.starts_at)}
-                <div style={{ color: '#5b5a70', fontWeight: 500, fontSize: '0.8rem', marginTop: 4 }}>{location}</div>
-                <div style={{ color: '#25204d', fontWeight: 700, marginTop: 8 }}>{attendeeName || 'Votre nom'}</div>
-              </div>
-              <div style={{ position: 'absolute', bottom: '3%', left: 0, right: 0, color: '#25204d', fontWeight: 900, fontSize: '1.55rem' }}>J’Y SERAI !</div>
+                  {previewError && (
+                    <div
+                      role="alert"
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'grid',
+                        placeItems: 'center',
+                        padding: 24,
+                        borderRadius: 20,
+                        background: '#28205c',
+                        color: '#fff',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {previewError}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

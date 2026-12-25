@@ -12,6 +12,7 @@ const sectionTabs = {
   portefeuille: 'wallet',
   retraits: 'payouts',
   rapports: 'reports',
+  dons: 'donations',
   identite: 'kyc',
   equipe: 'team',
   profil: 'security',

@@ -11,7 +11,7 @@ export default async function DashboardLayout({ children }: Readonly<{ children:
   const session = await getActiveSession(cookieStore.get('vl_session')?.value);
 
   if (!session) {
-    redirect('/connexion');
+    redirect(cookieStore.get('vl_session') ? '/connexion?expired=1' : '/connexion');
   }
 
   if (session.role === 'user') {

@@ -334,7 +334,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                     key={ev.id}
                     type="button"
                     className="vl-search-item"
-                    onClick={() => handleNav(`/e/${ev.slug}`)}
+                    onClick={() => handleNav(ev.type === 'donation' ? `/don/${ev.slug}` : `/e/${ev.slug}`)}
                   >
                     <img
                       src={ev.cover_image}

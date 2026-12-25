@@ -41,7 +41,7 @@ interface ScannerTicket {
   id: string;
   code: string;
   buyerName: string;
-  buyerPhoneMasked: string;
+  buyerPhone: string;
   status: string;
   usedAt: string | null;
   usedBy?: string | null;
@@ -245,6 +245,10 @@ export function TicketScannerPage({
   }, [cameraActive, performScan]);
 
   const selectedEvent = events.find((event) => event.id === eventId);
+  const filteredTickets = tickets.filter((ticket) => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    return !query || `${ticket.buyerName} ${ticket.code} ${ticket.buyerPhone}`.toLocaleLowerCase().includes(query);
+  });
 
   return (
     <section className="dash-animate-in" aria-busy={loading}>
@@ -290,7 +294,7 @@ export function TicketScannerPage({
           {selectedEvent && detail && (
             <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
               <div className="pill-badge pill-neutral" role="status">
-                {detail.totals.checkedIn} / {detail.totals.capacity} entrées · {detail.totals.issued} billets émis
+                {detail.totals.checkedIn} entrés / {tickets.length} billets
               </div>
               {selectedEvent.role !== 'owner' && (
                 <button
@@ -402,19 +406,23 @@ export function TicketScannerPage({
             </div>
           )}
           <div>
-            <h2 style={{ fontSize: '1rem', marginBottom: 8 }}>Liste d’entrée</h2>
+            <h2 style={{ fontSize: '1rem', marginBottom: 8 }}>
+              Liste des acheteurs ({filteredTickets.length}{searchQuery.trim() ? ` / ${tickets.length}` : ''})
+            </h2>
             {tickets.length === 0 ? (
               <p className="text-soft">Aucun billet émis pour cet événement.</p>
+            ) : filteredTickets.length === 0 ? (
+              <p className="text-soft">Aucun acheteur ne correspond à cette recherche.</p>
             ) : (
               <div className="dash-table-wrap" style={{ maxHeight: 340, overflow: 'auto' }}>
                 <table className="dash-table" style={{ minWidth: 560 }}>
-                  <thead><tr><th>Participant</th><th>Billet</th><th>Téléphone</th><th>Statut</th></tr></thead>
+                  <thead><tr><th>Participant</th><th>Type</th><th>Code</th><th>Statut</th></tr></thead>
                   <tbody>
-                    {tickets.map((ticket) => (
+                    {filteredTickets.map((ticket) => (
                       <tr key={ticket.id}>
                         <td><button type="button" className="btn btn-ghost btn-sm" onClick={() => void performScan(ticket.code)}>{ticket.buyerName}</button></td>
                         <td>{ticket.ticketTypeName}</td>
-                        <td>{ticket.buyerPhoneMasked}</td>
+                        <td className="tabular-nums">{ticket.code}</td>
                         <td>{ticket.status === 'used'
                           ? `Utilisé${ticket.usedAt ? ` · ${new Date(ticket.usedAt).toLocaleString('fr-FR')}` : ''}`
                           : ticket.status === 'valid' ? 'Valide' : 'Annulé'}</td>

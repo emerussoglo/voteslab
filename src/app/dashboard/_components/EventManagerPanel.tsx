@@ -18,7 +18,7 @@ import { downloadPdfReport } from '@/lib/pdf-export';
 
 interface ManageEventPayload {
   accessRole: 'owner' | 'gestionnaire';
-  commissionRates: { vote: number; ticket: number };
+  commissionRates: { vote: number; ticket: number; donation: number };
   event: {
     id: string;
     slug: string;
@@ -289,7 +289,7 @@ export const EventManagerPanel: React.FC<{
   }
 
   const { event, settings, categories, candidates, votes, orders, ticketTypes, tickets, promos, sponsors } = data;
-  const commissionRates = data.commissionRates || { vote: 15, ticket: 10 };
+  const commissionRates = data.commissionRates || { vote: 12, ticket: 8, donation: 8 };
   const commissionRateLabel = event.type === 'both'
     ? `${commissionRates.ticket} % billets / ${commissionRates.vote} % votes`
     : `${event.type === 'ticket' ? commissionRates.ticket : commissionRates.vote} %`;
@@ -455,12 +455,20 @@ export const EventManagerPanel: React.FC<{
   const failedOrdersCount = orders.filter((o) => o.status === 'failed').length;
   const grossRevenue = paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
   const commissionAmount = paidOrders.reduce((sum, order) => {
-    const rate = order.type === 'ticket' ? commissionRates.ticket : commissionRates.vote;
+    const rate = order.type === 'ticket'
+      ? commissionRates.ticket
+      : order.type === 'donation'
+        ? commissionRates.donation
+        : commissionRates.vote;
     const afterPaymentFee = Math.max(0, Number(order.amount || 0) - Number(order.payment_fee || 0));
     return sum + Math.round((afterPaymentFee * rate) / 100);
   }, 0);
   const netRevenue = paidOrders.reduce((sum, order) => {
-    const rate = order.type === 'ticket' ? commissionRates.ticket : commissionRates.vote;
+    const rate = order.type === 'ticket'
+      ? commissionRates.ticket
+      : order.type === 'donation'
+        ? commissionRates.donation
+        : commissionRates.vote;
     const afterPaymentFee = Math.max(0, Number(order.amount || 0) - Number(order.payment_fee || 0));
     return sum + Math.max(
       0,

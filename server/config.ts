@@ -4,12 +4,6 @@ import { CONTACT_PHONE } from '../lib/constants.ts';
 export const SITE_NAME = process.env.SITE_NAME || 'VotesLab';
 export { CONTACT_PHONE };
 
-const commissionBasisPoints = Number(process.env.PLATFORM_COMMISSION_BPS ?? 1500);
-if (!Number.isInteger(commissionBasisPoints) || commissionBasisPoints < 0 || commissionBasisPoints > 10000) {
-  throw new Error('PLATFORM_COMMISSION_BPS must be an integer between 0 and 10000.');
-}
-export const PLATFORM_COMMISSION_BPS = commissionBasisPoints;
-
 function readCommissionPercent(name: string, fallback: number): number {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(value) || value < 0 || value > 100) {
@@ -18,8 +12,25 @@ function readCommissionPercent(name: string, fallback: number): number {
   return value;
 }
 
-export const VOTE_COMMISSION_PERCENT = readCommissionPercent('VOTE_COMMISSION_PERCENT', 15);
-export const TICKET_COMMISSION_PERCENT = readCommissionPercent('TICKET_COMMISSION_PERCENT', 10);
+export const VOTE_COMMISSION_PERCENT = readCommissionPercent('VOTE_COMMISSION_PERCENT', 12);
+export const TICKET_COMMISSION_PERCENT = readCommissionPercent('TICKET_COMMISSION_PERCENT', 8);
+export const DONATION_COMMISSION_PERCENT = readCommissionPercent('DONATION_COMMISSION_PERCENT', 8);
+export const PLATFORM_COMMISSION_BPS = VOTE_COMMISSION_PERCENT * 100;
+
+function readDurationMs(name: string, fallback: number): number {
+  const configured = process.env.NODE_ENV === 'production' ? undefined : process.env[name];
+  const value = Number(configured ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 60_000) {
+    throw new Error(`${name} must be an integer of at least 60000 milliseconds.`);
+  }
+  return value;
+}
+
+export const SESSION_IDLE_TIMEOUT_MS = readDurationMs('SESSION_IDLE_TIMEOUT_MS', 48 * 60 * 60 * 1000);
+export const SESSION_ACTIVITY_REFRESH_MS = readDurationMs('SESSION_ACTIVITY_REFRESH_MS', 10 * 60 * 1000);
+if (SESSION_ACTIVITY_REFRESH_MS >= SESSION_IDLE_TIMEOUT_MS) {
+  throw new Error('SESSION_ACTIVITY_REFRESH_MS must be shorter than SESSION_IDLE_TIMEOUT_MS.');
+}
 export const VOTE_WITHDRAWAL_COMMISSION_BPS = VOTE_COMMISSION_PERCENT * 100;
 export const TICKET_WITHDRAWAL_COMMISSION_BPS = TICKET_COMMISSION_PERCENT * 100;
 

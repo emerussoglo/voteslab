@@ -34,6 +34,7 @@ async function applyPayoutMigration(): Promise<void> {
       ['account_holder', "TEXT NOT NULL DEFAULT ''"],
       ['vote_amount', 'INTEGER NOT NULL DEFAULT 0'],
       ['ticket_amount', 'INTEGER NOT NULL DEFAULT 0'],
+      ['donation_amount', 'INTEGER NOT NULL DEFAULT 0'],
       ['commission_amount', 'INTEGER NOT NULL DEFAULT 0'],
       ['net_amount', 'INTEGER NOT NULL DEFAULT 0'],
     ],
@@ -73,6 +74,11 @@ try {
     created_at TEXT NOT NULL
   )`);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions (user_id)`);
+  await ensureColumn('auth_sessions', 'last_activity_at', "TEXT NOT NULL DEFAULT ''");
+  await db.execute({
+    sql: `UPDATE auth_sessions SET last_activity_at = ? WHERE last_activity_at = ''`,
+    args: [new Date().toISOString()],
+  });
   await db.execute(`CREATE TABLE IF NOT EXISTS password_reset_codes (
     id TEXT PRIMARY KEY,
     user_id TEXT,

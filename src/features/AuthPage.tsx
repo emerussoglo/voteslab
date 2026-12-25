@@ -87,6 +87,12 @@ export const AuthPage: React.FC<{
   }, [resetStep, navigate]);
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('expired') === '1') {
+      setError('Votre session a expiré, reconnectez-vous.');
+    }
+  }, []);
+
+  useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (countryWrapRef.current && !countryWrapRef.current.contains(e.target as Node)) {
         setCountryMenuOpen(false);
@@ -270,6 +276,9 @@ export const AuthPage: React.FC<{
   };
 
   const switchMode = (next: 'login' | 'register' | 'bootstrap') => {
+    if (next === 'login' || next === 'register') {
+      navigate(next === 'login' ? '/connexion' : '/inscription');
+    }
     setMode(next);
     setResetStep('none');
     setResetNotice('');

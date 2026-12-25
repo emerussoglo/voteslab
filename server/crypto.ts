@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import { SESSION_SECRET, TICKET_SIGNING_SECRET, WEBHOOK_SECRET } from './config.ts';
+import {
+  SESSION_IDLE_TIMEOUT_MS,
+  SESSION_SECRET,
+  TICKET_SIGNING_SECRET,
+  WEBHOOK_SECRET,
+} from './config.ts';
 
 export function generateId(prefix = ''): string {
   const raw = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
@@ -31,7 +36,10 @@ export interface SessionPayload {
   exp: number;
 }
 
-export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlSeconds = 60 * 60 * 24 * 7): string {
+export function signSessionToken(
+  payload: Omit<SessionPayload, 'exp'>,
+  ttlSeconds = Math.ceil(SESSION_IDLE_TIMEOUT_MS / 1000),
+): string {
   const data: SessionPayload = {
     ...payload,
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,

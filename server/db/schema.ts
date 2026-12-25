@@ -121,6 +121,33 @@ export const events = sqliteTable(
   (table) => [index('idx_events_slug').on(table.slug)],
 );
 
+export const donationCampaigns = sqliteTable('donation_campaigns', {
+  id: text('id').primaryKey(),
+  eventId: text('event_id').notNull().unique(),
+  goalAmount: integer('goal_amount'),
+  suggestedAmountsJson: text('suggested_amounts_json').notNull().default('[]'),
+  allowCustomAmount: integer('allow_custom_amount').notNull().default(1),
+});
+
+export const donations = sqliteTable(
+  'donations',
+  {
+    id: text('id').primaryKey(),
+    orderId: text('order_id').notNull().unique(),
+    eventId: text('event_id').notNull(),
+    donorName: text('donor_name').notNull(),
+    donorPhone: text('donor_phone').notNull(),
+    donorEmail: text('donor_email').notNull().default(''),
+    anonymous: integer('anonymous').notNull().default(0),
+    amount: integer('amount').notNull(),
+    currency: text('currency').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_donations_event_created').on(table.eventId, table.createdAt),
+  ],
+);
+
 export const eventSettings = sqliteTable('event_settings', {
   eventId: text('event_id').primaryKey(),
   showVoteCounts: integer('show_vote_counts').notNull().default(1),
@@ -299,6 +326,7 @@ export const payouts = sqliteTable('payouts', {
   accountHolder: text('account_holder').notNull().default(''),
   voteAmount: integer('vote_amount').notNull().default(0),
   ticketAmount: integer('ticket_amount').notNull().default(0),
+  donationAmount: integer('donation_amount').notNull().default(0),
   commissionAmount: integer('commission_amount').notNull().default(0),
   netAmount: integer('net_amount').notNull().default(0),
   reference: text('reference').default(''),
@@ -351,6 +379,7 @@ export const authSessions = sqliteTable('auth_sessions', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull(),
   expiresAt: text('expires_at').notNull(),
+  lastActivityAt: text('last_activity_at').notNull(),
   revokedAt: text('revoked_at'),
   createdAt: text('created_at').notNull(),
 });

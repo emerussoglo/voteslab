@@ -6,8 +6,10 @@ import {
   ADMIN_PASSCODE,
   CONTACT_PHONE,
   DEFAULT_COUNTRIES,
+  DONATION_COMMISSION_PERCENT,
   PLATFORM_COMMISSION_BPS,
   SESSION_SECRET,
+  SESSION_IDLE_TIMEOUT_MS,
   SITE_NAME,
   TICKET_COMMISSION_PERCENT,
   VOTE_COMMISSION_PERCENT,
@@ -27,7 +29,7 @@ import {
 } from './crypto.ts';
 import { db } from './db.ts';
 import { notify, notifyAdmins, sendTransactionalEmail } from './notifications.ts';
-import { getActiveSession, revokeSession } from './session.ts';
+import { getActiveSession, refreshActiveSession, revokeSession } from './session.ts';
 import { generateTicketCode } from './ticket-codes.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
 import {
@@ -155,7 +157,7 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
     `vl_session=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
-    'Max-Age=604800',
+    `Max-Age=${Math.ceil(SESSION_IDLE_TIMEOUT_MS / 1000)}`,
     'SameSite=Lax',
   ];
   if (isHttps) parts.push('Secure');
@@ -168,10 +170,11 @@ async function issueSession(
   payload: Omit<SessionPayload, 'sessionId' | 'exp'>,
 ): Promise<void> {
   const sessionId = randomUUID();
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + SESSION_IDLE_TIMEOUT_MS).toISOString();
   await db.execute({
-    sql: 'INSERT INTO auth_sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
-    args: [sessionId, payload.userId, expiresAt, new Date().toISOString()],
+    sql: 'INSERT INTO auth_sessions (id, user_id, expires_at, last_activity_at, created_at) VALUES (?, ?, ?, ?, ?)',
+    args: [sessionId, payload.userId, expiresAt, now, now],
   });
   setSessionCookie(req, res, signSessionToken({ ...payload, sessionId }));
 }
@@ -215,15 +218,21 @@ function verifyCsrf(req: Request): boolean {
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  void readActiveSession(req.headers.cookie).then((session) => {
+  const tokenValue = parseCookies(req.headers.cookie).vl_session;
+  void refreshActiveSession(tokenValue).then(({ session, refreshedToken }) => {
   if (!session) {
-    res.status(401).json({ error: 'Authentification requise.' });
+    clearSessionCookie(req, res);
+    res.status(401).json({
+      error: 'Votre session a expiré, reconnectez-vous.',
+      code: 'SESSION_EXPIRED',
+    });
     return;
   }
   if (!verifyCsrf(req)) {
     res.status(403).json({ error: 'Vérification de sécurité CSRF échouée.' });
     return;
   }
+  if (refreshedToken) setSessionCookie(req, res, refreshedToken);
   req.session = session;
   next();
   }).catch(next);
@@ -447,6 +456,28 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
       return { ok: false, status: 'failed', reason: 'tickets_unavailable' };
     }
   }
+  if (order.type === 'donation') {
+    const campaignRes = await db.execute({
+      sql: `SELECT suggested_amounts_json, allow_custom_amount
+            FROM donation_campaigns WHERE event_id = ?`,
+      args: [order.event_id],
+    });
+    const campaign = campaignRes.rows[0];
+    let suggestedAmounts: number[] = [];
+    try {
+      suggestedAmounts = JSON.parse(String(campaign?.suggested_amounts_json || '[]')) as number[];
+    } catch (error) {
+      console.error('Invalid suggested donation amounts:', order.event_id, error);
+    }
+    const amountIsValid = Number(order.amount) > 0 && Number.isSafeInteger(Number(order.amount));
+    const amountIsAllowed =
+      Boolean(campaign?.allow_custom_amount) ||
+      suggestedAmounts.includes(Number(order.amount));
+    if (!campaign || !['live', 'upcoming'].includes(String(event.status)) || !amountIsValid || !amountIsAllowed) {
+      await db.execute({ sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`, args: [orderId] });
+      return { ok: false, status: 'failed', reason: 'donation_campaign_unavailable' };
+    }
+  }
 
   // Atomically transition pending/failed -> paid so concurrent webhooks cannot double-credit
   const updateRes = await db.execute({
@@ -566,6 +597,43 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
       sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, ?, 'whatsapp', 'ticket_issued', ?, 'sent', ?)`,
       args: [generateId('ntf'), order.phone, JSON.stringify({ orderId, event: event.title }), nowIso],
     });
+  } else if (order.type === 'donation') {
+    const anonymous = Boolean(meta.anonymous);
+    const donorName = anonymous ? 'Don anonyme' : String(meta.donorName || order.buyer_name || 'Donateur');
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO donations
+              (id, order_id, event_id, donor_name, donor_phone, donor_email, anonymous, amount, currency, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        generateId('don'),
+        orderId,
+        String(order.event_id),
+        donorName,
+        String(order.phone),
+        String(order.email || ''),
+        anonymous ? 1 : 0,
+        gross,
+        String(order.currency),
+        nowIso,
+      ],
+    });
+    const owner = await db.execute({
+      sql: `SELECT u.id FROM organization_members om JOIN users u ON u.id = om.user_id
+            WHERE om.organization_id = ? AND om.role = 'owner' LIMIT 1`,
+      args: [event.organization_id],
+    });
+    if (owner.rows[0]?.id) {
+      await notify({
+        userId: String(owner.rows[0].id),
+        type: 'donation_received',
+        title: `Don reçu — ${String(event.title)}`,
+        message: `${donorName} a contribué ${gross.toLocaleString('fr-FR')} ${String(order.currency)}.`,
+        link: `/dashboard/dons`,
+        eventId: String(event.id),
+        groupKey: `donation:${String(event.id)}`,
+        emailMode: 'digest',
+      }).catch((error: unknown) => console.error('Could not notify organizer about a donation:', error));
+    }
   }
 
   return { ok: true, status: 'paid' };
@@ -781,7 +849,7 @@ export function createApiRouter(): express.Router {
 
     const [events, liveEventsRes, totalVotesRes, totalTicketsRes, countriesRes, blogRes] = await Promise.all([
       enrichPublicEvents(eventsRes.rows as unknown as Record<string, unknown>[]),
-      db.execute(`SELECT COUNT(*) AS cnt FROM events WHERE status IN ('live', 'upcoming')`),
+      db.execute(`SELECT COUNT(*) AS cnt FROM events WHERE status IN ('live', 'upcoming') AND type != 'donation'`),
       db.execute(`SELECT COALESCE(SUM(quantity), 0) as cnt FROM votes WHERE cancelled = 0`),
       db.execute(`SELECT COUNT(*) as cnt FROM tickets`),
       db.execute(`SELECT COUNT(DISTINCT country) as cnt FROM events WHERE status IN ('live', 'upcoming', 'ended')`),
@@ -828,6 +896,7 @@ export function createApiRouter(): express.Router {
     if (type && type !== 'all') {
       if (type === 'vote') sql += ` AND e.type IN ('vote', 'both')`;
       else if (type === 'ticket') sql += ` AND e.type IN ('ticket', 'both')`;
+      else if (type === 'donation') sql += ` AND e.type = 'donation'`;
     }
     if (country && country !== 'all') {
       sql += ` AND e.country = ?`;
@@ -1293,7 +1362,8 @@ export function createApiRouter(): express.Router {
     const ev = evRes.rows[0];
     const validEventType =
       (type === 'vote' && ['vote', 'both'].includes(String(ev?.type))) ||
-      (type === 'ticket' && ['ticket', 'both'].includes(String(ev?.type)));
+      (type === 'ticket' && ['ticket', 'both'].includes(String(ev?.type))) ||
+      (type === 'donation' && String(ev?.type) === 'donation');
     if (
       !ev ||
       !validEventType ||
@@ -1421,6 +1491,35 @@ export function createApiRouter(): express.Router {
         }
       }
       meta = { ...meta, items: verifiedItems };
+    } else if (type === 'donation') {
+      const campaignRes = await db.execute({
+        sql: `SELECT suggested_amounts_json, allow_custom_amount
+              FROM donation_campaigns WHERE event_id = ?`,
+        args: [eventId],
+      });
+      const campaign = campaignRes.rows[0];
+      const amount = Number(req.body?.amount);
+      const donorName = sanitizeText(req.body?.donorName, 120);
+      const anonymous = Boolean(req.body?.anonymous);
+      let suggestedAmounts: number[] = [];
+      try {
+        suggestedAmounts = JSON.parse(String(campaign?.suggested_amounts_json || '[]')) as number[];
+      } catch (error) {
+        console.error('Invalid suggested donation amounts:', eventId, error);
+      }
+      if (
+        !campaign ||
+        !Number.isSafeInteger(amount) ||
+        amount < 100 ||
+        amount > 1_000_000_000 ||
+        (!Boolean(campaign.allow_custom_amount) && !suggestedAmounts.includes(amount)) ||
+        (!anonymous && donorName.length < 2)
+      ) {
+        res.status(400).json({ error: 'Vérifiez le montant et le nom du donateur.' });
+        return;
+      }
+      computedAmount = amount;
+      meta = { ...meta, donorName: anonymous ? 'Don anonyme' : donorName, anonymous };
     } else {
       res.status(400).json({ error: 'Type de commande invalide.' });
       return;
@@ -1779,7 +1878,8 @@ export function createApiRouter(): express.Router {
 
   // ================= AUTHENTICATION =================
   router.get('/auth/me', async (req, res) => {
-    const session = await readActiveSession(req.headers.cookie);
+    const { session, refreshedToken } = await refreshActiveSession(parseCookies(req.headers.cookie).vl_session);
+    if (refreshedToken) setSessionCookie(req, res, refreshedToken);
     const adminExistsRes = await db.execute(`SELECT COUNT(*) as cnt FROM users WHERE platform_role = 'super_admin'`);
     const needsAdminBootstrap = Number(adminExistsRes.rows[0]?.cnt ?? 0) === 0 && !ADMIN_PASSCODE;
 
@@ -2310,8 +2410,12 @@ export function createApiRouter(): express.Router {
                    COALESCE(SUM(payment_fee), 0) as fees,
                    COALESCE(SUM(CASE WHEN o.type = 'ticket'
                      THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     WHEN o.type = 'donation'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
                      ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as commission,
                    COALESCE(SUM(l.gross_amount - l.payment_fee - CASE WHEN o.type = 'ticket'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     WHEN o.type = 'donation'
                      THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
                      ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as net
             FROM transactions_ledger l
@@ -2319,15 +2423,19 @@ export function createApiRouter(): express.Router {
             WHERE l.organization_id = ?`,
         args: [
           TICKET_COMMISSION_PERCENT,
+          DONATION_COMMISSION_PERCENT,
           VOTE_COMMISSION_PERCENT,
           TICKET_COMMISSION_PERCENT,
+          DONATION_COMMISSION_PERCENT,
           VOTE_COMMISSION_PERCENT,
           orgId,
         ],
       }),
       db.execute({
-        sql: `SELECT o.*, e.title as event_title, e.type as event_type
+        sql: `SELECT o.*, e.title as event_title, e.type as event_type,
+                     l.payment_fee, l.platform_commission, l.organizer_net
             FROM orders o JOIN events e ON o.event_id = e.id
+            LEFT JOIN transactions_ledger l ON l.order_id = o.id
             WHERE e.organization_id = ?
             ORDER BY o.created_at DESC LIMIT 80`,
         args: [orgId],
@@ -2350,18 +2458,22 @@ export function createApiRouter(): express.Router {
       }),
       db.execute({
         sql: `SELECT COALESCE(SUM(amount), 0) as total,
-                     COALESCE(SUM(commission_amount), 0) as commissions
+                     COALESCE(SUM(commission_amount), 0) as commissions,
+                     COALESCE(SUM(vote_amount), 0) as vote_amount,
+                     COALESCE(SUM(ticket_amount), 0) as ticket_amount,
+                     COALESCE(SUM(donation_amount), 0) as donation_amount
               FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
+        sql: `SELECT o.type, COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
               FROM transactions_ledger l
               JOIN orders o ON o.id = l.order_id
               JOIN events e ON e.id = o.event_id
               WHERE l.organization_id = ?
                 AND (e.status IN ('ended', 'closed')
-                  OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))`,
+                  OR (e.status IN ('live', 'upcoming') AND datetime(e.ends_at) <= datetime(?)))
+              GROUP BY o.type`,
         args: [orgId, new Date().toISOString()],
       }),
       db.execute({
@@ -2392,7 +2504,22 @@ export function createApiRouter(): express.Router {
 
     const netRevenue = Number(ledgerRes.rows[0]?.net ?? 0);
     const withdrawn = Number(paidOutRes.rows[0]?.total ?? 0);
-    const availableBalance = Math.max(0, Number(eligibleBalanceRes.rows[0]?.total ?? 0) - withdrawn);
+    const availableVoteBalance = Math.max(
+      0,
+      Number(eligibleBalanceRes.rows.find((row) => row.type === 'vote')?.total ?? 0) -
+        Number(paidOutRes.rows[0]?.vote_amount ?? 0),
+    );
+    const availableTicketBalance = Math.max(
+      0,
+      Number(eligibleBalanceRes.rows.find((row) => row.type === 'ticket')?.total ?? 0) -
+        Number(paidOutRes.rows[0]?.ticket_amount ?? 0),
+    );
+    const availableDonationBalance = Math.max(
+      0,
+      Number(eligibleBalanceRes.rows.find((row) => row.type === 'donation')?.total ?? 0) -
+        Number(paidOutRes.rows[0]?.donation_amount ?? 0),
+    );
+    const availableBalance = availableVoteBalance + availableTicketBalance + availableDonationBalance;
 
     const notifications: { id: string; title: string; message: string; type: 'info' | 'success' | 'warn'; createdAt: string }[] = [];
     const failedCount = Number(failedCountRes.rows[0]?.cnt ?? 0);
@@ -2471,6 +2598,11 @@ export function createApiRouter(): express.Router {
       kycData,
       kycRequest,
       availableBalance,
+      commissionRates: {
+        vote: VOTE_COMMISSION_PERCENT,
+        ticket: TICKET_COMMISSION_PERCENT,
+        donation: DONATION_COMMISSION_PERCENT,
+      },
       notifications: notifications.slice(0, 8),
       teamEvents: teamEventsRes.rows.map((row) => ({
         id: String(row.id),
@@ -2610,7 +2742,7 @@ export function createApiRouter(): express.Router {
             FROM tickets t
             JOIN ticket_types tt ON tt.id = t.ticket_type_id
             WHERE t.event_id = ?
-            ORDER BY t.created_at DESC LIMIT 500`,
+            ORDER BY lower(t.buyer_name), t.code`,
       args: [eventId],
     });
     res.json({
@@ -2618,7 +2750,7 @@ export function createApiRouter(): express.Router {
         id: String(ticket.id),
         code: String(ticket.code),
         buyerName: String(ticket.buyer_name || ''),
-        buyerPhoneMasked: maskPhone(String(ticket.buyer_phone || '')),
+        buyerPhone: String(ticket.buyer_phone || ''),
         status: String(ticket.status),
         usedAt: ticket.used_at ? String(ticket.used_at) : null,
         ticketTypeName: String(ticket.ticket_type_name || ''),
@@ -2847,6 +2979,219 @@ export function createApiRouter(): express.Router {
       args: [new Date().toISOString(), eventId, req.session!.userId],
     });
     res.json({ ok: true });
+  });
+
+  router.get('/dashboard/donations', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId || req.session?.role !== 'organizer') {
+      res.status(403).json({ error: 'Un compte organisateur est requis.' });
+      return;
+    }
+    const [campaigns, donors] = await Promise.all([
+      db.execute({
+        sql: `SELECT e.id, e.slug, e.title, e.description, e.cover_image, e.status, e.currency,
+                     e.created_at, dc.goal_amount, dc.suggested_amounts_json,
+                     dc.allow_custom_amount,
+                     COALESCE(SUM(d.amount), 0) AS gross_amount,
+                     COALESCE(SUM(l.payment_fee), 0) AS payment_fees,
+                     COUNT(d.id) AS donor_count
+              FROM events e
+              JOIN donation_campaigns dc ON dc.event_id = e.id
+              LEFT JOIN donations d ON d.event_id = e.id
+              LEFT JOIN transactions_ledger l ON l.order_id = d.order_id
+              WHERE e.organization_id = ?
+              GROUP BY e.id
+              ORDER BY e.created_at DESC`,
+        args: [orgId],
+      }),
+      db.execute({
+        sql: `SELECT d.id, d.event_id, e.title AS campaign_title, d.donor_name, d.donor_phone,
+                     d.donor_email, d.anonymous, d.amount, d.currency, d.created_at
+              FROM donations d JOIN events e ON e.id = d.event_id
+              WHERE e.organization_id = ?
+              ORDER BY d.created_at DESC LIMIT 500`,
+        args: [orgId],
+      }),
+    ]);
+    res.json({
+      campaigns: campaigns.rows,
+      donations: donors.rows,
+      commissionPercent: DONATION_COMMISSION_PERCENT,
+    });
+  });
+
+  router.post('/dashboard/donations', requireAuth, async (req: AuthedRequest, res) => {
+    const orgId = req.session?.orgId;
+    if (!orgId || req.session?.role !== 'organizer') {
+      res.status(403).json({ error: 'Un compte organisateur est requis pour créer une campagne de dons.' });
+      return;
+    }
+    if (!(await organizationHasApprovedKyc(orgId))) {
+      res.status(403).json({
+        error: 'Vérifiez votre identité avant de créer une campagne de dons.',
+        code: 'KYC_REQUIRED',
+      });
+      return;
+    }
+    const body = req.body || {};
+    const title = sanitizeText(body.title, 160);
+    const description = sanitizeText(body.description, 3000);
+    if (!title || description.length < 10) {
+      res.status(400).json({ error: 'Un titre et une description de 10 caractères minimum sont requis.' });
+      return;
+    }
+    if (!isPublicR2ImageUrl(body.coverImage)) {
+      res.status(400).json({ error: 'Envoyez d’abord une image de couverture vers R2.' });
+      return;
+    }
+    const rawGoal = body.goalAmount === '' || body.goalAmount == null ? null : Number(body.goalAmount);
+    if (rawGoal !== null && (!Number.isSafeInteger(rawGoal) || rawGoal < 1 || rawGoal > 1_000_000_000_000)) {
+      res.status(400).json({ error: 'L’objectif doit être un montant positif valide.' });
+      return;
+    }
+    const suggestedAmounts: number[] = Array.isArray(body.suggestedAmounts)
+      ? Array.from(new Set<number>(body.suggestedAmounts.map((value: unknown) => Number(value))))
+      : [];
+    const allowCustomAmount = body.allowCustomAmount !== false;
+    if (
+      suggestedAmounts.length > 8 ||
+      suggestedAmounts.some((amount) => !Number.isSafeInteger(amount) || amount < 100 || amount > 1_000_000_000) ||
+      (!allowCustomAmount && suggestedAmounts.length === 0)
+    ) {
+      res.status(400).json({ error: 'Les montants suggérés sont invalides.' });
+      return;
+    }
+
+    const org = await db.execute({
+      sql: `SELECT country FROM organizations WHERE id = ? AND status = 'active'`,
+      args: [orgId],
+    });
+    if (!org.rows[0]) {
+      res.status(404).json({ error: 'Organisation introuvable.' });
+      return;
+    }
+    const country = String(org.rows[0].country || 'BJ');
+    const currency = DEFAULT_COUNTRIES.find((item) => item.code === country)?.currency || 'XOF';
+    const eventId = generateId('don');
+    const baseSlug = slugifyOrganizationName(title);
+    const slug = `${baseSlug}-${generateId().slice(0, 5).toLowerCase()}`;
+    const now = new Date().toISOString();
+    const endsAt = new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000).toISOString();
+    const transaction = await db.transaction('write');
+    try {
+      await transaction.execute({
+        sql: `INSERT INTO events
+                (id, organization_id, slug, title, description, country, city, category_tag, type, status,
+                 starts_at, ends_at, cover_image, vote_price, currency, created_at, rules_text)
+              VALUES (?, ?, ?, ?, ?, ?, '', 'Dons', 'donation', 'draft', ?, ?, ?, 0, ?, ?, '')`,
+        args: [eventId, orgId, slug, title, description, country, now, endsAt, String(body.coverImage), currency, now],
+      });
+      await transaction.execute({
+        sql: `INSERT INTO donation_campaigns
+                (id, event_id, goal_amount, suggested_amounts_json, allow_custom_amount)
+              VALUES (?, ?, ?, ?, ?)`,
+        args: [
+          generateId('dcp'),
+          eventId,
+          rawGoal,
+          JSON.stringify(suggestedAmounts.sort((a, b) => a - b)),
+          allowCustomAmount ? 1 : 0,
+        ],
+      });
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+    await logAudit(req.session!.userId, 'CREATE_DONATION_CAMPAIGN', eventId, { title });
+    await notifyAdmins({
+      type: 'donation_campaign_created',
+      title: 'Nouvelle campagne de dons créée',
+      message: `La campagne « ${title} » a été créée en brouillon.`,
+      link: `/admin/evenements/${eventId}`,
+    }).catch((error: unknown) => console.error('Could not notify admins about donation campaign creation:', error));
+    res.status(201).json({ id: eventId, slug, status: 'draft' });
+  });
+
+  router.post('/dashboard/donations/:id/submit', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    const role = await getEventAccessRole(eventId, req.session);
+    const eventResult = await db.execute({
+      sql: `SELECT id, title, organization_id, status FROM events WHERE id = ? AND type = 'donation'`,
+      args: [eventId],
+    });
+    const event = eventResult.rows[0];
+    if (!event || role !== 'owner') {
+      res.status(403).json({ error: 'Seul le propriétaire de cette campagne peut la soumettre.' });
+      return;
+    }
+    if (!(await organizationHasApprovedKyc(String(event.organization_id)))) {
+      res.status(403).json({ error: 'Vérifiez votre identité avant de soumettre cette campagne.', code: 'KYC_REQUIRED' });
+      return;
+    }
+    const updated = await db.execute({
+      sql: `UPDATE events SET status = 'pending', rejection_reason = NULL
+            WHERE id = ? AND type = 'donation' AND status IN ('draft', 'rejected')`,
+      args: [eventId],
+    });
+    if (updated.rowsAffected !== 1) {
+      res.status(409).json({ error: 'Seul un brouillon ou une campagne refusée peut être soumise.' });
+      return;
+    }
+    await notifyAdmins({
+      type: 'donation_campaign_submitted',
+      title: 'Campagne de dons à valider',
+      message: `« ${String(event.title)} » a été soumise pour validation.`,
+      link: `/admin/evenements/${eventId}`,
+    }).catch((error: unknown) => console.error('Could not notify admins about donation submission:', error));
+    res.json({ ok: true, status: 'pending' });
+  });
+
+  router.post('/dashboard/donations/:id/close', requireAuth, async (req: AuthedRequest, res) => {
+    const eventId = sanitizeText(req.params.id, 100);
+    if (await getEventAccessRole(eventId, req.session) !== 'owner') {
+      res.status(403).json({ error: 'Seul le propriétaire peut clôturer cette campagne.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const closed = await db.execute({
+      sql: `UPDATE events SET status = 'ended', ends_at = ?
+            WHERE id = ? AND type = 'donation' AND status IN ('live', 'upcoming')`,
+      args: [now, eventId],
+    });
+    if (closed.rowsAffected !== 1) {
+      res.status(409).json({ error: 'Cette campagne ne peut pas être clôturée dans son état actuel.' });
+      return;
+    }
+    res.json({ ok: true, status: 'ended' });
+  });
+
+  router.get('/donations/:slug', async (req, res) => {
+    const slug = sanitizeText(req.params.slug, 120);
+    const eventResult = await db.execute({
+      sql: `SELECT e.id, e.slug, e.title, e.description, e.country, e.city, e.cover_image, e.currency, e.status,
+                   dc.goal_amount, dc.suggested_amounts_json, dc.allow_custom_amount,
+                   COALESCE(SUM(d.amount), 0) AS raised_amount, COUNT(d.id) AS donor_count
+            FROM events e JOIN donation_campaigns dc ON dc.event_id = e.id
+            LEFT JOIN donations d ON d.event_id = e.id
+            WHERE e.slug = ? AND e.type = 'donation' AND e.status IN ('live', 'upcoming', 'ended')
+            GROUP BY e.id`,
+      args: [slug],
+    });
+    const event = eventResult.rows[0];
+    if (!event) {
+      res.status(404).json({ error: 'Campagne de dons introuvable.' });
+      return;
+    }
+    let suggestedAmounts: number[];
+    try {
+      suggestedAmounts = JSON.parse(String(event.suggested_amounts_json || '[]')) as number[];
+    } catch (error) {
+      console.error('Invalid suggested amounts in donation campaign:', event.id, error);
+      suggestedAmounts = [];
+    }
+    const { suggested_amounts_json: _suggested, ...campaign } = event;
+    res.json({ campaign, suggestedAmounts });
   });
 
   router.post('/dashboard/events', requireAuth, async (req: AuthedRequest, res) => {
@@ -3219,6 +3564,7 @@ export function createApiRouter(): express.Router {
       commissionRates: {
         vote: VOTE_COMMISSION_PERCENT,
         ticket: TICKET_COMMISSION_PERCENT,
+        donation: DONATION_COMMISSION_PERCENT,
       },
     });
   });
@@ -4006,9 +4352,9 @@ export function createApiRouter(): express.Router {
             JOIN ticket_types tt ON tt.id = t.ticket_type_id
             LEFT JOIN orders o ON o.id = t.order_id
             LEFT JOIN users scanner ON scanner.id = t.scanned_by
-            WHERE t.event_id = ? AND (t.code LIKE ? OR t.buyer_name LIKE ?)
+            WHERE t.event_id = ? AND (t.code LIKE ? OR t.buyer_name LIKE ? OR t.buyer_phone LIKE ?)
             ORDER BY CASE WHEN t.status = 'valid' THEN 0 ELSE 1 END, t.created_at DESC LIMIT 10`,
-      args: [eventId, `%${query}%`, `%${query}%`],
+      args: [eventId, `%${query}%`, `%${query}%`, `%${query}%`],
     });
     res.json({
       tickets: rows.rows.map((ticket) => ({
@@ -4121,8 +4467,12 @@ export function createApiRouter(): express.Router {
                    COALESCE(SUM(payment_fee), 0) as payment_fee,
                    COALESCE(SUM(CASE WHEN o.type = 'ticket'
                      THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     WHEN o.type = 'donation'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
                      ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as commission,
                    COALESCE(SUM(l.gross_amount - l.payment_fee - CASE WHEN o.type = 'ticket'
+                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
+                     WHEN o.type = 'donation'
                      THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
                      ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as net
             FROM transactions_ledger l
@@ -4130,8 +4480,10 @@ export function createApiRouter(): express.Router {
             WHERE l.organization_id = ?`,
         args: [
           TICKET_COMMISSION_PERCENT,
+          DONATION_COMMISSION_PERCENT,
           VOTE_COMMISSION_PERCENT,
           TICKET_COMMISSION_PERCENT,
+          DONATION_COMMISSION_PERCENT,
           VOTE_COMMISSION_PERCENT,
           orgId,
         ],
@@ -4140,7 +4492,8 @@ export function createApiRouter(): express.Router {
         sql: `SELECT COALESCE(SUM(amount), 0) as total,
                      COALESCE(SUM(commission_amount), 0) as commissions,
                      COALESCE(SUM(vote_amount), 0) as vote_amount,
-                     COALESCE(SUM(ticket_amount), 0) as ticket_amount
+                     COALESCE(SUM(ticket_amount), 0) as ticket_amount,
+                     COALESCE(SUM(donation_amount), 0) as donation_amount
               FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
         args: [orgId],
       }),
@@ -4168,6 +4521,11 @@ export function createApiRouter(): express.Router {
       Number(eligibleBalance.rows.find((row) => row.type === 'ticket')?.total || 0) -
         Number(paidOut.rows[0]?.ticket_amount || 0),
     );
+    const availableDonationBalance = Math.max(
+      0,
+      Number(eligibleBalance.rows.find((row) => row.type === 'donation')?.total || 0) -
+        Number(paidOut.rows[0]?.donation_amount || 0),
+    );
 
     res.json({
       organization: orgRes.rows[0]
@@ -4179,11 +4537,13 @@ export function createApiRouter(): express.Router {
         commission: Number(totals.rows[0]?.commission ?? 0),
         commissionPaid: Number(paidOut.rows[0]?.commissions ?? 0),
         net: netTotal,
-        availableBalance: Math.max(0, availableVoteBalance + availableTicketBalance),
+        availableBalance: Math.max(0, availableVoteBalance + availableTicketBalance + availableDonationBalance),
         availableVoteBalance,
         availableTicketBalance,
+        availableDonationBalance,
         voteCommissionPercent: VOTE_COMMISSION_PERCENT,
         ticketCommissionPercent: TICKET_COMMISSION_PERCENT,
+        donationCommissionPercent: DONATION_COMMISSION_PERCENT,
       },
       ledger: ledgerRes.rows,
       payouts: payoutsRes.rows,
@@ -4249,7 +4609,8 @@ export function createApiRouter(): express.Router {
       });
       const withdrawnRes = await transaction.execute({
         sql: `SELECT COALESCE(SUM(vote_amount), 0) as vote_amount,
-                     COALESCE(SUM(ticket_amount), 0) as ticket_amount
+                     COALESCE(SUM(ticket_amount), 0) as ticket_amount,
+                     COALESCE(SUM(donation_amount), 0) as donation_amount
               FROM payouts WHERE organization_id = ? AND status IN ('paid', 'pending', 'approved')`,
         args: [orgId],
       });
@@ -4263,15 +4624,20 @@ export function createApiRouter(): express.Router {
         Number(eligibleRes.rows.find((row) => row.type === 'ticket')?.amount ?? 0) -
           Number(withdrawnRes.rows[0]?.ticket_amount ?? 0),
       );
-      const available = voteBalance + ticketBalance;
+      const donationBalance = Math.max(
+        0,
+        Number(eligibleRes.rows.find((row) => row.type === 'donation')?.amount ?? 0) -
+          Number(withdrawnRes.rows[0]?.donation_amount ?? 0),
+      );
+      const available = voteBalance + ticketBalance + donationBalance;
       if (reqAmount > available) {
         await transaction.rollback();
         res.status(400).json({ error: `Solde disponible insuffisant (${available} XOF). Les revenus deviennent retirables après la clôture de l’événement.` });
         return;
       }
 
-      const payoutAmounts = calculatePayoutAmounts(reqAmount, voteBalance, ticketBalance);
-      const { voteAmount, ticketAmount } = payoutAmounts;
+      const payoutAmounts = calculatePayoutAmounts(reqAmount, voteBalance, ticketBalance, donationBalance);
+      const { voteAmount, ticketAmount, donationAmount } = payoutAmounts;
       commissionAmount = payoutAmounts.commissionAmount;
       netAmount = payoutAmounts.netAmount;
       payoutId = generateId('pay');
@@ -4279,8 +4645,8 @@ export function createApiRouter(): express.Router {
       await transaction.execute({
         sql: `INSERT INTO payouts
                 (id, organization_id, amount, currency, status, method, account_details, payout_country,
-                 account_holder, vote_amount, ticket_amount, commission_amount, net_amount, reference, requested_at, paid_at)
-              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL)`,
+                 account_holder, vote_amount, ticket_amount, donation_amount, commission_amount, net_amount, reference, requested_at, paid_at)
+              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL)`,
         args: [
           payoutId,
           orgId,
@@ -4292,6 +4658,7 @@ export function createApiRouter(): express.Router {
           holder,
           voteAmount,
           ticketAmount,
+          donationAmount,
           commissionAmount,
           netAmount,
           now,
@@ -4888,21 +5255,29 @@ export function createApiRouter(): express.Router {
            (SELECT COUNT(*) FROM tickets WHERE status != 'cancelled') AS tickets_sold`,
       ),
       db.execute(
-        `SELECT currency,
-                COALESCE(SUM(gross_amount), 0) AS gross,
+        `SELECT l.currency,
+                COALESCE(SUM(l.gross_amount), 0) AS gross,
+                COALESCE(SUM(CASE WHEN o.type = 'donation' THEN l.gross_amount ELSE 0 END), 0) AS donations_gross,
                 0 AS commission
-         FROM transactions_ledger
-         GROUP BY currency
-         ORDER BY currency`,
+         FROM transactions_ledger l
+         JOIN orders o ON o.id = l.order_id
+         GROUP BY l.currency
+         ORDER BY l.currency`,
       ),
       db.execute(
-        `SELECT currency, COALESCE(SUM(commission_amount), 0) AS commission
-         FROM payouts
-         WHERE status IN ('paid', 'pending', 'approved')
-         GROUP BY currency`,
+        {
+          sql: `SELECT currency,
+                       COALESCE(SUM(commission_amount), 0) AS commission,
+                       COALESCE(SUM(ROUND(donation_amount * ? / 100.0)), 0) AS donation_commission
+                FROM payouts
+                WHERE status IN ('paid', 'pending', 'approved')
+                GROUP BY currency`,
+          args: [DONATION_COMMISSION_PERCENT],
+        },
       ),
       db.execute({
         sql: `SELECT p.id, p.amount, p.currency, p.status, p.method, p.account_details,
+                     p.donation_amount,
                      p.commission_amount, p.net_amount, p.requested_at,
                      o.name AS organization_name
               FROM payouts p
@@ -4913,11 +5288,15 @@ export function createApiRouter(): express.Router {
       }),
     ]);
     const payoutCommissionByCurrency = new Map(
-      payoutCommissions.rows.map((row) => [String(row.currency), Number(row.commission)]),
+      payoutCommissions.rows.map((row) => [String(row.currency), {
+        total: Number(row.commission),
+        donation: Number(row.donation_commission),
+      }]),
     );
     const mergedFinancials = financials.rows.map((row) => ({
       ...row,
-      commission: payoutCommissionByCurrency.get(String(row.currency)) || 0,
+      commission: payoutCommissionByCurrency.get(String(row.currency))?.total || 0,
+      donationCommission: payoutCommissionByCurrency.get(String(row.currency))?.donation || 0,
     }));
     res.json({ counts: counts.rows[0], financials: mergedFinancials, payoutRequests: payoutRequests.rows });
   });
@@ -5019,18 +5398,41 @@ export function createApiRouter(): express.Router {
   });
 
   router.get('/admin/events/pending-count', requireSuperAdmin, async (_req, res) => {
-    const result = await db.execute(`SELECT COUNT(*) AS count FROM events WHERE status = 'pending'`);
-    res.json({ count: Number(result.rows[0]?.count ?? 0) });
+    const result = await db.execute(
+      `SELECT COUNT(*) AS count,
+              SUM(CASE WHEN type = 'donation' THEN 1 ELSE 0 END) AS donation_count
+       FROM events WHERE status = 'pending'`,
+    );
+    res.json({
+      count: Number(result.rows[0]?.count ?? 0),
+      donationCount: Number(result.rows[0]?.donation_count ?? 0),
+    });
   });
 
   router.get('/admin/events', requireSuperAdmin, async (req, res) => {
     const status = sanitizeText(req.query.status, 20);
+    const type = sanitizeText(req.query.type, 20);
     const supportedStatuses = ['pending', 'draft', 'live', 'upcoming', 'ended', 'rejected', 'suspended'];
     if (status && status !== 'all' && !supportedStatuses.includes(status)) {
       res.status(400).json({ error: 'Filtre événement invalide.' });
       return;
     }
-    const filter = status && status !== 'all' ? 'WHERE e.status = ?' : '';
+    const conditions: string[] = [];
+    const args: string[] = [];
+    if (status && status !== 'all') {
+      conditions.push('e.status = ?');
+      args.push(status);
+    }
+    if (type === 'donation') {
+      conditions.push(`e.type = 'donation'`);
+    } else if (type === 'ticket' || type === 'vote') {
+      conditions.push('e.type IN (?, ?)');
+      args.push(type, 'both');
+    } else if (type && type !== 'all') {
+      res.status(400).json({ error: 'Filtre de type invalide.' });
+      return;
+    }
+    const filter = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const result = await db.execute(
       `SELECT e.id, e.title, e.type, e.status, e.starts_at, e.ends_at, e.currency,
               e.rejection_reason, o.name AS organization_name,
@@ -5041,7 +5443,7 @@ export function createApiRouter(): express.Router {
        FROM events e JOIN organizations o ON o.id = e.organization_id
        ${filter}
        ORDER BY CASE e.status WHEN 'pending' THEN 0 ELSE 1 END, e.created_at DESC LIMIT 500`,
-      status && status !== 'all' ? [status] : [],
+      args,
     );
     res.json({ events: result.rows });
   });
@@ -5062,11 +5464,12 @@ export function createApiRouter(): express.Router {
       res.status(404).json({ error: 'Événement introuvable.' });
       return;
     }
-    const [settings, categories, candidates, ticketTypes] = await Promise.all([
+    const [settings, categories, candidates, ticketTypes, donationCampaign] = await Promise.all([
       db.execute({ sql: `SELECT * FROM event_settings WHERE event_id = ?`, args: [eventId] }),
       db.execute({ sql: `SELECT * FROM categories WHERE event_id = ? ORDER BY sort_order`, args: [eventId] }),
       db.execute({ sql: `SELECT * FROM candidates WHERE event_id = ? ORDER BY number`, args: [eventId] }),
       db.execute({ sql: `SELECT * FROM ticket_types WHERE event_id = ? ORDER BY price`, args: [eventId] }),
+      db.execute({ sql: `SELECT goal_amount, suggested_amounts_json, allow_custom_amount FROM donation_campaigns WHERE event_id = ?`, args: [eventId] }),
     ]);
     res.json({
       event,
@@ -5074,6 +5477,7 @@ export function createApiRouter(): express.Router {
       categories: categories.rows,
       candidates: candidates.rows,
       ticketTypes: ticketTypes.rows,
+      donationCampaign: donationCampaign.rows[0] || null,
     });
   });
 
@@ -5090,7 +5494,7 @@ export function createApiRouter(): express.Router {
       return;
     }
     const eventResult = await db.execute({
-      sql: `SELECT id, title, organization_id, status, starts_at, ends_at FROM events WHERE id = ?`,
+      sql: `SELECT id, title, organization_id, status, starts_at, ends_at, type, slug FROM events WHERE id = ?`,
       args: [eventId],
     });
     const event = eventResult.rows[0];
@@ -5135,11 +5539,13 @@ export function createApiRouter(): express.Router {
       await notify({
         userId: String(owner.rows[0].id),
         type: approved ? 'event_approved' : 'event_rejected',
-        title: approved ? 'Votre événement a été validé' : 'Votre événement a été refusé',
+        title: approved
+          ? event.type === 'donation' ? 'Votre campagne de dons a été validée' : 'Votre événement a été validé'
+          : event.type === 'donation' ? 'Votre campagne de dons a été refusée' : 'Votre événement a été refusé',
         message: approved
           ? 'Votre événement a été validé, connectez-vous à votre dashboard pour continuer'
           : `Votre événement a été refusé : ${reason}`,
-        link: `/dashboard/evenements/${eventId}`,
+        link: event.type === 'donation' ? '/dashboard/dons' : `/dashboard/evenements/${eventId}`,
         emailMode: 'immediate',
       }).catch((error: unknown) => console.error('Could not notify the organizer about the event decision:', error));
     }

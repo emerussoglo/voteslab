@@ -33,20 +33,26 @@ export default function AdminEventsPage() {
   const [events, setEvents] = useState<AdminEvent[]>([]);
   const [savingId, setSavingId] = useState('');
   const [status, setStatus] = useState('pending');
+  const [type, setType] = useState('all');
+  const [pendingDonations, setPendingDonations] = useState(0);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setError('');
     try {
-      const result = await apiFetch<{ events: AdminEvent[] }>(`/api/admin/events?status=${encodeURIComponent(status)}`);
+      const [result, pendingCount] = await Promise.all([
+        apiFetch<{ events: AdminEvent[] }>(`/api/admin/events?status=${encodeURIComponent(status)}&type=${encodeURIComponent(type)}`),
+        apiFetch<{ donationCount: number }>('/api/admin/events/pending-count'),
+      ]);
       setEvents(result.events);
+      setPendingDonations(pendingCount.donationCount);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [status, type]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -86,6 +92,23 @@ export default function AdminEventsPage() {
             <option value="suspended">Suspendus</option>
           </select>
         </label>
+        <nav aria-label="Types d’événements" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {[
+            { value: 'all', label: 'Tous' },
+            { value: 'vote', label: 'Votes' },
+            { value: 'ticket', label: 'Billetteries' },
+            { value: 'donation', label: `Dons${pendingDonations ? ` (${pendingDonations})` : ''}` },
+          ].map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className={`admin-button ${type === item.value ? '' : 'is-secondary'}`}
+              onClick={() => setType(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
       </div>
       {error && <div className="admin-alert" role="alert">{error}</div>}
       <section className="admin-panel">
@@ -103,7 +126,7 @@ export default function AdminEventsPage() {
                     {event.rejection_reason && <small>Motif : {event.rejection_reason}</small>}
                   </td>
                   <td>{event.organization_name}</td>
-                  <td>{event.type}</td>
+                  <td>{event.type === 'donation' ? 'Dons' : event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</td>
                   <td><span className={`admin-status status-${event.status}`}>{statusLabel(event.status)}</span></td>
                   <td>{dateLabel(event.starts_at)}<small>au {dateLabel(event.ends_at)}</small></td>
                   <td>{Number(event.votes).toLocaleString('fr-FR')}</td>

@@ -86,6 +86,7 @@ export const EventsListPage: React.FC<{
                 { id: 'all', label: 'Tous' },
                 { id: 'vote', label: 'e-vote' },
                 { id: 'ticket', label: 'e-ticket' },
+                { id: 'donation', label: 'Dons' },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -186,7 +187,7 @@ export const EventsListPage: React.FC<{
                 <EventCard
                   key={ev.id}
                   ev={ev}
-                  onOpen={(slug) => navigate(`/e/${slug}`)}
+                  onOpen={(slug) => navigate(ev.type === 'donation' ? `/don/${slug}` : `/e/${slug}`)}
                   onOpenOrganizer={(orgId) => navigate(`/organisateur/${orgId}`)}
                 />
               ))}

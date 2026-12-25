@@ -133,8 +133,11 @@ export const EventCard: React.FC<{
   onOpenOrganizer?: (orgId: string) => void;
 }> = ({ ev, onOpen, onOpenOrganizer }) => {
   const isTicketOnly = ev.type === 'ticket';
+  const isDonation = ev.type === 'donation';
 
-  const priceLineLabel = isTicketOnly
+  const priceLineLabel = isDonation
+    ? 'Faire un don'
+    : isTicketOnly
     ? 'Billetterie QR vérifiée'
     : ev.vote_mode === 'free'
     ? 'Vote gratuit'
@@ -169,7 +172,7 @@ export const EventCard: React.FC<{
               </span>
             </div>
 
-            {!isTicketOnly ? (
+            {!isTicketOnly && !isDonation ? (
               <div className="vl-card-meta-row tabular-nums">
                 <Icon name="users" size={15} />
                 <span>
@@ -227,7 +230,7 @@ export const EventCard: React.FC<{
             onOpen(ev.slug);
           }}
         >
-          <span>{isTicketOnly ? "Voir l'événement" : 'Voir le concours'}</span>
+          <span>{isDonation ? 'Faire un don' : isTicketOnly ? "Voir l'événement" : 'Voir le concours'}</span>
           <Icon name="arrowRight" size={15} />
         </button>
       </div>
@@ -243,7 +246,7 @@ export const HomePage: React.FC<{
   const [loadError, setLoadError] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket' | 'donation'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
   const [page, setPage] = useState(1);
   const pageSize = 3;
@@ -260,11 +263,12 @@ export const HomePage: React.FC<{
       .finally(() => setIsLoading(false));
   }, [loadAttempt]);
 
-  const liveEventsCount = data?.stats.liveEvents ?? data?.events.filter((e) => e.status === 'live').length ?? 0;
+  const liveEventsCount = data?.stats.liveEvents ?? data?.events.filter((e) => e.status === 'live' && e.type !== 'donation').length ?? 0;
 
   const filteredEvents = (data?.events || []).filter((ev) => {
-    if (filterType === 'vote' && ev.type === 'ticket') return false;
-    if (filterType === 'ticket' && ev.type === 'vote') return false;
+    if (filterType === 'vote' && !['vote', 'both'].includes(ev.type)) return false;
+    if (filterType === 'ticket' && !['ticket', 'both'].includes(ev.type)) return false;
+    if (filterType === 'donation' && ev.type !== 'donation') return false;
     if (filterCountry !== 'all' && ev.country !== filterCountry) return false;
     return true;
   });
@@ -381,6 +385,7 @@ export const HomePage: React.FC<{
                   { id: 'all' as const, label: 'Tous' },
                   { id: 'vote' as const, label: 'e-vote' },
                   { id: 'ticket' as const, label: 'e-ticket' },
+                  { id: 'donation' as const, label: 'Dons' },
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -460,7 +465,7 @@ export const HomePage: React.FC<{
                     <EventCard
                       key={ev.id}
                       ev={ev}
-                      onOpen={(slug) => navigate(`/e/${slug}`)}
+                      onOpen={(slug) => navigate(ev.type === 'donation' ? `/don/${slug}` : `/e/${slug}`)}
                       onOpenOrganizer={(orgId) => navigate(`/organisateur/${orgId}`)}
                     />
                   ))}
@@ -527,7 +532,7 @@ export const HomePage: React.FC<{
                     key={ev.id}
                     className="vl-card vl-card-interactive"
                     style={{ display: 'flex', gap: 14, padding: 14, alignItems: 'center', cursor: 'pointer' }}
-                    onClick={() => navigate(`/e/${ev.slug}`)}
+                    onClick={() => navigate(ev.type === 'donation' ? `/don/${ev.slug}` : `/e/${ev.slug}`)}
                   >
                     <img
                       src={ev.cover_image}

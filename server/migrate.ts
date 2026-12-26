@@ -55,6 +55,30 @@ try {
   await initDatabase();
   await applyPayoutMigration();
   await ensureColumn('events', 'badge_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  await db.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    name TEXT PRIMARY KEY,
+    applied_at TEXT NOT NULL
+  )`);
+  const badgeMigration = await db.execute({
+    sql: 'SELECT name FROM schema_migrations WHERE name = ?',
+    args: ['0009_enable_existing_ticket_badges'],
+  });
+  if (badgeMigration.rows.length === 0) {
+    const transaction = await db.transaction('write');
+    try {
+      await transaction.execute(
+        `UPDATE events SET badge_enabled = 1 WHERE type IN ('ticket', 'both') AND badge_enabled = 0`,
+      );
+      await transaction.execute({
+        sql: 'INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)',
+        args: ['0009_enable_existing_ticket_badges', new Date().toISOString()],
+      });
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+  }
   await ensureColumn('organizations', 'slug', "TEXT NOT NULL DEFAULT ''");
   await ensureColumn('notifications', 'user_id', 'TEXT');
   await ensureColumn('notifications', 'type', 'TEXT');
@@ -118,6 +142,7 @@ try {
     updated_at TEXT NOT NULL,
     sent_at TEXT
   )`);
+  await ensureColumn('notification_email_queue', 'send_after', 'TEXT');
   await db.execute(`CREATE TABLE IF NOT EXISTS event_collaborators (
     id TEXT PRIMARY KEY,
     event_id TEXT NOT NULL,

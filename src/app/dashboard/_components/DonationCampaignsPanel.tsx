@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../../../lib/api';
 import { formatDateShort, formatMoney, statusLabel } from '../../../lib/format';
 import { downloadPdfReport } from '../../../lib/pdf-export';
@@ -56,7 +56,7 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
   const [suggestedAmounts, setSuggestedAmounts] = useState('500, 1000, 5000, 10000');
   const [allowCustomAmount, setAllowCustomAmount] = useState(true);
 
-  const refresh = () => apiFetch<DonationData>('/api/dashboard/donations').then(setData);
+  const refresh = useCallback(() => apiFetch<DonationData>('/api/dashboard/donations').then(setData), []);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +74,22 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const update = () => {
+      if (document.visibilityState === 'visible') void refresh().catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Impossible d’actualiser les campagnes.');
+      });
+    };
+    const timer = window.setInterval(update, 10_000);
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [refresh]);
 
   const submitCampaign = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -225,6 +241,17 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
               const afterFees = Math.max(0, gross - Number(campaign.payment_fees));
               const commission = Math.round(afterFees * data.commissionPercent / 100);
               const publicPath = `/don/${campaign.slug}`;
+              const campaignDonations = data.donations.filter((donation) => donation.event_id === campaign.id);
+              const lastSevenDays = Array.from({ length: 7 }, (_, index) => {
+                const date = new Date();
+                date.setDate(date.getDate() - (6 - index));
+                const day = date.toISOString().slice(0, 10);
+                const total = campaignDonations
+                  .filter((donation) => donation.created_at.slice(0, 10) === day)
+                  .reduce((sum, donation) => sum + Number(donation.amount), 0);
+                return { day, label: date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }), total };
+              });
+              const dailyMaximum = Math.max(1, ...lastSevenDays.map((item) => item.total));
               return (
                 <article key={campaign.id} className="dash-card" style={{ padding: 16, display: 'grid', gap: 10 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -245,6 +272,23 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
                     <div><small>Commission VotesLab ({data.commissionPercent} %)</small><div><strong>{formatMoney(commission, campaign.currency)}</strong></div></div>
                     <div><small>Revenu net estimé</small><div><strong>{formatMoney(Math.max(0, afterFees - commission), campaign.currency)}</strong></div></div>
                     <div><small>Donateurs</small><div><strong>{Number(campaign.donor_count)}</strong></div></div>
+                  </div>
+                  <div className="dash-card" style={{ padding: 14 }}>
+                    <strong>Dons par jour · 7 derniers jours</strong>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 8, alignItems: 'end', height: 96, marginTop: 12 }}>
+                      {lastSevenDays.map((day) => (
+                        <div key={day.day} title={`${day.label} : ${formatMoney(day.total, campaign.currency)}`} style={{ display: 'grid', gridTemplateRows: '1fr auto', alignItems: 'end', height: '100%', textAlign: 'center', gap: 6 }}>
+                          <div style={{ height: `${Math.max(6, Math.round(day.total / dailyMaximum * 100))}%`, width: '100%', borderRadius: '6px 6px 2px 2px', background: '#8069a6' }} />
+                          <small className="text-soft">{day.label}</small>
+                        </div>
+                      ))}
+                    </div>
+                    {campaignDonations.slice(0, 3).map((donation) => (
+                      <div key={donation.id} className="text-soft" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 8, fontSize: '0.8rem' }}>
+                        <span>{donation.anonymous ? 'Don anonyme' : donation.donor_name}</span>
+                        <span>{formatMoney(Number(donation.amount), donation.currency)} · {formatDateShort(donation.created_at)}</span>
+                      </div>
+                    ))}
                   </div>
                   {campaign.status === 'live' && (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

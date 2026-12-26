@@ -511,6 +511,20 @@ export const OrganizerDashboard: React.FC<{
     loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') loadAll();
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [loadAll]);
+
   const loadKycStatus = useCallback(async () => {
     setKycStatusError('');
     try {
@@ -2607,6 +2621,15 @@ export const OrganizerDashboard: React.FC<{
                           </div>
                           <strong className="tabular-nums">{formatNumber(overview.kpis.ticketsSold)} billets</strong>
                         </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: 12, backgroundColor: '#F6F6F4' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="dash-pastel-icon is-ticket" style={{ width: 32, height: 32, borderRadius: 9 }}>
+                              <Icon name="wallet" size={15} />
+                            </span>
+                            <span style={{ fontWeight: 600 }}>Dons reçus</span>
+                          </div>
+                          <strong className="tabular-nums">{formatMoney(donationSalesTotal, 'XOF')}</strong>
+                        </div>
                       </div>
                     </div>
 
@@ -3185,7 +3208,7 @@ export const OrganizerDashboard: React.FC<{
           { id: 'home' as const, label: 'Accueil', icon: 'home' as const },
           { id: 'ticketing' as const, label: 'Billetterie', icon: 'ticket' as const },
           { id: 'votes' as const, label: 'Votes', icon: 'trophy' as const },
-          { id: 'sales' as const, label: 'Ventes', icon: 'receipt' as const },
+          { id: 'donations' as const, label: 'Dons', icon: 'wallet' as const },
           { id: 'scanner' as const, label: 'Scanner', icon: 'camera' as const },
         ]).map((item) => (
           <button

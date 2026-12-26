@@ -12,6 +12,8 @@ type NotificationInput = {
   message: string;
   link?: string;
   groupKey?: string;
+  emailGroupKey?: string;
+  digestDelayMs?: number;
   eventId?: string;
   recipientName?: string | null;
   highlightCode?: string;
@@ -140,7 +142,7 @@ export async function notify(input: NotificationInput): Promise<void> {
   const email = input.recipientEmail || contact?.email || null;
   if (!email) return;
   if (input.emailMode === 'digest') {
-    if (!input.userId || !input.eventId || !input.groupKey) {
+    if (!input.userId || !input.eventId || !(input.emailGroupKey || input.groupKey)) {
       console.error('Cannot queue digest email without userId, eventId, and groupKey.');
       return;
     }
@@ -177,11 +179,12 @@ async function getUserContact(userId: string): Promise<{ email: string; name: st
 }
 
 async function queueDigest(input: NotificationInput, email: string, createdAt: string): Promise<void> {
+  const emailGroupKey = input.emailGroupKey || input.groupKey!;
   const result = await db.execute({
     sql: `SELECT id, items_json, item_count FROM notification_email_queue
           WHERE user_id = ? AND event_id = ? AND group_key = ? AND sent_at IS NULL
           ORDER BY created_at DESC LIMIT 1`,
-    args: [input.userId!, input.eventId!, input.groupKey!],
+    args: [input.userId!, input.eventId!, emailGroupKey],
   });
   const row = result.rows[0];
   if (row) {
@@ -195,9 +198,20 @@ async function queueDigest(input: NotificationInput, email: string, createdAt: s
   }
   await db.execute({
     sql: `INSERT INTO notification_email_queue
-      (id, user_id, recipient_email, event_id, group_key, title, items_json, item_count, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-    args: [randomUUID(), input.userId!, email, input.eventId!, input.groupKey!, input.title, JSON.stringify([input.message]), createdAt, createdAt],
+      (id, user_id, recipient_email, event_id, group_key, title, items_json, item_count, created_at, updated_at, send_after)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    args: [
+      randomUUID(),
+      input.userId!,
+      email,
+      input.eventId!,
+      emailGroupKey,
+      input.title,
+      JSON.stringify([input.message]),
+      createdAt,
+      createdAt,
+      new Date(Date.now() + (input.digestDelayMs ?? 15 * 60 * 1000)).toISOString(),
+    ],
   });
 }
 
@@ -232,9 +246,9 @@ export function startNotificationDigestWorker(): void {
     try {
       const due = await db.execute({
         sql: `SELECT id FROM notification_email_queue
-              WHERE sent_at IS NULL AND created_at <= ?
+              WHERE sent_at IS NULL AND datetime(COALESCE(send_after, datetime(created_at, '+15 minutes'))) <= datetime(?)
               ORDER BY created_at LIMIT 50`,
-        args: [new Date(Date.now() - 15 * 60 * 1000).toISOString()],
+        args: [now()],
       });
       for (const row of due.rows) await flushDigest(String(row.id));
     } catch (error) {

@@ -12,6 +12,7 @@ interface AdminSummary {
     events_closed: number;
     votes: number;
     tickets_sold: number;
+    donations_received: number;
   };
   financials: { currency: string; gross: number; commission: number; donations_gross: number; donationCommission: number }[];
   payoutRequests: {
@@ -36,6 +37,7 @@ const countCards: { key: keyof AdminSummary['counts']; label: string }[] = [
   { key: 'events_closed', label: 'Événements clôturés' },
   { key: 'votes', label: 'Votes reçus' },
   { key: 'tickets_sold', label: 'Billets vendus' },
+  { key: 'donations_received', label: 'Dons reçus' },
 ];
 
 const amount = (value: number, currency: string) =>
@@ -45,10 +47,10 @@ export default function AdminOverviewPage() {
   const [summary, setSummary] = useState<AdminSummary | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [processingPayout, setProcessingPayout] = useState('');
 
   const load = useCallback(async () => {
     setError('');
-    setLoading(true);
     try {
       setSummary(await apiFetch<AdminSummary>('/api/admin/overview'));
     } catch (err) {
@@ -58,7 +60,36 @@ export default function AdminOverviewPage() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  const processPayout = async (payoutId: string) => {
+    setProcessingPayout(payoutId);
+    setError('');
+    try {
+      await apiFetch(`/api/admin/payouts/${encodeURIComponent(payoutId)}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: 'paid' }),
+      });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setProcessingPayout('');
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load]);
 
   return (
     <main className="admin-page">
@@ -119,6 +150,7 @@ export default function AdminOverviewPage() {
                   <th>Net à verser</th>
                   <th>Compte</th>
                   <th>Date</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
@@ -130,6 +162,16 @@ export default function AdminOverviewPage() {
                     <td><strong>{amount(payout.net_amount, payout.currency)}</strong></td>
                     <td>{payout.method} · {payout.account_details}</td>
                     <td>{new Date(payout.requested_at).toLocaleDateString('fr-FR')}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="admin-button"
+                        disabled={processingPayout === payout.id}
+                        onClick={() => void processPayout(payout.id)}
+                      >
+                        {processingPayout === payout.id ? 'Traitement…' : 'Marquer payé'}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

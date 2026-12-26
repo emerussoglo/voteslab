@@ -147,6 +147,23 @@ export function TicketScannerPage({
     void loadTickets(eventId);
   }, [eventId, loadDetail, loadTickets]);
 
+  useEffect(() => {
+    if (!eventId) return;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      void loadDetail(eventId);
+      void loadTickets(eventId);
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [eventId, loadDetail, loadTickets]);
+
   const performScan = useCallback(async (value: string) => {
     if (!value.trim() || scanningRef.current) return;
     scanningRef.current = true;

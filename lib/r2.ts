@@ -60,6 +60,20 @@ export async function uploadR2Object(
   );
 }
 
+export async function getPublicR2Object(key: string): Promise<{ body: Uint8Array; contentType: string }> {
+  if (!key.startsWith('images/') || key.split('/').some((part) => !part || part === '.' || part === '..')) {
+    throw new Error('Clé d’image publique invalide.');
+  }
+  const result = await getR2Client().send(
+    new GetObjectCommand({ Bucket: getBucketName(), Key: key }),
+  );
+  if (!result.Body) throw new Error('Image publique introuvable dans R2.');
+  return {
+    body: await result.Body.transformToByteArray(),
+    contentType: result.ContentType || 'application/octet-stream',
+  };
+}
+
 export async function privateR2ObjectExists(key: string): Promise<boolean> {
   return (await getPrivateR2ObjectMetadata(key)) !== null;
 }

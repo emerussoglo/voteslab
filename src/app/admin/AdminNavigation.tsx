@@ -41,7 +41,12 @@ export function AdminNavigation() {
 
   useEffect(() => {
     void loadPendingKyc();
-    const timer = window.setInterval(() => void loadPendingKyc(), 30_000);
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void loadPendingKyc();
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
     const validateRestoredPage = async (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       try {
@@ -55,6 +60,8 @@ export function AdminNavigation() {
     window.addEventListener('pageshow', validateRestoredPage);
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pageshow', validateRestoredPage);
     };
   }, [loadPendingKyc, pathname]);

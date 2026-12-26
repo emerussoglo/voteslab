@@ -10,7 +10,7 @@ const ARTICLE_IMAGES = [
   '/src/assets/images/about_team_meeting_1796506599133.jpg',
   '/src/assets/images/about_mission_laptop_1796506599683.jpg',
   '/src/assets/images/about_team_tablet_1796506599509.jpg',
-];
+]; 
 
 const TESTIMONIALS = [
   {
@@ -23,7 +23,7 @@ const TESTIMONIALS = [
   },
   {
     id: 't2',
-    name: 'Koffi Mensah',
+    name: 'Merwane SAGBO',
     role: 'Promoteur culturel · Cotonou Live',
     avatar: '/src/assets/images/candidate_portrait_b_1796410277886.jpg',
     quote:
@@ -39,7 +39,7 @@ const TESTIMONIALS = [
   },
   {
     id: 't4',
-    name: 'Sébastien Kouadio',
+    name: 'Sébastien Gbaguidi',
     role: 'Président · Miss Campus Afrique',
     avatar: '/src/assets/images/about_team_meeting_1796506599133.jpg',
     quote:
@@ -601,7 +601,7 @@ export const HomePage: React.FC<{
               {/* Carte centrale proéminente : Vraie photo conseillère support */}
               <div className="security-card security-card-center">
                 <img
-                  src="/src/assets/images/security_support_agent_1796506598335.jpg"
+                  src="/src/assets/images/assist-voteslab.jpg"
                   alt="Conseillère d'assistance client 24h/24 et 7j/7"
                   loading="lazy"
                   referrerPolicy="no-referrer"
@@ -610,7 +610,7 @@ export const HomePage: React.FC<{
                   <h3 style={{ fontSize: '1.22rem', color: '#FFFFFF', lineHeight: 1.26 }}>
                     Assistance client 24 h/24 et 7 j/7, quand vous en avez besoin
                   </h3>
-                </div>
+                </div> 
               </div>
 
               {/* Carte droite : Bouclier 3D */}

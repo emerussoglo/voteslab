@@ -84,26 +84,31 @@ const renderBadge = (
   context.shadowColor = 'rgba(20, 16, 54, 0.5)';
   context.shadowBlur = 14;
 
-  let titleFontSize = 68;
+  let titleFontSize = 48;
   let titleLines: string[];
   do {
     context.font = `800 ${titleFontSize}px Arial, sans-serif`;
     titleLines = wrapText(context, event.title, 920);
-    if (titleLines.length <= 3 || titleFontSize <= 40) break;
+    if (titleLines.length <= 2 || titleFontSize <= 32) break;
     titleFontSize -= 2;
   } while (titleFontSize > 0);
 
-  if (titleLines.length > 3) {
-    titleLines = titleLines.slice(0, 3);
-    let lastLine = titleLines[2];
+  if (titleLines.length > 2) {
+    titleLines = titleLines.slice(0, 2);
+    let lastLine = titleLines[1];
     while (lastLine && context.measureText(`${lastLine}…`).width > 920) lastLine = lastLine.slice(0, -1);
-    titleLines[2] = `${lastLine}…`;
+    titleLines[1] = `${lastLine}…`;
   }
   const titleLineHeight = titleFontSize * 1.2;
-  const titleStartY = 245 - ((titleLines.length - 1) * titleLineHeight) / 2;
+  const titleStartY = 220 - ((titleLines.length - 1) * titleLineHeight) / 2;
   titleLines.forEach((line, index) => {
     context.fillText(line, PHOTO_CENTER_X, titleStartY + index * titleLineHeight, 920);
   });
+  context.font = '500 28px Arial, sans-serif';
+  const eventDate = event.starts_at
+    ? new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' }).format(new Date(event.starts_at))
+    : '';
+  if (eventDate) context.fillText(eventDate, PHOTO_CENTER_X, 330, 920);
 
   context.shadowBlur = 0;
   context.save();
@@ -132,10 +137,25 @@ const renderBadge = (
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.fillStyle = '#ffffff';
-  context.font = '800 54px Arial, sans-serif';
-  context.fillText(attendeeName.trim().slice(0, 80) || 'Votre nom', PHOTO_CENTER_X, 1120, 940);
-  context.font = '900 82px Arial, sans-serif';
-  context.fillText('J’y serai', PHOTO_CENTER_X, 1240, 940);
+  let nameFontSize = 38;
+  let nameLines: string[];
+  do {
+    context.font = `800 ${nameFontSize}px Arial, sans-serif`;
+    nameLines = wrapText(context, attendeeName.trim().slice(0, 80) || 'Votre nom', 920);
+    if (nameLines.length <= 2 || nameFontSize <= 28) break;
+    nameFontSize -= 2;
+  } while (nameFontSize > 0);
+  if (nameLines.length > 2) {
+    nameLines = nameLines.slice(0, 2);
+    let lastLine = nameLines[1];
+    while (lastLine && context.measureText(`${lastLine}…`).width > 920) lastLine = lastLine.slice(0, -1);
+    nameLines[1] = `${lastLine}…`;
+  }
+  const nameLineHeight = nameFontSize * 1.2;
+  const nameStartY = 1060 - ((nameLines.length - 1) * nameLineHeight) / 2;
+  nameLines.forEach((line, index) => context.fillText(line, PHOTO_CENTER_X, nameStartY + index * nameLineHeight, 920));
+  context.font = '900 58px Arial, sans-serif';
+  context.fillText('J’y serai', PHOTO_CENTER_X, 1190, 940);
   context.shadowBlur = 0;
 };
 
@@ -146,7 +166,6 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const [coverImage, setCoverImage] = useState<HTMLImageElement | null>(null);
-  const [loadedCoverUrl, setLoadedCoverUrl] = useState('');
   const [coverStatus, setCoverStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [previewError, setPreviewError] = useState('');
   const [attendeeName, setAttendeeName] = useState('');
@@ -157,8 +176,8 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   const photoRef = useRef<HTMLImageElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ x: number; y: number } | null>(null);
-  const coverUrl = data?.event.cover_image || '';
-  const coverReady = coverStatus === 'ready' && (!coverUrl || Boolean(coverImage && loadedCoverUrl === coverUrl));
+  const coverUrl = data?.event.cover_image ? `/api/events/${encodeURIComponent(slug)}/badge-cover` : '';
+  const coverReady = coverStatus === 'ready';
 
   useEffect(() => {
     let active = true;
@@ -180,7 +199,6 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   useEffect(() => {
     let active = true;
     setCoverImage(null);
-    setLoadedCoverUrl('');
     if (!coverUrl) {
       setCoverStatus('ready');
       return () => {
@@ -189,15 +207,17 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
     }
 
     setCoverStatus('loading');
-    loadImage(coverUrl, true)
+    loadImage(coverUrl)
       .then((image) => {
         if (!active) return;
         setCoverImage(image);
-        setLoadedCoverUrl(coverUrl);
         setCoverStatus('ready');
       })
       .catch(() => {
-        if (active) setCoverStatus('error');
+        if (active) {
+          setCoverImage(null);
+          setCoverStatus('ready');
+        }
       });
     return () => {
       active = false;
@@ -390,7 +410,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                   style={{ display: 'none' }}
                 />
               )}
-              {photoError || coverStatus === 'error' ? (
+              {photoError ? (
                 <div
                   role="alert"
                   style={{
@@ -404,7 +424,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                     textAlign: 'center',
                   }}
                 >
-                  {photoError || 'La couverture ne peut pas être chargée. Vérifiez son accès et sa configuration CORS, puis réessayez.'}
+                  {photoError}
                 </div>
               ) : !coverReady || !photoLoaded ? (
                 <div

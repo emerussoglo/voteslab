@@ -238,6 +238,20 @@ export const EventManagerPanel: React.FC<{
     load();
   }, [load]);
 
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load]);
+
   const filteredVisits = useMemo(() => {
     const visits = data?.visits || [];
     const days = audienceRange === '7d' ? 7 : audienceRange === '30d' ? 30 : audienceRange === '90d' ? 90 : 365;

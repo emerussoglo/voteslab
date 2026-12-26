@@ -30,7 +30,20 @@ export default function AdminNotificationsPage() {
     }
   }, []);
 
-  useEffect(() => { void loadNotifications(); }, [loadNotifications]);
+  useEffect(() => {
+    void loadNotifications();
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void loadNotifications();
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [loadNotifications]);
 
   const markRead = async (notification: AdminNotification) => {
     if (notification.read) return;

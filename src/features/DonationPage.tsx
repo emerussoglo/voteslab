@@ -41,9 +41,11 @@ export const DonationPage: React.FC<{
   const [email, setEmail] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('wave');
   const [orderId, setOrderId] = useState('');
+  const [provider, setProvider] = useState('');
   const [instructions, setInstructions] = useState('');
   const [busy, setBusy] = useState(false);
   const [paid, setPaid] = useState(false);
+  const [paymentFailed, setPaymentFailed] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -74,13 +76,40 @@ export const DonationPage: React.FC<{
   );
   const progress = event?.goal_amount ? Math.min(100, Math.round(Number(event.raised_amount) / Number(event.goal_amount) * 100)) : 0;
 
+  const refreshCampaign = async () => {
+    const latest = await apiFetch<DonationCampaignData>(`/api/donations/${encodeURIComponent(slug)}`);
+    setData((current) => current ? { ...latest, suggestedAmounts: current.suggestedAmounts } : latest);
+  };
+
+  useEffect(() => {
+    if (!data || paid) return;
+    let active = true;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      apiFetch<DonationCampaignData>(`/api/donations/${encodeURIComponent(slug)}`)
+        .then((latest) => {
+          if (active) setData((current) => current ? { ...latest, suggestedAmounts: current.suggestedAmounts } : latest);
+        })
+        .catch((refreshError: unknown) => console.error('Could not refresh public donation campaign totals:', refreshError));
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [data, paid, slug]);
+
   const startDonation = async (submitEvent: React.FormEvent) => {
     submitEvent.preventDefault();
     if (!event) return;
     setBusy(true);
     setError('');
     try {
-      const result = await apiFetch<{ orderId: string; instructions: string }>('/api/orders', {
+      const result = await apiFetch<{ orderId: string; instructions: string; provider: string }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
           eventId: event.id,
@@ -96,7 +125,9 @@ export const DonationPage: React.FC<{
         }),
       });
       setOrderId(result.orderId);
+      setProvider(result.provider);
       setInstructions(result.instructions);
+      setPaymentFailed(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Le paiement n’a pas pu être démarré.');
     } finally {
@@ -114,11 +145,12 @@ export const DonationPage: React.FC<{
       });
       if (result.status === 'paid') {
         setPaid(true);
-        setData((current) => current ? {
-          ...current,
-          campaign: { ...current.campaign, raised_amount: Number(current.campaign.raised_amount) + Number(amount), donor_count: Number(current.campaign.donor_count) + 1 },
-        } : current);
+        await refreshCampaign().catch((refreshError: unknown) => {
+          console.error('Donation confirmed but campaign refresh failed:', refreshError);
+          setError('Votre don est confirmé, mais le total n’a pas pu être actualisé. Rechargez la page.');
+        });
       } else {
+        setPaymentFailed(true);
         setError('Le paiement a échoué. Vérifiez votre numéro puis réessayez.');
       }
     } catch (err) {
@@ -186,12 +218,13 @@ export const DonationPage: React.FC<{
                 <div style={{ display: 'grid', gap: 12 }}>
                   <h2>Confirmez votre paiement</h2>
                   <p className="text-soft">{instructions}</p>
-                  {process.env.NODE_ENV === 'development' && (
+                  {provider === 'sandbox' && (
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                       <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void simulatePayment('succeeded')}>Simuler un paiement réussi</button>
                       <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void simulatePayment('failed')}>Simuler un échec</button>
                     </div>
                   )}
+                  {paymentFailed && <button type="button" className="btn btn-secondary" onClick={() => { setOrderId(''); setProvider(''); setPaymentFailed(false); }}>Réessayer le don</button>}
                 </div>
               ) : (
                 <form onSubmit={startDonation} style={{ display: 'grid', gap: 14 }}>

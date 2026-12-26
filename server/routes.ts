@@ -33,6 +33,7 @@ import { getActiveSession, refreshActiveSession, revokeSession } from './session
 import { generateTicketCode } from './ticket-codes.ts';
 import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
 import {
+  getPublicR2Object,
   getPublicR2Url,
   getPrivateR2ObjectMetadata,
   privateR2ObjectExists,
@@ -533,6 +534,12 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
     ]);
     const ownerId = ownerResult.rows[0]?.id ? String(ownerResult.rows[0].id) : null;
     if (ownerId) {
+      const voteWindow = await db.execute({
+        sql: `SELECT COALESCE(SUM(quantity), 0) AS count FROM votes
+              WHERE event_id = ? AND cancelled = 0 AND created_at >= ?`,
+        args: [String(event.id), new Date(Date.now() - 10 * 60 * 1000).toISOString()],
+      });
+      const useDigest = Number(voteWindow.rows[0]?.count || 0) > 5;
       const message = `${maskPhone(String(order.phone || ''))} a voté pour ${String(candidateNameResult.rows[0]?.name || 'un candidat')} (${quantity} vote${quantity > 1 ? 's' : ''}).`;
       await notify({
         userId: ownerId,
@@ -542,7 +549,9 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
         link: `/dashboard/evenements/${String(event.id)}`,
         eventId: String(event.id),
         groupKey: `vote:${String(event.id)}:${candidateId}`,
-        emailMode: 'digest',
+        emailGroupKey: `vote:${String(event.id)}`,
+        digestDelayMs: 10 * 60 * 1000,
+        emailMode: useDigest ? 'digest' : 'immediate',
       }).catch((error: unknown) => console.error('Could not notify organizer about a vote:', error));
     }
   } else if (order.type === 'ticket') {
@@ -567,7 +576,7 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
           link: `/dashboard/evenements/${String(event.id)}`,
           eventId: String(event.id),
           groupKey: `ticket:${String(event.id)}:${String(item.ticketTypeId)}`,
-          emailMode: 'digest',
+          emailMode: 'immediate',
         }).catch((error: unknown) => console.error('Could not notify organizer about a ticket order:', error));
       }
       await db.execute({
@@ -631,7 +640,7 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
         link: `/dashboard/dons`,
         eventId: String(event.id),
         groupKey: `donation:${String(event.id)}`,
-        emailMode: 'digest',
+        emailMode: 'immediate',
       }).catch((error: unknown) => console.error('Could not notify organizer about a donation:', error));
     }
   }
@@ -1130,6 +1139,42 @@ export function createApiRouter(): express.Router {
       sponsors: sponsorsRes.rows,
       liveFeed: feedRes.rows,
     });
+  });
+
+  router.get('/events/:slug/badge-cover', async (req, res) => {
+    const result = await db.execute({
+      sql: `SELECT cover_image FROM events
+            WHERE slug = ? AND type IN ('ticket', 'both') AND badge_enabled = 1
+              AND status IN ('live', 'upcoming')`,
+      args: [sanitizeText(req.params.slug, 160)],
+    });
+    const coverUrl = String(result.rows[0]?.cover_image || '');
+    const publicBase = process.env.R2_PUBLIC_URL?.trim().replace(/\/+$/, '');
+    if (!coverUrl || !publicBase || !coverUrl.startsWith(`${publicBase}/`)) {
+      res.status(404).json({ error: 'Image de couverture indisponible.' });
+      return;
+    }
+
+    let key: string;
+    try {
+      key = decodeURIComponent(coverUrl.slice(publicBase.length + 1));
+    } catch {
+      res.status(400).json({ error: 'URL de couverture invalide.' });
+      return;
+    }
+    try {
+      const image = await getPublicR2Object(key);
+      if (!image.contentType.startsWith('image/')) {
+        res.status(415).json({ error: 'Le fichier de couverture n’est pas une image.' });
+        return;
+      }
+      res.setHeader('Content-Type', image.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+      res.send(Buffer.from(image.body));
+    } catch (error) {
+      console.error('Unable to proxy public badge cover from R2:', error);
+      res.status(502).json({ error: 'Impossible de charger la couverture de cet événement.' });
+    }
   });
 
   // Public Organizer Profile Endpoint
@@ -1671,6 +1716,10 @@ export function createApiRouter(): express.Router {
       return;
     }
     const { orderId, outcome } = req.body || {};
+    if (outcome !== 'succeeded' && outcome !== 'failed') {
+      res.status(400).json({ error: 'Résultat de simulation invalide.' });
+      return;
+    }
     const ordRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [sanitizeText(orderId)] });
     const order = ordRes.rows[0];
     if (!order) {
@@ -5252,7 +5301,8 @@ export function createApiRouter(): express.Router {
            (SELECT COUNT(*) FROM events WHERE status IN ('live', 'upcoming')) AS events_published,
            (SELECT COUNT(*) FROM events WHERE status IN ('ended', 'closed')) AS events_closed,
            (SELECT COALESCE(SUM(quantity), 0) FROM votes WHERE cancelled = 0) AS votes,
-           (SELECT COUNT(*) FROM tickets WHERE status != 'cancelled') AS tickets_sold`,
+           (SELECT COUNT(*) FROM tickets WHERE status != 'cancelled') AS tickets_sold,
+           (SELECT COUNT(*) FROM donations) AS donations_received`,
       ),
       db.execute(
         `SELECT l.currency,
@@ -5299,6 +5349,75 @@ export function createApiRouter(): express.Router {
       donationCommission: payoutCommissionByCurrency.get(String(row.currency))?.donation || 0,
     }));
     res.json({ counts: counts.rows[0], financials: mergedFinancials, payoutRequests: payoutRequests.rows });
+  });
+
+  router.put('/admin/payouts/:id/status', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    if (req.body?.status !== 'paid') {
+      res.status(400).json({ error: 'Statut de retrait invalide.' });
+      return;
+    }
+    const payoutId = sanitizeText(req.params.id, 100);
+    const transaction = await db.transaction('write');
+    try {
+      const payoutResult = await transaction.execute({
+        sql: `SELECT id, organization_id, amount, currency, commission_amount, net_amount, status
+              FROM payouts WHERE id = ?`,
+        args: [payoutId],
+      });
+      const payout = payoutResult.rows[0];
+      if (!payout) {
+        await transaction.rollback();
+        res.status(404).json({ error: 'Demande de retrait introuvable.' });
+        return;
+      }
+      if (!['pending', 'approved'].includes(String(payout.status))) {
+        await transaction.rollback();
+        res.status(409).json({ error: 'Cette demande de retrait a déjà été traitée.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const updated = await transaction.execute({
+        sql: `UPDATE payouts SET status = 'paid', paid_at = ?
+              WHERE id = ? AND status IN ('pending', 'approved')`,
+        args: [now, payoutId],
+      });
+      if (updated.rowsAffected !== 1) {
+        await transaction.rollback();
+        res.status(409).json({ error: 'Le statut du retrait a changé. Actualisez la page.' });
+        return;
+      }
+      const owner = await transaction.execute({
+        sql: `SELECT user_id FROM organization_members
+              WHERE organization_id = ? AND role = 'owner' LIMIT 1`,
+        args: [payout.organization_id],
+      });
+      await transaction.execute({
+        sql: `INSERT INTO audit_logs (id, actor, action, target, details_json, created_at)
+              VALUES (?, ?, 'PROCESS_PAYOUT', ?, ?, ?)`,
+        args: [
+          generateId('aud'),
+          req.session!.userId,
+          payoutId,
+          JSON.stringify({ amount: payout.amount, commission: payout.commission_amount, net: payout.net_amount }),
+          now,
+        ],
+      });
+      await transaction.commit();
+      if (owner.rows[0]?.user_id) {
+        await notify({
+          userId: String(owner.rows[0].user_id),
+          type: 'payout_paid',
+          title: 'Votre retrait a été traité',
+          message: `Votre retrait de ${Number(payout.amount).toLocaleString('fr-FR')} ${payout.currency} a été traité. Commission : ${Number(payout.commission_amount).toLocaleString('fr-FR')} ${payout.currency} ; net versé : ${Number(payout.net_amount).toLocaleString('fr-FR')} ${payout.currency}.`,
+          link: '/dashboard/retraits',
+          emailMode: 'immediate',
+        }).catch((error: unknown) => console.error('Could not notify the organizer about a processed payout:', error));
+      }
+      res.json({ ok: true, status: 'paid' });
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
   });
 
   router.get('/admin/users', requireSuperAdmin, async (req, res) => {

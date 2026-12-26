@@ -429,6 +429,7 @@ export const notificationEmailQueue = sqliteTable('notification_email_queue', {
   itemCount: integer('item_count').notNull().default(0),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
+  sendAfter: text('send_after'),
   sentAt: text('sent_at'),
 });
 
@@ -453,6 +454,11 @@ export const eventCollaborators = sqliteTable(
 export const platformSettings = sqliteTable('platform_settings', {
   key: text('key').primaryKey(),
   valueJson: text('value_json').notNull(),
+});
+
+export const schemaMigrations = sqliteTable('schema_migrations', {
+  name: text('name').primaryKey(),
+  appliedAt: text('applied_at').notNull(),
 });
 
 export const blogPosts = sqliteTable('blog_posts', {

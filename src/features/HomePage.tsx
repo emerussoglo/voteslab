@@ -610,7 +610,7 @@ export const HomePage: React.FC<{
                   <h3 style={{ fontSize: '1.22rem', color: '#FFFFFF', lineHeight: 1.26 }}>
                     Assistance client 24 h/24 et 7 j/7, quand vous en avez besoin
                   </h3>
-                </div> 
+                </div>  
               </div>
 
               {/* Carte droite : Bouclier 3D */}

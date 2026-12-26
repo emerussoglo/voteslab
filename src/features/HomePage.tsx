@@ -601,7 +601,7 @@ export const HomePage: React.FC<{
               {/* Carte centrale proéminente : Vraie photo conseillère support */}
               <div className="security-card security-card-center">
                 <img
-                  src="/src/assets/images/assist-voteslab.jpg"
+                  src="/img/assist-voteslab.jpg"
                   alt="Conseillère d'assistance client 24h/24 et 7j/7"
                   loading="lazy"
                   referrerPolicy="no-referrer"

@@ -1,5 +1,6 @@
 import { createClient, type Client } from '@libsql/client';
 import { VOTE_COMMISSION_PERCENT } from './config.ts';
+import { inspectSchema } from './db/schema-inspection.ts';
 
 const dbUrl = process.env.TURSO_DATABASE_URL || 'file:voteslab.db';
 const dbAuthToken = process.env.TURSO_AUTH_TOKEN || undefined;
@@ -24,6 +25,20 @@ async function initializeDatabase(): Promise<void> {
   if (!process.env.TURSO_DATABASE_URL?.trim() || !dbAuthToken?.trim() || dbUrl.startsWith('file:')) {
     throw new Error(
       'Turso est requis. Configurez TURSO_DATABASE_URL et TURSO_AUTH_TOKEN avant de démarrer le serveur.',
+    );
+  }
+
+  const schemaGaps = await inspectSchema(db);
+  if (schemaGaps.length > 0) {
+    const details = schemaGaps
+      .map((gap) =>
+        gap.missingTable
+          ? `${gap.table} (table absente)`
+          : `${gap.table} (colonnes absentes : ${gap.missingColumns.join(', ')})`,
+      )
+      .join('; ');
+    console.error(
+      `Turso: schéma en retard par rapport au code (${details}). Exécutez « npm run db:migrate » sur cette base avant de déployer.`,
     );
   }
 

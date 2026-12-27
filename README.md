@@ -18,11 +18,11 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
    npm ci
    ```
 2. Renseigner `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` et `SESSION_SECRET` (au moins 32 caractères) dans `.env` ou `.env.local`. Le secret de session doit rester identique entre redémarrages.
-3. Pousser le schéma Drizzle complet et créer les plans requis :
+3. Ajouter au schéma Turso uniquement les tables, colonnes et index manquants :
    ```bash
    npm run db:migrate
    ```
-   Les migrations préservent les lignes déjà présentes dans la base.
+   Le script est idempotent, affiche chaque instruction DDL appliquée et ne supprime ni ne met à jour de ligne métier. Pour une base distante, définissez explicitement `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` vers la cible souhaitée avant de lancer la commande.
 4. Lancer la plateforme. Sans ces variables, le serveur s’arrête avec une erreur explicite :
    ```bash
    npm run dev
@@ -39,7 +39,7 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
 ## Déploiement sur Vercel
 
 - Utiliser le preset Next.js et définir `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` et `SESSION_SECRET` (au moins 32 caractères) dans les variables du projet, pour chaque environnement concerné (Preview et Production). Ne pas générer un nouveau secret de session à chaque déploiement.
-- Le schéma doit être poussé sur Turso avant le déploiement avec `npm run db:migrate`; le build Vercel ne modifie pas la base.
+- Le schéma doit être à jour sur Turso avant le déploiement avec `npm run db:migrate`; le build Vercel ne modifie pas la base. Au démarrage, l’API journalise les tables/colonnes manquantes et rappelle cette commande.
 - Après déploiement, vérifier `https://<domaine>/api/health`. Une réponse `{"status":"ok","database":"connected"}` confirme que l’API et Turso sont accessibles.
 
 ## Paiements Mobile Money & Webhooks

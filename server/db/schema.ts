@@ -229,6 +229,7 @@ export const orders = sqliteTable('orders', {
   saspayTransactionId: text('saspay_transaction_id'),
   saspayReference: text('saspay_reference'),
   saspayStatus: text('saspay_status'),
+  saspayLastCheckedAt: text('saspay_last_checked_at'),
   createdAt: text('created_at').notNull(),
   paidAt: text('paid_at'),
 }, (table) => [

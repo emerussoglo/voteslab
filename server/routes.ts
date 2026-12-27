@@ -906,6 +906,67 @@ async function reconcileSasPayOrder(order: Record<string, unknown>): Promise<voi
   }
 }
 
+const SASPAY_RECONCILIATION_AGE_MS = 5 * 60 * 1000;
+const SASPAY_RECONCILIATION_COOLDOWN_MS = 5 * 60 * 1000;
+const SASPAY_RECONCILIATION_BATCH_SIZE = 25;
+
+async function reconcilePendingSasPayOrders(orderId?: string): Promise<{
+  checked: number;
+  reconciled: number;
+  failedErrors: Map<string, unknown>;
+}> {
+  if (!process.env.SASPAY_SECRET_KEY?.trim()) {
+    return { checked: 0, reconciled: 0, failedErrors: new Map() };
+  }
+
+  const now = new Date();
+  const checkedAt = now.toISOString();
+  const createdBefore = new Date(now.getTime() - SASPAY_RECONCILIATION_AGE_MS).toISOString();
+  const checkedBefore = new Date(now.getTime() - SASPAY_RECONCILIATION_COOLDOWN_MS).toISOString();
+  const orderFilter = orderId ? 'AND id = ?' : '';
+  const pendingOrders = await db.execute({
+    sql: `SELECT * FROM orders
+          WHERE payment_provider = 'saspay' AND status = 'pending'
+            AND saspay_checkout_session_id IS NOT NULL AND created_at <= ?
+            AND (saspay_last_checked_at IS NULL OR saspay_last_checked_at <= ?)
+            ${orderFilter}
+          ORDER BY created_at ASC LIMIT ${SASPAY_RECONCILIATION_BATCH_SIZE}`,
+    args: orderId ? [createdBefore, checkedBefore, orderId] : [createdBefore, checkedBefore],
+  });
+
+  let checked = 0;
+  let reconciled = 0;
+  const failedErrors = new Map<string, unknown>();
+  for (const order of pendingOrders.rows) {
+    const claim = await db.execute({
+      sql: `UPDATE orders SET saspay_last_checked_at = ?
+            WHERE id = ? AND payment_provider = 'saspay' AND status = 'pending'
+              AND created_at <= ?
+              AND (saspay_last_checked_at IS NULL OR saspay_last_checked_at <= ?)`,
+      args: [checkedAt, order.id, createdBefore, checkedBefore],
+    });
+    if (claim.rowsAffected !== 1) continue;
+
+    checked += 1;
+    try {
+      await reconcileSasPayOrder(order);
+      const refreshed = await db.execute({
+        sql: 'SELECT status FROM orders WHERE id = ?',
+        args: [order.id],
+      });
+      if (refreshed.rows[0]?.status !== 'pending') reconciled += 1;
+    } catch (error) {
+      failedErrors.set(String(order.id), error);
+      console.error('SasPay payment reconciliation failed:', {
+        orderId: order.id,
+        status: error instanceof SasPayApiError ? error.status : undefined,
+      });
+    }
+  }
+
+  return { checked, reconciled, failedErrors };
+}
+
 export function createApiRouter(): express.Router {
   const router = express.Router();
 
@@ -2077,10 +2138,19 @@ export function createApiRouter(): express.Router {
   router.get('/orders/:id', async (req, res) => {
     const orderId = sanitizeText(req.params.id);
     const ordRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
-    const order = ordRes.rows[0];
+    let order = ordRes.rows[0];
     if (!order) {
       res.status(404).json({ error: 'Commande introuvable.' });
       return;
+    }
+    if (order.payment_provider === 'saspay' && order.status === 'pending') {
+      const reconciliation = await reconcilePendingSasPayOrders(orderId);
+      if (reconciliation.failedErrors.has(orderId)) {
+        res.status(503).json({ error: 'Le statut du paiement est temporairement indisponible.' });
+        return;
+      }
+      const latest = await db.execute({ sql: 'SELECT * FROM orders WHERE id = ?', args: [orderId] });
+      order = latest.rows[0];
     }
     const ticketsRes =
       order.type === 'ticket' && order.status === 'paid'
@@ -2117,13 +2187,15 @@ export function createApiRouter(): express.Router {
       return;
     }
     if (order.payment_provider === 'saspay' && order.status === 'pending') {
-      try {
-        await reconcileSasPayOrder(order);
-      } catch (error) {
-        if (error instanceof SasPayApiError) {
-          res.status(error.status === 429 ? 429 : 503).json({ error: error.userMessage() });
-          return;
-        }
+      const reconciliation = await reconcilePendingSasPayOrders(orderId);
+      const reconciliationError = reconciliation.failedErrors.get(orderId);
+      if (reconciliationError instanceof SasPayApiError) {
+        res
+          .status(reconciliationError.status === 429 ? 429 : 503)
+          .json({ error: reconciliationError.userMessage() });
+        return;
+      }
+      if (reconciliationError) {
         console.error('SasPay payment status could not be refreshed:', orderId);
         res.status(503).json({ error: 'Le statut du paiement est temporairement indisponible.' });
         return;
@@ -2263,35 +2335,8 @@ export function createApiRouter(): express.Router {
       res.json({ checked: 0, skipped: true });
       return;
     }
-    const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-    const pendingOrders = await db.execute({
-      sql: `SELECT * FROM orders
-            WHERE payment_provider = 'saspay' AND status = 'pending'
-              AND saspay_checkout_session_id IS NOT NULL AND created_at <= ?
-            ORDER BY created_at ASC LIMIT 25`,
-      args: [cutoff],
-    });
-    let checked = 0;
-    let reconciled = 0;
-    let failed = 0;
-    for (const order of pendingOrders.rows) {
-      checked += 1;
-      try {
-        await reconcileSasPayOrder(order);
-        const refreshed = await db.execute({
-          sql: `SELECT status FROM orders WHERE id = ?`,
-          args: [order.id],
-        });
-        if (refreshed.rows[0]?.status !== 'pending') reconciled += 1;
-      } catch (error) {
-        failed += 1;
-        console.error('SasPay cron reconciliation failed:', {
-          orderId: order.id,
-          status: error instanceof SasPayApiError ? error.status : undefined,
-        });
-      }
-    }
-    res.json({ checked, reconciled, failed });
+    const { checked, reconciled, failedErrors } = await reconcilePendingSasPayOrders();
+    res.json({ checked, reconciled, failed: failedErrors.size });
   });
 
   // Signed Payment Webhook Endpoint (ONLY authoritative confirmation path)
@@ -3030,6 +3075,8 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Aucune organisation associée.' });
       return;
     }
+
+    await reconcilePendingSasPayOrders();
 
     const orgRes = await db.execute({
       sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
@@ -5085,6 +5132,8 @@ export function createApiRouter(): express.Router {
       return;
     }
 
+    await reconcilePendingSasPayOrders();
+
     const [orgRes, ledgerRes, payoutsRes, totals, paidOut, eligibleBalance] = await Promise.all([
       db.execute({
         sql: `SELECT o.*, p.name as plan_name, p.commission_bp, p.fixed_fee, p.options_json
@@ -5872,6 +5921,8 @@ export function createApiRouter(): express.Router {
   });
 
   router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
+    await reconcilePendingSasPayOrders();
+
     const [counts, financials, payoutRequests] = await Promise.all([
       db.execute(
         `SELECT

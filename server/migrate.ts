@@ -66,6 +66,7 @@ async function applySasPayMigration(): Promise<void> {
       ['saspay_transaction_id', 'TEXT'],
       ['saspay_reference', 'TEXT'],
       ['saspay_status', 'TEXT'],
+      ['saspay_last_checked_at', 'TEXT'],
     ],
     transactions_ledger: [
       ['commission_calculated', 'INTEGER NOT NULL DEFAULT 0'],

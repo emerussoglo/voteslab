@@ -5,6 +5,11 @@ loadEnv();
 
 const { db, initDatabase } = await import('./db.ts');
 const { generateId } = await import('./crypto.ts');
+const {
+  DONATION_COMMISSION_PERCENT,
+  TICKET_COMMISSION_PERCENT,
+  VOTE_COMMISSION_PERCENT,
+} = await import('./config.ts');
 
 function organizationSlug(name: string): string {
   return name
@@ -51,9 +56,83 @@ async function applyPayoutMigration(): Promise<void> {
   }
 }
 
+async function applySasPayMigration(): Promise<void> {
+  const columns = {
+    orders: [
+      ['payment_provider', "TEXT NOT NULL DEFAULT 'sandbox'"],
+      ['saspay_checkout_session_id', 'TEXT'],
+      ['saspay_checkout_slug', 'TEXT'],
+      ['saspay_checkout_url', 'TEXT'],
+      ['saspay_transaction_id', 'TEXT'],
+      ['saspay_reference', 'TEXT'],
+      ['saspay_status', 'TEXT'],
+    ],
+    transactions_ledger: [
+      ['commission_calculated', 'INTEGER NOT NULL DEFAULT 0'],
+      ['payment_provider', "TEXT NOT NULL DEFAULT 'sandbox'"],
+      ['saspay_amount', 'TEXT'],
+      ['saspay_fee', 'TEXT'],
+      ['saspay_charged', 'TEXT'],
+      ['saspay_net_amount', 'TEXT'],
+      ['saspay_fee_charge_mode', 'TEXT'],
+    ],
+    payouts: [['commission_calculated', 'INTEGER NOT NULL DEFAULT 0']],
+  } as const;
+
+  for (const [table, tableColumns] of Object.entries(columns)) {
+    for (const [column, definition] of tableColumns) {
+      await ensureColumn(table, column, definition);
+    }
+  }
+
+  await db.execute(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_saspay_transaction_id
+    ON orders (saspay_transaction_id)`);
+  await db.execute(`CREATE TABLE IF NOT EXISTS saspay_webhook_events (
+    id TEXT PRIMARY KEY,
+    transaction_id TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    event TEXT NOT NULL,
+    amount TEXT,
+    fee TEXT,
+    charged TEXT,
+    net_amount TEXT,
+    fee_charge_mode TEXT,
+    currency TEXT,
+    received_at TEXT NOT NULL,
+    processed_at TEXT,
+    UNIQUE (transaction_id, event)
+  )`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_saspay_webhook_events_pending
+    ON saspay_webhook_events (processed_at)`);
+
+  const legacyRows = await db.execute({
+    sql: `SELECT l.id, l.gross_amount, l.payment_fee, o.type
+          FROM transactions_ledger l
+          JOIN orders o ON o.id = l.order_id
+          WHERE l.commission_calculated = 0`,
+  });
+  for (const row of legacyRows.rows) {
+    const percent =
+      row.type === 'ticket'
+        ? TICKET_COMMISSION_PERCENT
+        : row.type === 'donation'
+          ? DONATION_COMMISSION_PERCENT
+          : VOTE_COMMISSION_PERCENT;
+    const commission = Math.round((Number(row.gross_amount) * percent) / 100);
+    const organizerNet = Math.max(0, Number(row.gross_amount) - Number(row.payment_fee) - commission);
+    await db.execute({
+      sql: `UPDATE transactions_ledger
+            SET platform_commission = ?, organizer_net = ?, commission_calculated = 1
+            WHERE id = ? AND commission_calculated = 0`,
+      args: [commission, organizerNet, row.id],
+    });
+  }
+}
+
 try {
   await initDatabase();
   await applyPayoutMigration();
+  await applySasPayMigration();
   await ensureColumn('events', 'badge_enabled', 'INTEGER NOT NULL DEFAULT 0');
   await db.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,

@@ -13,6 +13,7 @@ import {
   SITE_NAME,
   TICKET_COMMISSION_PERCENT,
   VOTE_COMMISSION_PERCENT,
+  VOTE_MIN_AMOUNT,
 } from './config.ts';
 import { calculatePayoutAmounts } from './payouts.ts';
 import {
@@ -31,7 +32,24 @@ import { db } from './db.ts';
 import { notify, notifyAdmins, sendTransactionalEmail } from './notifications.ts';
 import { getActiveSession, refreshActiveSession, revokeSession } from './session.ts';
 import { generateTicketCode } from './ticket-codes.ts';
-import { buildSignedSandboxWebhook, getPaymentProvider } from './paymentProvider.ts';
+import {
+  buildSignedSandboxWebhook,
+  getPaymentProvider,
+  SandboxPaymentProvider,
+  type PaymentProvider,
+} from './paymentProvider.ts';
+import {
+  calculateSasPayCommission,
+  getSasPayCheckoutStatus,
+  parseSasPayAmount,
+  parseSasPayCents,
+  SasPayApiError,
+  transactionAmountsFromVerification,
+  transactionAmountsFromWebhook,
+  verifySasPayPayment,
+  verifySasPayWebhookSignature,
+  type SasPayTransactionAmounts,
+} from '../lib/payment/saspay.ts';
 import {
   getPublicR2Object,
   getPublicR2Url,
@@ -377,7 +395,15 @@ async function getSetting<T>(key: string, fallback: T): Promise<T> {
 /**
  * Idempotent payment confirmation: ONLY place where paid votes or tickets are credited!
  */
-async function processConfirmedPayment(orderId: string, eventType: 'payment.succeeded' | 'payment.failed') {
+async function processConfirmedPayment(
+  orderId: string,
+  eventType: 'payment.succeeded' | 'payment.failed',
+  payment?: {
+    transactionId: string;
+    reference: string;
+    amounts?: SasPayTransactionAmounts;
+  },
+) {
   const orderRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
   const order = orderRes.rows[0];
   if (!order) return { ok: false, reason: 'order_not_found' };
@@ -386,13 +412,40 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
   if (order.status === 'paid') {
     return { ok: true, idempotent: true, status: 'paid' };
   }
+  if (order.payment_provider === 'saspay' && eventType === 'payment.succeeded') {
+    const amounts = payment?.amounts;
+    if (!payment?.transactionId || !payment.reference || !amounts) {
+      throw new Error('Les montants vérifiés SasPay sont requis pour confirmer une commande.');
+    }
+    const amountCents = parseSasPayCents(amounts.amount);
+    const feeCents = parseSasPayCents(amounts.fee);
+    const chargedCents = parseSasPayCents(amounts.charged);
+    const netCents = parseSasPayCents(amounts.netAmount);
+    const requestedCents = BigInt(Number(order.amount)) * 100n;
+    const expectedCharged =
+      amounts.feeChargeMode === 'ADD_ON' ? amountCents + feeCents : amountCents;
+    const expectedNet =
+      amounts.feeChargeMode === 'ADD_ON' ? amountCents : amountCents - feeCents;
+    if (
+      amountCents !== requestedCents ||
+      amounts.currency !== String(order.currency) ||
+      chargedCents !== expectedCharged ||
+      netCents !== expectedNet ||
+      expectedNet < 0n
+    ) {
+      throw new Error('Les montants de la transaction SasPay ne correspondent pas à la commande.');
+    }
+  }
 
   const nowIso = new Date().toISOString();
 
   if (eventType === 'payment.failed') {
     await db.execute({
-      sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
-      args: [orderId],
+      sql: `UPDATE orders
+            SET status = 'failed', saspay_transaction_id = COALESCE(?, saspay_transaction_id),
+                saspay_reference = COALESCE(?, saspay_reference), saspay_status = 'FAILED'
+            WHERE id = ? AND status = 'pending'`,
+      args: [payment?.transactionId ?? null, payment?.reference ?? null, orderId],
     });
     return { ok: true, status: 'failed' };
   }
@@ -482,23 +535,53 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
 
   // Atomically transition pending/failed -> paid so concurrent webhooks cannot double-credit
   const updateRes = await db.execute({
-    sql: `UPDATE orders SET status = 'paid', paid_at = ? WHERE id = ? AND status IN ('pending', 'failed')`,
-    args: [nowIso, orderId],
+    sql: `UPDATE orders
+          SET status = 'paid', paid_at = ?, saspay_transaction_id = COALESCE(?, saspay_transaction_id),
+              saspay_reference = COALESCE(?, saspay_reference), saspay_status = 'SUCCESS'
+          WHERE id = ? AND status IN ('pending', 'failed')`,
+    args: [nowIso, payment?.transactionId ?? null, payment?.reference ?? null, orderId],
   });
   if (updateRes.rowsAffected === 0) {
     return { ok: true, idempotent: true, status: 'paid' };
   }
 
   const gross = Number(order.amount);
-
-  const paymentFee = Math.round(gross * 0.025); // 2.5% Mobile Money aggregator fee
-  const platformCommission = 0;
-  const organizerNet = Math.max(0, gross - paymentFee);
+  const commissionPercent =
+    order.type === 'ticket'
+      ? TICKET_COMMISSION_PERCENT
+      : order.type === 'donation'
+        ? DONATION_COMMISSION_PERCENT
+        : VOTE_COMMISSION_PERCENT;
+  const recordedAmount = payment?.amounts;
+  const paymentFee = recordedAmount ? parseSasPayAmount(recordedAmount.fee) : Math.round(gross * 0.025);
+  const charged = recordedAmount?.charged || `${gross}.00`;
+  const providerNet = recordedAmount ? parseSasPayAmount(recordedAmount.netAmount) : gross;
+  const platformCommission = calculateSasPayCommission(charged, commissionPercent);
+  const organizerNet = Math.max(0, providerNet - platformCommission);
 
   await db.execute({
-    sql: `INSERT OR IGNORE INTO transactions_ledger (id, order_id, organization_id, gross_amount, payment_fee, platform_commission, organizer_net, currency, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [generateId('ldg'), orderId, event.organization_id, gross, paymentFee, platformCommission, organizerNet, order.currency, nowIso],
+    sql: `INSERT OR IGNORE INTO transactions_ledger
+            (id, order_id, organization_id, gross_amount, payment_fee, platform_commission,
+             commission_calculated, organizer_net, payment_provider, saspay_amount, saspay_fee,
+             saspay_charged, saspay_net_amount, saspay_fee_charge_mode, currency, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      generateId('ldg'),
+      orderId,
+      event.organization_id,
+      gross,
+      paymentFee,
+      platformCommission,
+      organizerNet,
+      String(order.payment_provider || 'sandbox'),
+      recordedAmount?.amount ?? null,
+      recordedAmount?.fee ?? null,
+      recordedAmount?.charged ?? null,
+      recordedAmount?.netAmount ?? null,
+      recordedAmount?.feeChargeMode ?? null,
+      order.currency,
+      nowIso,
+    ],
   });
 
   if (order.type === 'vote') {
@@ -645,7 +728,182 @@ async function processConfirmedPayment(orderId: string, eventType: 'payment.succ
     }
   }
 
+  if (order.email) {
+    const voteQuantity = Math.max(1, Number(meta.quantity || 1));
+    const confirmationMessage =
+      order.type === 'ticket'
+        ? `Votre paiement pour ${String(event.title)} est confirmé. Vos billets et leurs QR codes sont disponibles sur votre page de confirmation.`
+        : order.type === 'donation'
+          ? `Merci pour votre don de ${gross.toLocaleString('fr-FR')} ${String(order.currency)} à ${String(event.title)}.`
+          : `Votre paiement pour ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} à ${String(event.title)} est confirmé.`;
+    await sendTransactionalEmail({
+      to: String(order.email),
+      name: String(order.buyer_name || ''),
+      subject: order.type === 'ticket' ? 'Vos billets VotesLab sont confirmés' : 'Paiement confirmé — VotesLab',
+      message: confirmationMessage,
+      type: 'payment_confirmation',
+      link: `/paiement/retour?commande=${encodeURIComponent(orderId)}`,
+    }).catch((error: unknown) => console.error('Could not send the payment confirmation email:', error));
+  }
+
   return { ok: true, status: 'paid' };
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const supportedSasPayEvents = new Set([
+  'transaction.created',
+  'transaction.success',
+  'transaction.failed',
+  'transaction.cancelled',
+  'settlement.requested',
+  'settlement.approved',
+  'settlement.success',
+  'settlement.failed',
+  'settlement.cancelled',
+  'wallet_transfer.requested',
+  'wallet_transfer.completed',
+  'wallet_transfer.rejected',
+  'webhook.test',
+]);
+
+async function markSasPayWebhookProcessed(transactionId: string, event: string): Promise<void> {
+  await db.execute({
+    sql: `UPDATE saspay_webhook_events SET processed_at = ?
+          WHERE transaction_id = ? AND event = ? AND processed_at IS NULL`,
+    args: [new Date().toISOString(), transactionId, event],
+  });
+}
+
+async function processSasPayWebhookEvent(orderId: string, webhook: {
+  transaction_id: string;
+  reference: string;
+  event: string;
+  amount: string | null;
+  fee: string | null;
+  charged: string | null;
+  net_amount: string | null;
+  fee_charge_mode: string | null;
+  currency: string | null;
+}) {
+  if (webhook.event !== 'transaction.success' && webhook.event !== 'transaction.failed') {
+    return { ok: true, ignored: true };
+  }
+  let amounts: SasPayTransactionAmounts | undefined;
+  if (webhook.event === 'transaction.success') {
+    if (
+      webhook.amount === null ||
+      webhook.fee === null ||
+      webhook.charged === null ||
+      webhook.net_amount === null ||
+      webhook.fee_charge_mode === null ||
+      webhook.currency === null
+    ) {
+      throw new Error('Événement SasPay incomplet.');
+    }
+    amounts = transactionAmountsFromWebhook({
+      amount: webhook.amount,
+      fee: webhook.fee,
+      charged: webhook.charged,
+      net_amount: webhook.net_amount,
+      fee_charge_mode: webhook.fee_charge_mode,
+      currency: webhook.currency,
+    });
+  }
+  const result = await processConfirmedPayment(
+    orderId,
+    webhook.event === 'transaction.success' ? 'payment.succeeded' : 'payment.failed',
+    {
+      transactionId: webhook.transaction_id,
+      reference: webhook.reference,
+      amounts,
+    },
+  );
+  await markSasPayWebhookProcessed(webhook.transaction_id, webhook.event);
+  return result;
+}
+
+async function reconcileSasPayOrder(order: Record<string, unknown>): Promise<void> {
+  const orderId = String(order.id);
+  const sessionId = String(order.saspay_checkout_session_id || '');
+  if (!sessionId || order.status !== 'pending') return;
+
+  const session = await getSasPayCheckoutStatus(sessionId);
+  const transactionId = session.transaction_id || '';
+  const reference = session.transaction_reference || '';
+  if (transactionId) {
+    await db.execute({
+      sql: `UPDATE orders SET saspay_transaction_id = ?, saspay_reference = ?, saspay_status = ?
+            WHERE id = ? AND status = 'pending'`,
+      args: [transactionId, reference || null, session.status, orderId],
+    });
+
+    const webhookResult = await db.execute({
+      sql: `SELECT * FROM saspay_webhook_events
+            WHERE transaction_id = ? AND event IN ('transaction.success', 'transaction.failed')
+              AND processed_at IS NULL
+            ORDER BY received_at DESC LIMIT 1`,
+      args: [transactionId],
+    });
+    const webhook = webhookResult.rows[0];
+    if (webhook) {
+      await processSasPayWebhookEvent(orderId, {
+        transaction_id: String(webhook.transaction_id),
+        reference: String(webhook.reference),
+        event: String(webhook.event),
+        amount: typeof webhook.amount === 'string' ? webhook.amount : null,
+        fee: typeof webhook.fee === 'string' ? webhook.fee : null,
+        charged: typeof webhook.charged === 'string' ? webhook.charged : null,
+        net_amount: typeof webhook.net_amount === 'string' ? webhook.net_amount : null,
+        fee_charge_mode: typeof webhook.fee_charge_mode === 'string' ? webhook.fee_charge_mode : null,
+        currency: typeof webhook.currency === 'string' ? webhook.currency : null,
+      });
+      return;
+    }
+
+    if (
+      session.status === 'PAID' ||
+      ['SUCCESS', 'FAILED', 'CANCELLED'].includes(String(session.transaction_status || ''))
+    ) {
+      const payment = await verifySasPayPayment(transactionId);
+      if (payment.status === 'SUCCESS') {
+        const amounts = transactionAmountsFromVerification(payment);
+        await processConfirmedPayment(orderId, 'payment.succeeded', {
+          transactionId,
+          reference: payment.reference || reference,
+          amounts,
+        });
+        await db.execute({
+          sql: `UPDATE saspay_webhook_events SET processed_at = ?
+                WHERE transaction_id = ? AND processed_at IS NULL`,
+          args: [new Date().toISOString(), transactionId],
+        });
+        return;
+      }
+      if (payment.status === 'FAILED' || payment.status === 'CANCELLED') {
+        await processConfirmedPayment(orderId, 'payment.failed', {
+          transactionId,
+          reference: payment.reference || reference,
+        });
+        await db.execute({
+          sql: `UPDATE saspay_webhook_events SET processed_at = ?
+                WHERE transaction_id = ? AND processed_at IS NULL`,
+          args: [new Date().toISOString(), transactionId],
+        });
+        return;
+      }
+    }
+  }
+
+  if (session.status === 'EXPIRED' || session.status === 'CANCELLED') {
+    await db.execute({
+      sql: `UPDATE orders SET status = 'failed', saspay_status = ?
+            WHERE id = ? AND status = 'pending'`,
+      args: [session.status, orderId],
+    });
+  }
 }
 
 export function createApiRouter(): express.Router {
@@ -738,6 +996,7 @@ export function createApiRouter(): express.Router {
       siteName,
       countries: countries.filter((c) => c.active),
       legal: { ...legal, email: 'contactvoteslab@gmail.com', phone: CONTACT_PHONE },
+      voteMinAmount: VOTE_MIN_AMOUNT,
     });
   });
 
@@ -1402,6 +1661,16 @@ export function createApiRouter(): express.Router {
       res.status(400).json({ error: 'Veuillez saisir un numéro de téléphone valide pour recevoir votre reçu.' });
       return;
     }
+    const cleanEmail = sanitizeText(email, 254).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Une adresse e-mail valide est obligatoire pour le paiement.' });
+      return;
+    }
+    const cleanBuyerName = sanitizeText(buyerName, 120);
+    if (cleanBuyerName.length < 2) {
+      res.status(400).json({ error: 'Le nom complet du client est obligatoire pour le paiement.' });
+      return;
+    }
 
     const evRes = await db.execute({ sql: `SELECT * FROM events WHERE id = ?`, args: [eventId] });
     const ev = evRes.rows[0];
@@ -1432,6 +1701,8 @@ export function createApiRouter(): express.Router {
         amount: Number(o.amount),
         currency: o.currency,
         aggregatorRef: o.aggregator_ref,
+        checkoutUrl: o.status === 'pending' ? o.saspay_checkout_url : null,
+        provider: o.payment_provider,
       });
       return;
     }
@@ -1473,6 +1744,12 @@ export function createApiRouter(): express.Router {
         }
       }
       computedAmount = qty * Number(ev.vote_price);
+      if (!Number.isSafeInteger(computedAmount) || computedAmount < VOTE_MIN_AMOUNT) {
+        res.status(400).json({
+          error: `Le montant minimum pour un achat de votes est de ${VOTE_MIN_AMOUNT.toLocaleString('fr-FR')} XOF.`,
+        });
+        return;
+      }
       meta = { ...meta, candidateId, candidateName: candRes.rows[0].name, quantity: qty };
     } else if (type === 'ticket') {
       const requestedItems = Array.isArray(items) ? items : [];
@@ -1570,22 +1847,34 @@ export function createApiRouter(): express.Router {
       return;
     }
 
+    if (!Number.isSafeInteger(computedAmount) || computedAmount <= 0) {
+      res.status(400).json({ error: 'Le montant de la commande est invalide.' });
+      return;
+    }
+
     const orderId = generateId('ord');
     const method = sanitizeText(paymentMethod, 32) || 'wave';
-    const provider = getPaymentProvider();
-    const init = await provider.initiatePayment({
-      orderId,
-      amount: computedAmount,
-      currency: String(ev.currency),
-      phone: cleanPhone,
-      email: sanitizeText(email, 120),
-      paymentMethod: method,
-      description: `${ev.title} - ${type}`,
-    });
+    let provider: PaymentProvider;
+    try {
+      provider = getPaymentProvider();
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('SASPAY_SECRET_KEY')) {
+        res.status(503).json({ error: 'La clé SasPay configurée est invalide.' });
+        return;
+      }
+      throw error;
+    }
+    if (provider.name === 'saspay' && ev.currency !== 'XOF') {
+      res.status(400).json({ error: 'SasPay est configuré pour les paiements en XOF uniquement.' });
+      return;
+    }
 
     await db.execute({
-      sql: `INSERT INTO orders (id, event_id, type, amount, currency, status, phone, email, buyer_name, payment_method, aggregator_ref, idempotency_key, promo_code, discount_amount, metadata_json, created_at)
-            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO orders
+              (id, event_id, type, amount, currency, status, phone, email, buyer_name,
+               payment_method, aggregator_ref, idempotency_key, promo_code, discount_amount,
+               metadata_json, payment_provider, created_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
       args: [
         orderId,
         eventId,
@@ -1593,15 +1882,73 @@ export function createApiRouter(): express.Router {
         computedAmount,
         ev.currency,
         cleanPhone,
-        sanitizeText(email, 120),
-        sanitizeText(buyerName, 120) || 'Votant VotesLab',
+        cleanEmail,
+        cleanBuyerName,
         method,
-        init.aggregatorRef,
         idemKey,
         sanitizeText(promoCode, 40),
         discountAmount,
         JSON.stringify(meta),
+        provider.name,
         new Date().toISOString(),
+      ],
+    });
+
+    let init;
+    try {
+      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+      if (provider.name === 'saspay' && !siteUrl) {
+        throw new Error('NEXT_PUBLIC_SITE_URL doit être configurée pour activer SasPay.');
+      }
+      const returnUrl =
+        provider.name === 'saspay'
+          ? new URL(`/paiement/retour?commande=${encodeURIComponent(orderId)}`, siteUrl).toString()
+          : '';
+      init = await provider.initiatePayment({
+        orderId,
+        amount: computedAmount,
+        currency: String(ev.currency),
+        country: String(ev.country),
+        phone: cleanPhone,
+        email: cleanEmail,
+        customerName: cleanBuyerName,
+        paymentMethod: method,
+        description: `${ev.title} - ${type}`,
+        returnUrl,
+      });
+    } catch (error) {
+      await db.execute({
+        sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
+        args: [orderId],
+      });
+      if (error instanceof SasPayApiError) {
+        res.status(error.status).json({ error: error.userMessage() });
+        return;
+      }
+      if (error instanceof Error && error.message.startsWith('NEXT_PUBLIC_SITE_URL')) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      if (error instanceof Error && error.message.includes('SASPAY_SECRET_KEY')) {
+        res.status(503).json({ error: 'La clé SasPay configurée est invalide.' });
+        return;
+      }
+      res.status(502).json({ error: 'Impossible de créer la session de paiement. Réessayez.' });
+      return;
+    }
+
+    await db.execute({
+      sql: `UPDATE orders
+            SET aggregator_ref = ?, saspay_checkout_session_id = ?, saspay_checkout_slug = ?,
+                saspay_checkout_url = ?, saspay_status = ?
+            WHERE id = ? AND status = 'pending'`,
+      args: [
+        init.aggregatorRef,
+        init.checkoutSessionId ?? null,
+        init.checkoutSlug ?? null,
+        init.checkoutUrl ?? null,
+        init.provider === 'saspay' ? 'PENDING' : null,
+        orderId,
       ],
     });
 
@@ -1614,6 +1961,7 @@ export function createApiRouter(): express.Router {
       aggregatorRef: init.aggregatorRef,
       instructions: init.instructions,
       provider: init.provider,
+      checkoutUrl: init.checkoutUrl,
     });
   });
 
@@ -1621,7 +1969,11 @@ export function createApiRouter(): express.Router {
   router.post('/orders/:id/retry', async (req, res) => {
     const orderId = sanitizeText(req.params.id);
     const { paymentMethod, phone } = req.body || {};
-    const ordRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
+    const ordRes = await db.execute({
+      sql: `SELECT o.*, e.country AS event_country
+            FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = ?`,
+      args: [orderId],
+    });
     const order = ordRes.rows[0];
     if (!order) {
       res.status(404).json({ error: 'Commande introuvable.' });
@@ -1634,19 +1986,81 @@ export function createApiRouter(): express.Router {
 
     const newMethod = sanitizeText(paymentMethod, 32) || String(order.payment_method);
     const newPhone = phone ? sanitizePhone(String(phone)) : String(order.phone);
-    const provider = getPaymentProvider();
-    const init = await provider.initiatePayment({
-      orderId,
-      amount: Number(order.amount),
-      currency: String(order.currency),
-      phone: newPhone,
-      paymentMethod: newMethod,
-      description: `Relance ${orderId}`,
-    });
+    let provider: PaymentProvider = new SandboxPaymentProvider();
+    if (order.payment_provider === 'saspay') {
+      const secretKey = process.env.SASPAY_SECRET_KEY?.trim();
+      if (!secretKey) {
+        res.status(503).json({ error: 'La clé SasPay est nécessaire pour relancer cette commande.' });
+        return;
+      }
+      if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
+        res.status(503).json({ error: 'La configuration SasPay ne permet pas de relancer ce paiement.' });
+        return;
+      }
+      provider = getPaymentProvider();
+      if (order.status === 'pending' && order.saspay_checkout_url) {
+        res.json({
+          orderId,
+          status: 'pending',
+          provider: 'saspay',
+          checkoutUrl: order.saspay_checkout_url,
+        });
+        return;
+      }
+      if (order.status === 'pending') {
+        res.status(409).json({ error: 'La création de la session de paiement est encore en cours. Réessayez.' });
+        return;
+      }
+    }
+
+    let init;
+    try {
+      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+      if (order.payment_provider === 'saspay' && !siteUrl) {
+        res.status(503).json({ error: 'NEXT_PUBLIC_SITE_URL doit être configurée pour activer SasPay.' });
+        return;
+      }
+      const returnUrl =
+        order.payment_provider === 'saspay'
+          ? new URL(`/paiement/retour?commande=${encodeURIComponent(orderId)}`, siteUrl).toString()
+          : '';
+      init = await provider.initiatePayment({
+        orderId,
+        amount: Number(order.amount),
+        currency: String(order.currency),
+        country: String(order.event_country || 'BJ'),
+        phone: newPhone,
+        email: String(order.email || ''),
+        customerName: String(order.buyer_name || ''),
+        paymentMethod: newMethod,
+        description: `Relance ${orderId}`,
+        returnUrl,
+      });
+    } catch (error) {
+      if (error instanceof SasPayApiError) {
+        res.status(error.status).json({ error: error.userMessage() });
+        return;
+      }
+      res.status(502).json({ error: 'Impossible de créer une nouvelle session de paiement. Réessayez.' });
+      return;
+    }
 
     await db.execute({
-      sql: `UPDATE orders SET status = 'pending', payment_method = ?, phone = ?, aggregator_ref = ? WHERE id = ?`,
-      args: [newMethod, newPhone, init.aggregatorRef, orderId],
+      sql: `UPDATE orders
+            SET status = 'pending', payment_method = ?, phone = ?, aggregator_ref = ?,
+                saspay_checkout_session_id = ?, saspay_checkout_slug = ?, saspay_checkout_url = ?,
+                saspay_transaction_id = NULL, saspay_reference = NULL, saspay_status = ?
+            WHERE id = ?`,
+      args: [
+        newMethod,
+        newPhone,
+        init.aggregatorRef,
+        init.checkoutSessionId ?? null,
+        init.checkoutSlug ?? null,
+        init.checkoutUrl ?? null,
+        init.provider === 'saspay' ? 'PENDING' : null,
+        orderId,
+      ],
     });
 
     res.json({
@@ -1655,6 +2069,8 @@ export function createApiRouter(): express.Router {
       paymentMethod: newMethod,
       aggregatorRef: init.aggregatorRef,
       instructions: init.instructions,
+      provider: init.provider,
+      checkoutUrl: init.checkoutUrl,
     });
   });
 
@@ -1692,6 +2108,192 @@ export function createApiRouter(): express.Router {
     });
   });
 
+  router.get('/orders/:id/payment-status', async (req, res) => {
+    const orderId = sanitizeText(req.params.id, 100);
+    const orderResult = await db.execute({ sql: 'SELECT * FROM orders WHERE id = ?', args: [orderId] });
+    let order = orderResult.rows[0];
+    if (!order) {
+      res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (order.payment_provider === 'saspay' && order.status === 'pending') {
+      try {
+        await reconcileSasPayOrder(order);
+      } catch (error) {
+        if (error instanceof SasPayApiError) {
+          res.status(error.status === 429 ? 429 : 503).json({ error: error.userMessage() });
+          return;
+        }
+        console.error('SasPay payment status could not be refreshed:', orderId);
+        res.status(503).json({ error: 'Le statut du paiement est temporairement indisponible.' });
+        return;
+      }
+      const latest = await db.execute({ sql: 'SELECT * FROM orders WHERE id = ?', args: [orderId] });
+      order = latest.rows[0];
+    }
+    const status =
+      order.status === 'paid'
+        ? 'paid'
+        : order.status === 'failed'
+          ? order.saspay_status === 'EXPIRED' || order.saspay_status === 'CANCELLED'
+            ? 'expired'
+            : 'failed'
+          : 'pending';
+    res.json({ orderId, status, provider: order.payment_provider });
+  });
+
+  router.post('/webhooks/saspay', async (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+    const timestampHeader = req.headers['x-webhook-timestamp'];
+    const signatureHeader = req.headers['x-webhook-signature'];
+    const timestamp = typeof timestampHeader === 'string' ? timestampHeader : undefined;
+    const signature = typeof signatureHeader === 'string' ? signatureHeader : undefined;
+    if (!verifySasPayWebhookSignature(rawBody, timestamp, signature)) {
+      console.warn('SasPay webhook rejected: invalid timestamp or signature.');
+      res.status(403).json({ error: 'Signature webhook SasPay invalide.' });
+      return;
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rawBody) as unknown;
+    } catch {
+      res.status(400).json({ error: 'Corps de webhook SasPay invalide.' });
+      return;
+    }
+    if (!isObjectRecord(payload) || typeof payload.event !== 'string') {
+      res.status(400).json({ error: 'Événement webhook SasPay invalide.' });
+      return;
+    }
+    const event = payload.event;
+    if (!supportedSasPayEvents.has(event)) {
+      res.status(400).json({ error: 'Type d’événement SasPay non pris en charge.' });
+      return;
+    }
+    const data = isObjectRecord(payload.data) ? payload.data : {};
+    const transactionId = typeof data.id === 'string' ? data.id : '';
+    const reference = typeof data.reference === 'string' ? data.reference : '';
+    console.info('SasPay webhook received:', { event, transactionId: transactionId || undefined });
+
+    if (event !== 'transaction.success' && event !== 'transaction.failed') {
+      res.status(200).json({ ok: true, ignored: true });
+      return;
+    }
+    const expectedStatus = event === 'transaction.success' ? 'SUCCESS' : 'FAILED';
+    if (!transactionId || !reference || data.status !== expectedStatus) {
+      res.status(400).json({ error: 'Données de transaction SasPay invalides.' });
+      return;
+    }
+    let amounts: SasPayTransactionAmounts | undefined;
+    if (event === 'transaction.success') {
+      try {
+        amounts = transactionAmountsFromWebhook(data);
+      } catch {
+        res.status(400).json({ error: 'Montants du webhook SasPay invalides.' });
+        return;
+      }
+    }
+    const receivedAt = new Date().toISOString();
+    await db.execute({
+      sql: `INSERT OR IGNORE INTO saspay_webhook_events
+              (id, transaction_id, reference, event, amount, fee, charged, net_amount,
+               fee_charge_mode, currency, received_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        generateId('spwh'),
+        transactionId,
+        reference,
+        event,
+        amounts?.amount ?? null,
+        amounts?.fee ?? null,
+        amounts?.charged ?? null,
+        amounts?.netAmount ?? null,
+        amounts?.feeChargeMode ?? null,
+        amounts?.currency ?? (typeof data.currency === 'string' ? data.currency : null),
+        receivedAt,
+      ],
+    });
+
+    const storedEventResult = await db.execute({
+      sql: `SELECT * FROM saspay_webhook_events WHERE transaction_id = ? AND event = ?`,
+      args: [transactionId, event],
+    });
+    const storedEvent = storedEventResult.rows[0];
+    if (!storedEvent || storedEvent.processed_at) {
+      res.status(200).json({ ok: true, idempotent: true });
+      return;
+    }
+    const orderResult = await db.execute({
+      sql: `SELECT * FROM orders
+            WHERE payment_provider = 'saspay'
+              AND (saspay_transaction_id = ? OR saspay_reference = ?)
+            LIMIT 1`,
+      args: [transactionId, reference],
+    });
+    const order = orderResult.rows[0];
+    if (!order) {
+      res.status(200).json({ ok: true, awaitingSessionStatus: true });
+      return;
+    }
+    await processSasPayWebhookEvent(String(order.id), {
+      transaction_id: String(storedEvent.transaction_id),
+      reference: String(storedEvent.reference),
+      event: String(storedEvent.event),
+      amount: typeof storedEvent.amount === 'string' ? storedEvent.amount : null,
+      fee: typeof storedEvent.fee === 'string' ? storedEvent.fee : null,
+      charged: typeof storedEvent.charged === 'string' ? storedEvent.charged : null,
+      net_amount: typeof storedEvent.net_amount === 'string' ? storedEvent.net_amount : null,
+      fee_charge_mode: typeof storedEvent.fee_charge_mode === 'string' ? storedEvent.fee_charge_mode : null,
+      currency: typeof storedEvent.currency === 'string' ? storedEvent.currency : null,
+    });
+    res.status(200).json({ ok: true });
+  });
+
+  router.get('/cron/saspay-reconcile', async (req, res) => {
+    const cronSecret = process.env.CRON_SECRET?.trim();
+    if (!cronSecret) {
+      res.status(503).json({ error: 'CRON_SECRET n’est pas configuré.' });
+      return;
+    }
+    if (req.headers.authorization !== `Bearer ${cronSecret}`) {
+      res.status(401).json({ error: 'Non autorisé.' });
+      return;
+    }
+    if (!process.env.SASPAY_SECRET_KEY?.trim()) {
+      res.json({ checked: 0, skipped: true });
+      return;
+    }
+    const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const pendingOrders = await db.execute({
+      sql: `SELECT * FROM orders
+            WHERE payment_provider = 'saspay' AND status = 'pending'
+              AND saspay_checkout_session_id IS NOT NULL AND created_at <= ?
+            ORDER BY created_at ASC LIMIT 25`,
+      args: [cutoff],
+    });
+    let checked = 0;
+    let reconciled = 0;
+    let failed = 0;
+    for (const order of pendingOrders.rows) {
+      checked += 1;
+      try {
+        await reconcileSasPayOrder(order);
+        const refreshed = await db.execute({
+          sql: `SELECT status FROM orders WHERE id = ?`,
+          args: [order.id],
+        });
+        if (refreshed.rows[0]?.status !== 'pending') reconciled += 1;
+      } catch (error) {
+        failed += 1;
+        console.error('SasPay cron reconciliation failed:', {
+          orderId: order.id,
+          status: error instanceof SasPayApiError ? error.status : undefined,
+        });
+      }
+    }
+    res.json({ checked, reconciled, failed });
+  });
+
   // Signed Payment Webhook Endpoint (ONLY authoritative confirmation path)
   router.post('/webhooks/payment', async (req, res) => {
     const sig = req.headers['x-voteslab-signature'] as string | undefined;
@@ -1724,6 +2326,10 @@ export function createApiRouter(): express.Router {
     const order = ordRes.rows[0];
     if (!order) {
       res.status(404).json({ error: 'Commande introuvable.' });
+      return;
+    }
+    if (order.payment_provider !== 'sandbox') {
+      res.status(403).json({ error: 'La simulation est réservée aux commandes sandbox.' });
       return;
     }
     const eventType = outcome === 'failed' ? 'payment.failed' : 'payment.succeeded';
@@ -2455,34 +3061,21 @@ export function createApiRouter(): express.Router {
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
+        sql: `SELECT COALESCE(SUM(CASE WHEN l.payment_provider = 'saspay'
+                     THEN CAST(l.saspay_charged AS REAL) ELSE l.gross_amount END), 0) as gross,
                    COALESCE(SUM(payment_fee), 0) as fees,
-                   COALESCE(SUM(CASE WHEN o.type = 'ticket'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     WHEN o.type = 'donation'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as commission,
-                   COALESCE(SUM(l.gross_amount - l.payment_fee - CASE WHEN o.type = 'ticket'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     WHEN o.type = 'donation'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as net
+                   COALESCE(SUM(l.platform_commission), 0) as commission,
+                   COALESCE(SUM(l.organizer_net), 0) as net
             FROM transactions_ledger l
             JOIN orders o ON o.id = l.order_id
             WHERE l.organization_id = ?`,
-        args: [
-          TICKET_COMMISSION_PERCENT,
-          DONATION_COMMISSION_PERCENT,
-          VOTE_COMMISSION_PERCENT,
-          TICKET_COMMISSION_PERCENT,
-          DONATION_COMMISSION_PERCENT,
-          VOTE_COMMISSION_PERCENT,
-          orgId,
-        ],
+        args: [orgId],
       }),
       db.execute({
         sql: `SELECT o.*, e.title as event_title, e.type as event_type,
-                     l.payment_fee, l.platform_commission, l.organizer_net
+                     l.payment_fee, l.platform_commission, l.organizer_net,
+                     CASE WHEN l.payment_provider = 'saspay'
+                       THEN CAST(l.saspay_charged AS REAL) ELSE o.amount END AS customer_paid_amount
             FROM orders o JOIN events e ON o.event_id = e.id
             LEFT JOIN transactions_ledger l ON l.order_id = o.id
             WHERE e.organization_id = ?
@@ -2515,7 +3108,7 @@ export function createApiRouter(): express.Router {
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT o.type, COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
+        sql: `SELECT o.type, COALESCE(SUM(l.organizer_net), 0) as total
               FROM transactions_ledger l
               JOIN orders o ON o.id = l.order_id
               JOIN events e ON e.id = o.event_id
@@ -4499,7 +5092,9 @@ export function createApiRouter(): express.Router {
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT l.*, o.type as order_type, o.payment_method, e.title as event_title
+        sql: `SELECT l.*, o.type as order_type, o.payment_method, e.title as event_title,
+                     CASE WHEN l.payment_provider = 'saspay'
+                       THEN CAST(l.saspay_charged AS REAL) ELSE l.gross_amount END AS customer_paid_amount
             FROM transactions_ledger l
             JOIN orders o ON l.order_id = o.id
             JOIN events e ON o.event_id = e.id
@@ -4512,30 +5107,15 @@ export function createApiRouter(): express.Router {
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT COALESCE(SUM(gross_amount), 0) as gross,
+        sql: `SELECT COALESCE(SUM(CASE WHEN l.payment_provider = 'saspay'
+                     THEN CAST(l.saspay_charged AS REAL) ELSE l.gross_amount END), 0) as gross,
                    COALESCE(SUM(payment_fee), 0) as payment_fee,
-                   COALESCE(SUM(CASE WHEN o.type = 'ticket'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     WHEN o.type = 'donation'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as commission,
-                   COALESCE(SUM(l.gross_amount - l.payment_fee - CASE WHEN o.type = 'ticket'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     WHEN o.type = 'donation'
-                     THEN ROUND((l.gross_amount - l.payment_fee) * ? / 100.0)
-                     ELSE ROUND((l.gross_amount - l.payment_fee) * ? / 100.0) END), 0) as net
+                   COALESCE(SUM(l.platform_commission), 0) as commission,
+                   COALESCE(SUM(l.organizer_net), 0) as net
             FROM transactions_ledger l
             JOIN orders o ON o.id = l.order_id
             WHERE l.organization_id = ?`,
-        args: [
-          TICKET_COMMISSION_PERCENT,
-          DONATION_COMMISSION_PERCENT,
-          VOTE_COMMISSION_PERCENT,
-          TICKET_COMMISSION_PERCENT,
-          DONATION_COMMISSION_PERCENT,
-          VOTE_COMMISSION_PERCENT,
-          orgId,
-        ],
+        args: [orgId],
       }),
       db.execute({
         sql: `SELECT COALESCE(SUM(amount), 0) as total,
@@ -4547,7 +5127,7 @@ export function createApiRouter(): express.Router {
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT o.type, COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as total
+        sql: `SELECT o.type, COALESCE(SUM(l.organizer_net), 0) as total
               FROM transactions_ledger l
               JOIN orders o ON o.id = l.order_id
               JOIN events e ON e.id = o.event_id
@@ -4584,7 +5164,7 @@ export function createApiRouter(): express.Router {
         gross: Number(totals.rows[0]?.gross ?? 0),
         paymentFee: Number(totals.rows[0]?.payment_fee ?? 0),
         commission: Number(totals.rows[0]?.commission ?? 0),
-        commissionPaid: Number(paidOut.rows[0]?.commissions ?? 0),
+        commissionPaid: Number(totals.rows[0]?.commission ?? 0),
         net: netTotal,
         availableBalance: Math.max(0, availableVoteBalance + availableTicketBalance + availableDonationBalance),
         availableVoteBalance,
@@ -4646,7 +5226,7 @@ export function createApiRouter(): express.Router {
       }
 
       const eligibleRes = await transaction.execute({
-        sql: `SELECT o.type, COALESCE(SUM(l.gross_amount - l.payment_fee), 0) as amount
+        sql: `SELECT o.type, COALESCE(SUM(l.organizer_net), 0) as amount
               FROM transactions_ledger l
               JOIN orders o ON o.id = l.order_id
               JOIN events e ON e.id = o.event_id
@@ -4694,8 +5274,9 @@ export function createApiRouter(): express.Router {
       await transaction.execute({
         sql: `INSERT INTO payouts
                 (id, organization_id, amount, currency, status, method, account_details, payout_country,
-                 account_holder, vote_amount, ticket_amount, donation_amount, commission_amount, net_amount, reference, requested_at, paid_at)
-              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NULL)`,
+                 account_holder, vote_amount, ticket_amount, donation_amount, commission_amount,
+                 commission_calculated, net_amount, reference, requested_at, paid_at)
+              VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '', ?, NULL)`,
         args: [
           payoutId,
           orgId,
@@ -4737,8 +5318,7 @@ export function createApiRouter(): express.Router {
     }
 
     const payoutAdminMessage =
-      `Nouvelle demande de retrait : montant brut ${reqAmount} ${payoutCountry.currency}, ` +
-      `commission ${commissionAmount} ${payoutCountry.currency}, net à verser ${netAmount} ${payoutCountry.currency}.`;
+      `Nouvelle demande de retrait manuel : ${netAmount} ${payoutCountry.currency} à régler dans le tableau de bord SasPay, puis enregistrer la référence de paiement.`;
     await notifyAdmins({
       type: 'payout_requested',
       title: 'Nouvelle demande de retrait',
@@ -5292,7 +5872,7 @@ export function createApiRouter(): express.Router {
   });
 
   router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
-    const [counts, financials, payoutCommissions, payoutRequests] = await Promise.all([
+    const [counts, financials, payoutRequests] = await Promise.all([
       db.execute(
         `SELECT
            (SELECT COUNT(*) FROM users) AS users,
@@ -5306,27 +5886,21 @@ export function createApiRouter(): express.Router {
       ),
       db.execute(
         `SELECT l.currency,
-                COALESCE(SUM(l.gross_amount), 0) AS gross,
-                COALESCE(SUM(CASE WHEN o.type = 'donation' THEN l.gross_amount ELSE 0 END), 0) AS donations_gross,
-                0 AS commission
+               COALESCE(SUM(CASE WHEN l.payment_provider = 'saspay'
+                 THEN CAST(l.saspay_charged AS REAL) ELSE l.gross_amount END), 0) AS gross,
+               COALESCE(SUM(CASE WHEN o.type = 'donation'
+                 THEN CASE WHEN l.payment_provider = 'saspay'
+                   THEN CAST(l.saspay_charged AS REAL) ELSE l.gross_amount END
+                 ELSE 0 END), 0) AS donations_gross,
+               COALESCE(SUM(l.platform_commission), 0) AS commission,
+               COALESCE(SUM(CASE WHEN o.type = 'donation' THEN l.platform_commission ELSE 0 END), 0) AS donation_commission
          FROM transactions_ledger l
          JOIN orders o ON o.id = l.order_id
          GROUP BY l.currency
          ORDER BY l.currency`,
       ),
-      db.execute(
-        {
-          sql: `SELECT currency,
-                       COALESCE(SUM(commission_amount), 0) AS commission,
-                       COALESCE(SUM(ROUND(donation_amount * ? / 100.0)), 0) AS donation_commission
-                FROM payouts
-                WHERE status IN ('paid', 'pending', 'approved')
-                GROUP BY currency`,
-          args: [DONATION_COMMISSION_PERCENT],
-        },
-      ),
       db.execute({
-        sql: `SELECT p.id, p.amount, p.currency, p.status, p.method, p.account_details,
+        sql: `SELECT p.id, p.amount, p.currency, p.status, p.method, p.account_details, p.reference,
                      p.donation_amount,
                      p.commission_amount, p.net_amount, p.requested_at,
                      o.name AS organization_name
@@ -5337,18 +5911,15 @@ export function createApiRouter(): express.Router {
               LIMIT 100`,
       }),
     ]);
-    const payoutCommissionByCurrency = new Map(
-      payoutCommissions.rows.map((row) => [String(row.currency), {
-        total: Number(row.commission),
-        donation: Number(row.donation_commission),
-      }]),
-    );
-    const mergedFinancials = financials.rows.map((row) => ({
-      ...row,
-      commission: payoutCommissionByCurrency.get(String(row.currency))?.total || 0,
-      donationCommission: payoutCommissionByCurrency.get(String(row.currency))?.donation || 0,
-    }));
-    res.json({ counts: counts.rows[0], financials: mergedFinancials, payoutRequests: payoutRequests.rows });
+    res.json({
+      counts: counts.rows[0],
+      financials: financials.rows.map((row) => ({
+        ...row,
+        commission: Number(row.commission),
+        donationCommission: Number(row.donation_commission),
+      })),
+      payoutRequests: payoutRequests.rows,
+    });
   });
 
   router.put('/admin/payouts/:id/status', requireSuperAdmin, async (req: AuthedRequest, res) => {
@@ -5357,6 +5928,11 @@ export function createApiRouter(): express.Router {
       return;
     }
     const payoutId = sanitizeText(req.params.id, 100);
+    const reference = sanitizeText(req.body?.reference, 120);
+    if (!reference) {
+      res.status(400).json({ error: 'La référence du paiement SasPay est obligatoire.' });
+      return;
+    }
     const transaction = await db.transaction('write');
     try {
       const payoutResult = await transaction.execute({
@@ -5377,9 +5953,9 @@ export function createApiRouter(): express.Router {
       }
       const now = new Date().toISOString();
       const updated = await transaction.execute({
-        sql: `UPDATE payouts SET status = 'paid', paid_at = ?
+        sql: `UPDATE payouts SET status = 'paid', paid_at = ?, reference = ?
               WHERE id = ? AND status IN ('pending', 'approved')`,
-        args: [now, payoutId],
+        args: [now, reference, payoutId],
       });
       if (updated.rowsAffected !== 1) {
         await transaction.rollback();
@@ -5398,7 +5974,12 @@ export function createApiRouter(): express.Router {
           generateId('aud'),
           req.session!.userId,
           payoutId,
-          JSON.stringify({ amount: payout.amount, commission: payout.commission_amount, net: payout.net_amount }),
+          JSON.stringify({
+            amount: payout.amount,
+            commission: payout.commission_amount,
+            net: payout.net_amount,
+            reference,
+          }),
           now,
         ],
       });
@@ -5408,7 +5989,7 @@ export function createApiRouter(): express.Router {
           userId: String(owner.rows[0].user_id),
           type: 'payout_paid',
           title: 'Votre retrait a été traité',
-          message: `Votre retrait de ${Number(payout.amount).toLocaleString('fr-FR')} ${payout.currency} a été traité. Commission : ${Number(payout.commission_amount).toLocaleString('fr-FR')} ${payout.currency} ; net versé : ${Number(payout.net_amount).toLocaleString('fr-FR')} ${payout.currency}.`,
+          message: `Votre retrait de ${Number(payout.net_amount).toLocaleString('fr-FR')} ${payout.currency} a été marqué comme payé. Référence : ${reference}.`,
           link: '/dashboard/retraits',
           emailMode: 'immediate',
         }).catch((error: unknown) => console.error('Could not notify the organizer about a processed payout:', error));
@@ -5489,9 +6070,11 @@ export function createApiRouter(): express.Router {
                       WHERE v.event_id = e.id AND v.cancelled = 0) AS votes,
                      (SELECT COUNT(*) FROM tickets t
                       WHERE t.event_id = e.id AND t.status != 'cancelled') AS tickets_sold,
-                     (SELECT COALESCE(SUM(l.gross_amount), 0) FROM transactions_ledger l
+                     (SELECT COALESCE(SUM(CASE WHEN l.payment_provider = 'saspay'
+                       THEN CAST(l.saspay_charged AS REAL) ELSE l.gross_amount END), 0) FROM transactions_ledger l
                       JOIN orders ord ON ord.id = l.order_id WHERE ord.event_id = e.id) AS gross,
-                     0 AS commission
+                     (SELECT COALESCE(SUM(l.platform_commission), 0) FROM transactions_ledger l
+                      JOIN orders ord ON ord.id = l.order_id WHERE ord.event_id = e.id) AS commission
               FROM events e
               JOIN organizations o ON o.id = e.organization_id
               JOIN organization_members om ON om.organization_id = o.id

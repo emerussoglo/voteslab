@@ -24,6 +24,7 @@ export const TicketingPage: React.FC<{
   const [orderId, setOrderId] = useState('');
   const [aggregatorRef, setAggregatorRef] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [provider, setProvider] = useState('');
   const [issuedTickets, setIssuedTickets] = useState<DigitalTicketData[]>([]);
   const [loading, setLoading] = useState(false);
   const [eventLoading, setEventLoading] = useState(true);
@@ -134,6 +135,8 @@ export const TicketingPage: React.FC<{
         orderId: string;
         aggregatorRef: string;
         instructions: string;
+        provider: string;
+        checkoutUrl?: string;
       }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -148,9 +151,14 @@ export const TicketingPage: React.FC<{
           idempotencyKey: `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         }),
       });
+      if (res.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
       setOrderId(res.orderId);
       setAggregatorRef(res.aggregatorRef);
       setInstructions(res.instructions);
+      setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
       setError((err as Error).message);
@@ -191,12 +199,17 @@ export const TicketingPage: React.FC<{
     const m = newMethod || paymentMethod;
     setPaymentMethod(m);
     try {
-      const res = await apiFetch<{ aggregatorRef: string; instructions: string }>(`/api/orders/${orderId}/retry`, {
+      const res = await apiFetch<{ aggregatorRef: string; instructions: string; provider: string; checkoutUrl?: string }>(`/api/orders/${orderId}/retry`, {
         method: 'POST',
-        body: JSON.stringify({ paymentMethod: m, phone }),
+        body: JSON.stringify({ paymentMethod: m, phone, email, buyerName }),
       });
+      if (res.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
       setAggregatorRef(res.aggregatorRef);
       setInstructions(res.instructions);
+      setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
       setError((err as Error).message);
@@ -313,9 +326,11 @@ export const TicketingPage: React.FC<{
                 />
               </div>
               <div className="vl-field">
-                <label className="vl-label">E-mail (optionnel)</label>
+                <label className="vl-label">E-mail (obligatoire)</label>
                 <input
                   type="email"
+                  required
+                  autoComplete="email"
                   className="vl-input"
                   placeholder="amina@exemple.com"
                   value={email}
@@ -387,7 +402,7 @@ export const TicketingPage: React.FC<{
             <p className="text-soft" style={{ marginTop: 8, fontSize: '0.86rem' }}>
               Référence : <strong className="tabular-nums">{aggregatorRef}</strong>
             </p>
-            <div style={{ marginTop: 24, display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {provider === 'sandbox' && <div style={{ marginTop: 24, display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-primary" disabled={loading} onClick={() => simulateWebhook('succeeded')}>
                 {loading && <span className="btn-spinner" />}
                 Simuler paiement réussi
@@ -395,7 +410,7 @@ export const TicketingPage: React.FC<{
               <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => simulateWebhook('failed')}>
                 Simuler un échec
               </button>
-            </div>
+            </div>}
           </div>
         )}
 

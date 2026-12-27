@@ -17,6 +17,12 @@ export const TICKET_COMMISSION_PERCENT = readCommissionPercent('TICKET_COMMISSIO
 export const DONATION_COMMISSION_PERCENT = readCommissionPercent('DONATION_COMMISSION_PERCENT', 8);
 export const PLATFORM_COMMISSION_BPS = VOTE_COMMISSION_PERCENT * 100;
 
+const configuredVoteMinimum = Number(process.env.VOTE_MIN_AMOUNT ?? 500);
+if (!Number.isSafeInteger(configuredVoteMinimum) || configuredVoteMinimum < 1) {
+  throw new Error('VOTE_MIN_AMOUNT must be a positive integer in XOF.');
+}
+export const VOTE_MIN_AMOUNT = configuredVoteMinimum;
+
 function readDurationMs(name: string, fallback: number): number {
   const configured = process.env.NODE_ENV === 'production' ? undefined : process.env[name];
   const value = Number(configured ?? fallback);

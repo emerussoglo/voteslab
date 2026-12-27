@@ -1,9 +1,3 @@
-import {
-  DONATION_COMMISSION_PERCENT,
-  TICKET_COMMISSION_PERCENT,
-  VOTE_COMMISSION_PERCENT,
-} from './config.ts';
-
 export function calculatePayoutAmounts(
   amount: number,
   voteBalance: number,
@@ -21,16 +15,11 @@ export function calculatePayoutAmounts(
     ? Math.min(amount - voteAmount, Math.round((amount * tickets) / eligibleTotal))
     : 0;
   const donationAmount = amount - voteAmount - ticketAmount;
-  const commissionAmount =
-    Math.round((voteAmount * VOTE_COMMISSION_PERCENT) / 100) +
-    Math.round((ticketAmount * TICKET_COMMISSION_PERCENT) / 100) +
-    Math.round((donationAmount * DONATION_COMMISSION_PERCENT) / 100);
-
   return {
     voteAmount,
     ticketAmount,
     donationAmount,
-    commissionAmount,
-    netAmount: Math.max(0, amount - commissionAmount),
+    commissionAmount: 0,
+    netAmount: amount,
   };
 }

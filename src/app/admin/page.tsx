@@ -20,6 +20,7 @@ interface AdminSummary {
     amount: number;
     currency: string;
     status: string;
+    reference: string;
     method: string;
     account_details: string;
     commission_amount: number;
@@ -48,6 +49,7 @@ export default function AdminOverviewPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [processingPayout, setProcessingPayout] = useState('');
+  const [payoutReferences, setPayoutReferences] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setError('');
@@ -61,12 +63,21 @@ export default function AdminOverviewPage() {
   }, []);
 
   const processPayout = async (payoutId: string) => {
+    const reference = (
+      payoutReferences[payoutId] ??
+      summary?.payoutRequests.find((payout) => payout.id === payoutId)?.reference ??
+      ''
+    ).trim();
+    if (!reference) {
+      setError('La référence du paiement SasPay est obligatoire.');
+      return;
+    }
     setProcessingPayout(payoutId);
     setError('');
     try {
       await apiFetch(`/api/admin/payouts/${encodeURIComponent(payoutId)}/status`, {
         method: 'PUT',
-        body: JSON.stringify({ status: 'paid' }),
+        body: JSON.stringify({ status: 'paid', reference }),
       });
       await load();
     } catch (err) {
@@ -139,15 +150,18 @@ export default function AdminOverviewPage() {
       </section>
       <section className="admin-panel" style={{ marginTop: 20 }}>
         <h2>Demandes de retrait à traiter</h2>
+        <p className="admin-muted">
+          Effectuez le versement dans le tableau de bord SasPay, puis renseignez sa référence pour marquer la demande comme payée. Aucun frais supplémentaire n’est prélevé au retrait.
+        </p>
         {summary?.payoutRequests.length ? (
           <div className="admin-table-wrap">
             <table className="admin-table">
               <thead>
                 <tr>
                   <th>Organisation</th>
-                  <th>Montant brut</th>
-                  <th>Commission</th>
-                  <th>Net à verser</th>
+                  <th>Montant à verser</th>
+                  <th>Commission au retrait</th>
+                  <th>Montant demandé</th>
                   <th>Compte</th>
                   <th>Date</th>
                   <th></th>
@@ -157,16 +171,27 @@ export default function AdminOverviewPage() {
                 {summary.payoutRequests.map((payout) => (
                   <tr key={payout.id}>
                     <td>{payout.organization_name}<small>{payout.status}</small></td>
-                    <td>{amount(payout.amount, payout.currency)}</td>
-                    <td>{amount(payout.commission_amount, payout.currency)}</td>
                     <td><strong>{amount(payout.net_amount, payout.currency)}</strong></td>
+                    <td>{amount(payout.commission_amount, payout.currency)}</td>
+                    <td>{amount(payout.amount, payout.currency)}</td>
                     <td>{payout.method} · {payout.account_details}</td>
                     <td>{new Date(payout.requested_at).toLocaleDateString('fr-FR')}</td>
                     <td>
+                      <input
+                        aria-label={`Référence SasPay du retrait ${payout.id}`}
+                        required
+                        value={payoutReferences[payout.id] ?? payout.reference ?? ''}
+                        onChange={(event) => setPayoutReferences((current) => ({
+                          ...current,
+                          [payout.id]: event.target.value,
+                        }))}
+                        placeholder="Référence SasPay"
+                        style={{ width: 160, padding: '8px 10px', marginBottom: 8, border: '1px solid #dfe1e7', borderRadius: 8 }}
+                      />
                       <button
                         type="button"
                         className="admin-button"
-                        disabled={processingPayout === payout.id}
+                        disabled={processingPayout === payout.id || !(payoutReferences[payout.id] ?? payout.reference ?? '').trim()}
                         onClick={() => void processPayout(payout.id)}
                       >
                         {processingPayout === payout.id ? 'Traitement…' : 'Marquer payé'}

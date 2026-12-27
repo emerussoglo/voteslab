@@ -38,6 +38,7 @@ interface DashboardOrder {
   event_type: string;
   type: string;
   amount: number;
+  customer_paid_amount: number;
   currency: string;
   status: string;
   payment_method: string;
@@ -161,6 +162,7 @@ interface FinancesPayload {
     order_type: string;
     payment_method: string;
     gross_amount: number;
+    customer_paid_amount: number;
     payment_fee: number;
     platform_commission: number;
     organizer_net: number;
@@ -698,16 +700,9 @@ export const OrganizerDashboard: React.FC<{
 
   const exportSalesPdf = () => {
     const paid = filteredSales.filter((order) => order.status === 'paid');
-    const gross = paid.reduce((sum, order) => sum + Number(order.amount || 0), 0);
+    const gross = paid.reduce((sum, order) => sum + Number(order.customer_paid_amount || 0), 0);
     const paymentFees = paid.reduce((sum, order) => sum + Number(order.payment_fee || 0), 0);
-    const commission = paid.reduce((sum, order) => {
-      const rate = order.type === 'ticket'
-        ? overview.commissionRates.ticket
-        : order.type === 'donation'
-          ? overview.commissionRates.donation
-          : overview.commissionRates.vote;
-      return sum + Math.round(Math.max(0, Number(order.amount || 0) - Number(order.payment_fee || 0)) * rate / 100);
-    }, 0);
+    const commission = paid.reduce((sum, order) => sum + Number(order.platform_commission || 0), 0);
     downloadPdfReport({
       filename: `releve-financier-voteslab-${new Date().toISOString().slice(0, 10)}.pdf`,
       title: 'Relevé financier — Ventes et paiements',
@@ -717,7 +712,7 @@ export const OrganizerDashboard: React.FC<{
         order.event_title,
         order.aggregator_ref || order.id,
         order.buyer_name,
-        `${formatMoney(order.amount, order.currency)} · ${order.type === 'ticket' ? 'Billets' : order.type === 'donation' ? 'Dons' : 'Votes'}`,
+        `${formatMoney(order.customer_paid_amount, order.currency)} · ${order.type === 'ticket' ? 'Billets' : order.type === 'donation' ? 'Dons' : 'Votes'}`,
       ]),
       summary: [
         { label: 'Montant encaissé', value: formatMoney(gross, 'XOF') },
@@ -746,7 +741,7 @@ export const OrganizerDashboard: React.FC<{
       });
       setPayoutAmount('');
       setPayoutMsg(
-        `Demande enregistrée. Commission : ${formatMoney(result.commissionAmount, 'XOF')} · Versement net : ${formatMoney(result.netAmount, 'XOF')}.`
+        `Demande enregistrée. Aucun frais supplémentaire n’est prélevé au retrait. Montant à verser : ${formatMoney(result.netAmount, 'XOF')}.`
       );
       loadAll();
     } catch (err) {
@@ -892,25 +887,18 @@ export const OrganizerDashboard: React.FC<{
 
   // Sales breakdown summaries
   const paidSales = filteredSales.filter((s) => s.status === 'paid');
-  const salesGross = paidSales.reduce((sum, s) => sum + Number(s.amount || 0), 0);
+  const salesGross = paidSales.reduce((sum, s) => sum + Number(s.customer_paid_amount || 0), 0);
   const salesPaymentFees = paidSales.reduce((sum, sale) => sum + Number(sale.payment_fee || 0), 0);
-  const salesCommission = paidSales.reduce((sum, sale) => {
-    const rate = sale.type === 'ticket'
-      ? overview.commissionRates.ticket
-      : sale.type === 'donation'
-        ? overview.commissionRates.donation
-        : overview.commissionRates.vote;
-    return sum + Math.round(Math.max(0, Number(sale.amount || 0) - Number(sale.payment_fee || 0)) * rate / 100);
-  }, 0);
-  const salesNet = Math.max(0, salesGross - salesPaymentFees - salesCommission);
+  const salesCommission = paidSales.reduce((sum, sale) => sum + Number(sale.platform_commission || 0), 0);
+  const salesNet = paidSales.reduce((sum, sale) => sum + Number(sale.organizer_net || 0), 0);
 
-  const voteSalesTotal = paidSales.filter((s) => s.type === 'vote').reduce((sum, s) => sum + Number(s.amount || 0), 0);
-  const ticketSalesTotal = paidSales.filter((s) => s.type === 'ticket').reduce((sum, s) => sum + Number(s.amount || 0), 0);
-  const donationSalesTotal = paidSales.filter((s) => s.type === 'donation').reduce((sum, s) => sum + Number(s.amount || 0), 0);
+  const voteSalesTotal = paidSales.filter((s) => s.type === 'vote').reduce((sum, s) => sum + Number(s.customer_paid_amount || 0), 0);
+  const ticketSalesTotal = paidSales.filter((s) => s.type === 'ticket').reduce((sum, s) => sum + Number(s.customer_paid_amount || 0), 0);
+  const donationSalesTotal = paidSales.filter((s) => s.type === 'donation').reduce((sum, s) => sum + Number(s.customer_paid_amount || 0), 0);
 
   const networkBreakdown = Array.from(
     paidSales.reduce((acc, s) => {
-      acc.set(s.payment_method, (acc.get(s.payment_method) || 0) + Number(s.amount || 0));
+      acc.set(s.payment_method, (acc.get(s.payment_method) || 0) + Number(s.customer_paid_amount || 0));
       return acc;
     }, new Map<string, number>())
   );
@@ -2325,6 +2313,9 @@ export const OrganizerDashboard: React.FC<{
                   <div className="dash-table-wrap">
                     <div style={{ padding: '14px 16px', borderBottom: '1px solid #EAEAEA' }}>
                       <h3>Mouvements du portefeuille</h3>
+                      <p style={{ marginTop: 6, color: '#6B7280', fontSize: '0.8rem' }}>
+                        Commission VotesLab calculée sur le montant payé ({finances.summary.voteCommissionPercent} % votes, {finances.summary.ticketCommissionPercent} % billets, {finances.summary.donationCommissionPercent} % dons) ; frais SasPay comptabilisés séparément. Revenu net = net SasPay − commission VotesLab.
+                      </p>
                     </div>
                     <table className="dash-table">
                       <thead>
@@ -2350,34 +2341,11 @@ export const OrganizerDashboard: React.FC<{
                             <tr key={row.id}>
                               <td style={{ fontWeight: 600 }}>{row.event_title}</td>
                               <td>{row.order_type === 'ticket' ? 'Billetterie' : row.order_type === 'donation' ? 'Dons' : 'Votes'}</td>
-                              <td className="tabular-nums">{formatMoney(row.gross_amount, row.currency)}</td>
+                              <td className="tabular-nums">{formatMoney(row.customer_paid_amount, row.currency)}</td>
                               <td className="tabular-nums">{formatMoney(row.payment_fee, row.currency)}</td>
-                              <td className="tabular-nums">
-                                {formatMoney(
-                                  Math.round(
-                                    Math.max(0, row.gross_amount - row.payment_fee) *
-                                      (row.order_type === 'ticket'
-                                        ? finances.summary.ticketCommissionPercent
-                                        : row.order_type === 'donation'
-                                          ? finances.summary.donationCommissionPercent
-                                          : finances.summary.voteCommissionPercent) / 100,
-                                  ),
-                                  row.currency,
-                                )}
-                              </td>
+                              <td className="tabular-nums">{formatMoney(row.platform_commission, row.currency)}</td>
                               <td className="tabular-nums" style={{ fontWeight: 700, color: 'var(--ok)' }}>
-                                +{formatMoney(
-                                  Math.max(0, row.gross_amount - row.payment_fee) -
-                                    Math.round(
-                                      Math.max(0, row.gross_amount - row.payment_fee) *
-                                        (row.order_type === 'ticket'
-                                          ? finances.summary.ticketCommissionPercent
-                                          : row.order_type === 'donation'
-                                            ? finances.summary.donationCommissionPercent
-                                            : finances.summary.voteCommissionPercent) / 100,
-                                    ),
-                                  row.currency,
-                                )}
+                                +{formatMoney(row.organizer_net, row.currency)}
                               </td>
                               <td style={{ color: '#6B7280', fontSize: '0.78rem' }}>{formatDateShort(row.created_at)}</td>
                             </tr>

@@ -996,6 +996,7 @@ export const EventDetailPage: React.FC<{
           event={event}
           candidate={votingCandidate}
           votePacks={votePacks}
+          voteMinAmount={config.voteMinAmount}
           allowDailyFreeVote={settings.allow_daily_free_vote}
           operators={operators}
           onClose={() => setVotingCandidate(null)}

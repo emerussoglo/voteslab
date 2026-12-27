@@ -21,6 +21,7 @@ interface VoteDrawerProps {
     photo: string;
   };
   votePacks: { id: string; quantity: number; price: number; label: string }[];
+  voteMinAmount: number;
   allowDailyFreeVote: boolean;
   operators: { id: string; name: string; label: string }[];
   onClose: () => void;
@@ -32,6 +33,7 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   event,
   candidate,
   votePacks,
+  voteMinAmount,
   allowDailyFreeVote,
   operators,
   onClose,
@@ -45,8 +47,10 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   const [mode, setMode] = useState<'paid' | 'free'>(voteMode === 'free' ? 'free' : 'paid');
   const [quantity, setQuantity] = useState<number>(votePacks[1]?.quantity || 5);
   const [phone, setPhone] = useState('');
+  const [buyerName, setBuyerName] = useState('');
   const [email, setEmail] = useState('');
   const [paymentMethod, setPaymentMethod] = useState(operators[0]?.id || 'wave');
+  const [provider, setProvider] = useState('');
 
   // Step state: 'form' | 'waiting' | 'failed' | 'success'
   const [step, setStep] = useState<'form' | 'waiting' | 'failed' | 'success'>('form');
@@ -102,6 +106,8 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
         orderId: string;
         aggregatorRef: string;
         instructions: string;
+        provider: string;
+        checkoutUrl?: string;
       }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -110,14 +116,20 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
           candidateId: candidate.id,
           quantity,
           phone,
+          buyerName,
           email,
           paymentMethod,
           idempotencyKey,
         }),
       });
+      if (res.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
       setOrderId(res.orderId);
       setAggregatorRef(res.aggregatorRef);
       setInstructions(res.instructions);
+      setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
       setError((err as Error).message);
@@ -158,12 +170,17 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
     const methodToUse = newMethod || paymentMethod;
     setPaymentMethod(methodToUse);
     try {
-      const res = await apiFetch<{ aggregatorRef: string; instructions: string }>(`/api/orders/${orderId}/retry`, {
+      const res = await apiFetch<{ aggregatorRef: string; instructions: string; provider: string; checkoutUrl?: string }>(`/api/orders/${orderId}/retry`, {
         method: 'POST',
-        body: JSON.stringify({ paymentMethod: methodToUse, phone }),
+        body: JSON.stringify({ paymentMethod: methodToUse, phone, email, buyerName }),
       });
+      if (res.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
       setAggregatorRef(res.aggregatorRef);
       setInstructions(res.instructions);
+      setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
       setError((err as Error).message);
@@ -345,6 +362,20 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <span className="vl-label">2. Vos coordonnées (sans création de compte)</span>
                   <div className="vl-field">
+                    <label className="vl-label" htmlFor="vl-buyer-name" style={{ fontWeight: 500 }}>
+                      Nom complet
+                    </label>
+                    <input
+                      id="vl-buyer-name"
+                      type="text"
+                      required
+                      autoComplete="name"
+                      className="vl-input"
+                      value={buyerName}
+                      onChange={(e) => setBuyerName(e.target.value)}
+                    />
+                  </div>
+                  <div className="vl-field">
                     <label className="vl-label" htmlFor="vl-phone" style={{ fontWeight: 500 }}>
                       Téléphone Mobile Money (obligatoire pour le reçu)
                     </label>
@@ -360,11 +391,13 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                   </div>
                   <div className="vl-field">
                     <label className="vl-label" htmlFor="vl-email" style={{ fontWeight: 500 }}>
-                      E-mail (optionnel)
+                      E-mail (obligatoire)
                     </label>
                     <input
                       id="vl-email"
                       type="email"
+                      required
+                      autoComplete="email"
                       placeholder="nom@exemple.com"
                       className="vl-input"
                       value={email}
@@ -416,8 +449,13 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                     <div className="tabular-nums" style={{ fontSize: '1.5rem', fontWeight: 800 }}>
                       {formatMoney(totalAmount, event.currency)}
                     </div>
+                    {totalAmount < voteMinAmount && (
+                      <div style={{ color: 'var(--danger)', fontSize: '0.8rem' }}>
+                        Minimum : {formatMoney(voteMinAmount, event.currency)}
+                      </div>
+                    )}
                   </div>
-                  <button type="submit" className="btn btn-primary" disabled={loading}>
+                  <button type="submit" className="btn btn-primary" disabled={loading || totalAmount < voteMinAmount}>
                     {loading && <span className="btn-spinner" />}
                     Payer &amp; voter
                   </button>
@@ -475,43 +513,45 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
               </div>
             </div>
 
-            <div
-              style={{
-                padding: 18,
-                borderRadius: 20,
-                border: '1px dashed var(--accent)',
-                backgroundColor: 'var(--accent-tint)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-            >
-              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--accent-ink)' }}>
-                Mode Sandbox : simulation du webhook opérateur
+            {provider === 'sandbox' && (
+              <div
+                style={{
+                  padding: 18,
+                  borderRadius: 20,
+                  border: '1px dashed var(--accent)',
+                  backgroundColor: 'var(--accent-tint)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--accent-ink)' }}>
+                  Mode Sandbox : simulation du webhook opérateur
+                </div>
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-soft)' }}>
+                  Les votes ne sont comptés qu’après réception du webhook signé côté serveur.
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={loading}
+                    onClick={() => simulateSandboxWebhook('succeeded')}
+                  >
+                    {loading && <span className="btn-spinner" />}
+                    Simuler paiement réussi
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={loading}
+                    onClick={() => simulateSandboxWebhook('failed')}
+                  >
+                    Simuler un échec
+                  </button>
+                </div>
               </div>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-soft)' }}>
-                Les votes ne sont comptés qu’après réception du webhook signé côté serveur.
-              </p>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={loading}
-                  onClick={() => simulateSandboxWebhook('succeeded')}
-                >
-                  {loading && <span className="btn-spinner" />}
-                  Simuler paiement réussi
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={loading}
-                  onClick={() => simulateSandboxWebhook('failed')}
-                >
-                  Simuler un échec
-                </button>
-              </div>
-            </div>
+            )}
           </div>
         )}
 

@@ -222,9 +222,19 @@ export const orders = sqliteTable('orders', {
   promoCode: text('promo_code').default(''),
   discountAmount: integer('discount_amount').notNull().default(0),
   metadataJson: text('metadata_json').notNull().default('{}'),
+  paymentProvider: text('payment_provider').notNull().default('sandbox'),
+  saspayCheckoutSessionId: text('saspay_checkout_session_id'),
+  saspayCheckoutSlug: text('saspay_checkout_slug'),
+  saspayCheckoutUrl: text('saspay_checkout_url'),
+  saspayTransactionId: text('saspay_transaction_id'),
+  saspayReference: text('saspay_reference'),
+  saspayStatus: text('saspay_status'),
   createdAt: text('created_at').notNull(),
   paidAt: text('paid_at'),
-}, (table) => [index('idx_orders_status').on(table.status)]);
+}, (table) => [
+  index('idx_orders_status').on(table.status),
+  uniqueIndex('idx_orders_saspay_transaction_id').on(table.saspayTransactionId),
+]);
 
 export const votes = sqliteTable(
   'votes',
@@ -328,6 +338,7 @@ export const payouts = sqliteTable('payouts', {
   ticketAmount: integer('ticket_amount').notNull().default(0),
   donationAmount: integer('donation_amount').notNull().default(0),
   commissionAmount: integer('commission_amount').notNull().default(0),
+  commissionCalculated: integer('commission_calculated').notNull().default(0),
   netAmount: integer('net_amount').notNull().default(0),
   reference: text('reference').default(''),
   requestedAt: text('requested_at').notNull(),
@@ -341,10 +352,39 @@ export const transactionsLedger = sqliteTable('transactions_ledger', {
   grossAmount: integer('gross_amount').notNull(),
   paymentFee: integer('payment_fee').notNull(),
   platformCommission: integer('platform_commission').notNull(),
+  commissionCalculated: integer('commission_calculated').notNull().default(0),
   organizerNet: integer('organizer_net').notNull(),
+  paymentProvider: text('payment_provider').notNull().default('sandbox'),
+  saspayAmount: text('saspay_amount'),
+  saspayFee: text('saspay_fee'),
+  saspayCharged: text('saspay_charged'),
+  saspayNetAmount: text('saspay_net_amount'),
+  saspayFeeChargeMode: text('saspay_fee_charge_mode'),
   currency: text('currency').notNull().default('XOF'),
   createdAt: text('created_at').notNull(),
 });
+
+export const saspayWebhookEvents = sqliteTable(
+  'saspay_webhook_events',
+  {
+    id: text('id').primaryKey(),
+    transactionId: text('transaction_id').notNull(),
+    reference: text('reference').notNull(),
+    event: text('event').notNull(),
+    amount: text('amount'),
+    fee: text('fee'),
+    charged: text('charged'),
+    netAmount: text('net_amount'),
+    feeChargeMode: text('fee_charge_mode'),
+    currency: text('currency'),
+    receivedAt: text('received_at').notNull(),
+    processedAt: text('processed_at'),
+  },
+  (table) => [
+    uniqueIndex('idx_saspay_webhook_events_transaction_event').on(table.transactionId, table.event),
+    index('idx_saspay_webhook_events_pending').on(table.processedAt),
+  ],
+);
 
 export const auditLogs = sqliteTable('audit_logs', {
   id: text('id').primaryKey(),

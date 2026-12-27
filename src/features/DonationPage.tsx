@@ -109,7 +109,12 @@ export const DonationPage: React.FC<{
     setBusy(true);
     setError('');
     try {
-      const result = await apiFetch<{ orderId: string; instructions: string; provider: string }>('/api/orders', {
+      const result = await apiFetch<{
+        orderId: string;
+        instructions: string;
+        provider: string;
+        checkoutUrl?: string;
+      }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
           eventId: event.id,
@@ -124,12 +129,43 @@ export const DonationPage: React.FC<{
           idempotencyKey: `don_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         }),
       });
+      if (result.checkoutUrl) {
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
       setOrderId(result.orderId);
       setProvider(result.provider);
       setInstructions(result.instructions);
       setPaymentFailed(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Le paiement n’a pas pu être démarré.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryDonation = async () => {
+    if (!orderId) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await apiFetch<{
+        instructions?: string;
+        provider?: string;
+        checkoutUrl?: string;
+      }>(`/api/orders/${encodeURIComponent(orderId)}/retry`, {
+        method: 'POST',
+        body: JSON.stringify({ paymentMethod, phone, email, buyerName: anonymous ? 'Don anonyme' : donorName }),
+      });
+      if (result.checkoutUrl) {
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+      setInstructions(result.instructions || '');
+      setProvider(result.provider || '');
+      setPaymentFailed(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Le paiement n’a pas pu être relancé.');
     } finally {
       setBusy(false);
     }
@@ -224,7 +260,7 @@ export const DonationPage: React.FC<{
                       <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void simulatePayment('failed')}>Simuler un échec</button>
                     </div>
                   )}
-                  {paymentFailed && <button type="button" className="btn btn-secondary" onClick={() => { setOrderId(''); setProvider(''); setPaymentFailed(false); }}>Réessayer le don</button>}
+                  {paymentFailed && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void retryDonation()}>Réessayer le don</button>}
                 </div>
               ) : (
                 <form onSubmit={startDonation} style={{ display: 'grid', gap: 14 }}>
@@ -246,7 +282,7 @@ export const DonationPage: React.FC<{
                   </label>
                   {!anonymous && <label className="vl-field"><span className="vl-label">Nom</span><input className="vl-input" required value={donorName} onChange={(change) => setDonorName(change.target.value)} /></label>}
                   <label className="vl-field"><span className="vl-label">Téléphone</span><input className="vl-input" type="tel" required value={phone} onChange={(change) => setPhone(change.target.value)} /></label>
-                  <label className="vl-field"><span className="vl-label">Email (facultatif)</span><input className="vl-input" type="email" value={email} onChange={(change) => setEmail(change.target.value)} /></label>
+                  <label className="vl-field"><span className="vl-label">Email (obligatoire)</span><input className="vl-input" type="email" autoComplete="email" required value={email} onChange={(change) => setEmail(change.target.value)} /></label>
                   <label className="vl-field">
                     <span className="vl-label">Moyen de paiement</span>
                     <select className="vl-select" value={paymentMethod} onChange={(change) => setPaymentMethod(change.target.value)}>

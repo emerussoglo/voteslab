@@ -7,6 +7,7 @@ import { CONTACT_PHONE } from '../../lib/constants';
 
 export interface AppConfig {
   siteName: string;
+  voteMinAmount: number;
   countries: {
     code: string;
     name: string;

@@ -8,6 +8,7 @@ import { CONTACT_PHONE } from '../../lib/constants';
 
 const INITIAL_CONFIG: AppConfig = {
   siteName: DEFAULT_SITE_NAME,
+  voteMinAmount: 500,
   countries: [],
   legal: {
     company: `${DEFAULT_SITE_NAME} Afrique SAS`,

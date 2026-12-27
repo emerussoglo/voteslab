@@ -49,6 +49,31 @@ VotesLab est une plateforme complète de vote en ligne et de billetterie numéri
 - Le montant de chaque commande est intégralement recalculé côté serveur.
 - En cas d'échec, le votant peut relancer ou changer d'opérateur (`POST /api/orders/:id/retry`) sans perdre sa sélection.
 
+### SasPay
+
+- Sans `SASPAY_SECRET_KEY`, VotesLab conserve le simulateur existant. Avec une clé `sk_test_` ou `sk_live_`, les paiements sont créés côté serveur et le client est redirigé vers le checkout hébergé SasPay. La clé secrète n'est jamais envoyée au navigateur.
+- Configurer dans les variables d'environnement (localement dans `.env.local`, jamais dans Git) :
+  ```dotenv
+  SASPAY_SECRET_KEY=sk_test_...
+  SASPAY_WEBHOOK_SECRET=...
+  NEXT_PUBLIC_SITE_URL=https://votre-domaine-public
+  VOTE_MIN_AMOUNT=500
+  CRON_SECRET=...
+  ```
+  `NEXT_PUBLIC_SITE_URL` doit être l'URL HTTPS publique du site ou du tunnel local. Le mode test est déduit du préfixe `sk_test_`; un bandeau **MODE TEST** apparaît dans l'administration.
+- Dans le tableau de bord SasPay de l'environnement utilisé, créer un webhook vers `https://votre-domaine-public/api/webhooks/saspay`, activer les événements de transaction `transaction.success` et `transaction.failed`, puis renseigner sa clé de signature dans `SASPAY_WEBHOOK_SECRET`. Utiliser une clé avec le scope d'encaissement (PAYIN ou BOTH).
+- Calculs de référence : la commission VotesLab est appliquée au montant débité par le client (`charged`) : 12 % pour les votes, 8 % pour les billets et les dons. Les frais SasPay restent séparés dans le ledger. Le revenu organisateur est `net_amount SasPay - commission VotesLab`. Ainsi, en mode `ADD_ON`, la commission porte sur montant demandé + frais SasPay; en mode `DEDUCTED`, elle porte sur le montant débité documenté par SasPay. Les retraits ne prélèvent pas une deuxième commission : l'admin règle le montant depuis le tableau de bord SasPay et enregistre sa référence dans VotesLab.
+- Vercel appelle `/api/cron/saspay-reconcile` toutes les 10 minutes via `vercel.json`. Protéger cette route avec une variable `CRON_SECRET` configurée dans le projet Vercel.
+
+#### Tester la sandbox et les webhooks en local
+
+1. Définir la clé `sk_test_`, le secret du webhook et `NEXT_PUBLIC_SITE_URL` avec une URL publique HTTPS de tunnel, puis lancer `npm run dev`.
+2. Ouvrir un tunnel HTTPS vers le port 3000 (par exemple `ngrok http 3000` ou `cloudflared tunnel --url http://localhost:3000`). Utiliser l'URL obtenue à la fois pour `NEXT_PUBLIC_SITE_URL` et pour l'URL de callback SasPay : `<URL-du-tunnel>/api/webhooks/saspay`.
+3. Dans le tableau de bord SasPay sandbox, configurer le webhook et son secret de signature comme ci-dessus. Les webhooks ne peuvent atteindre `localhost` directement; le tunnel doit rester actif pendant les essais.
+4. Effectuer séparément un achat de votes, un achat de billet et un don via Mobile Money puis carte. Vérifier chaque succès et chaque échec, l'état de `/paiement/retour?commande=...`, et le ledger côté organisateur. La page de retour interroge le serveur; elle ne confirme jamais le paiement sur la base de la redirection seule.
+5. Tester la signature invalide avec un webhook dont la signature est incorrecte (attendu : HTTP 403), puis rejouer un même événement depuis l'outil de livraison/réessai du tableau de bord SasPay (attendu : HTTP 200 sans deuxième vote, billet ou don).
+6. Pour le rattrapage, laisser une commande en attente plus de cinq minutes, puis appeler localement `GET http://localhost:3000/api/cron/saspay-reconcile` avec l'en-tête `Authorization: Bearer <CRON_SECRET>`. La commande doit être confirmée, échouée ou expirée selon le statut vérifié côté SasPay.
+
 ## Sécurité & Contrôle d'entrée
 
 - Mots de passe hachés par `scrypt` avec sel aléatoire et cookies de session `HttpOnly` signés par HMAC-SHA256.

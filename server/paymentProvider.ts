@@ -1,13 +1,17 @@
 import { generateId, signWebhookPayload } from './crypto.ts';
+import { createSasPayCheckoutSession } from '../lib/payment/saspay.ts';
 
 export interface PaymentInitiationRequest {
   orderId: string;
   amount: number;
   currency: string;
+  country: string;
   phone: string;
-  email?: string;
+  email: string;
+  customerName: string;
   paymentMethod: string;
   description: string;
+  returnUrl: string;
 }
 
 export interface PaymentInitiationResult {
@@ -15,6 +19,9 @@ export interface PaymentInitiationResult {
   aggregatorRef: string;
   status: 'pending' | 'failed';
   instructions: string;
+  checkoutUrl?: string;
+  checkoutSessionId?: string;
+  checkoutSlug?: string;
 }
 
 export interface PaymentProvider {
@@ -54,7 +61,45 @@ export class SandboxPaymentProvider implements PaymentProvider {
   }
 }
 
+export class SasPayPaymentProvider implements PaymentProvider {
+  name = 'saspay';
+
+  async initiatePayment(req: PaymentInitiationRequest): Promise<PaymentInitiationResult> {
+    const session = await createSasPayCheckoutSession({
+      amount: req.amount,
+      currency: req.currency,
+      description: req.description,
+      customerName: req.customerName,
+      customerEmail: req.email,
+      customerPhone: req.phone,
+      country: req.country,
+      returnUrl: req.returnUrl,
+      orderId: req.orderId,
+    });
+    return {
+      provider: this.name,
+      aggregatorRef: session.id,
+      status: 'pending',
+      instructions: '',
+      checkoutUrl: session.checkout_url,
+      checkoutSessionId: session.id,
+      checkoutSlug: session.slug,
+    };
+  }
+
+  async reconcileStatus(_aggregatorRef: string): Promise<'pending' | 'paid' | 'failed'> {
+    return 'pending';
+  }
+}
+
 export function getPaymentProvider(): PaymentProvider {
+  const secretKey = process.env.SASPAY_SECRET_KEY?.trim();
+  if (secretKey) {
+    if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
+      throw new Error('SASPAY_SECRET_KEY doit commencer par sk_test_ ou sk_live_.');
+    }
+    return new SasPayPaymentProvider();
+  }
   const configured = process.env.PAYMENT_PROVIDER || 'sandbox';
   // Production adapters (FedaPay, KkiaPay, CinetPay) plug into this same interface using process.env keys.
   if (configured === 'fedapay' && process.env.FEDAPAY_SECRET_KEY) {

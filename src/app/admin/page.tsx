@@ -15,6 +15,14 @@ interface AdminSummary {
     donations_received: number;
   };
   financials: { currency: string; gross: number; commission: number; donations_gross: number; donationCommission: number }[];
+  recentDonations: {
+    id: string;
+    campaign_title: string;
+    donor_name: string;
+    amount: number;
+    currency: string;
+    created_at: string;
+  }[];
   payoutRequests: {
     id: string;
     amount: number;
@@ -147,6 +155,26 @@ export default function AdminOverviewPage() {
             )}
           </article>
         ))}
+      </section>
+      <section className="admin-panel" style={{ marginTop: 20 }}>
+        <h2>Dons récents (administration)</h2>
+        {summary?.recentDonations.length ? (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead><tr><th>Campagne</th><th>Donateur enregistré</th><th>Montant</th><th>Date</th></tr></thead>
+              <tbody>
+                {summary.recentDonations.map((donation) => (
+                  <tr key={donation.id}>
+                    <td>{donation.campaign_title}</td>
+                    <td>{donation.donor_name}</td>
+                    <td>{amount(donation.amount, donation.currency)}</td>
+                    <td>{new Date(donation.created_at).toLocaleDateString('fr-FR')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="admin-muted">{loading ? 'Chargement…' : 'Aucun don enregistré.'}</p>}
       </section>
       <section className="admin-panel" style={{ marginTop: 20 }}>
         <h2>Demandes de retrait à traiter</h2>

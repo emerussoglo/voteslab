@@ -39,29 +39,32 @@ export default async function AdminLayout({
   }
   if (!authorized) redirect('/connexion');
 
-  const sasPayTestMode = process.env.SASPAY_SECRET_KEY?.trim().startsWith('sk_test_') ?? false;
+  const sasPaySecret = process.env.SASPAY_SECRET_KEY?.trim() || '';
+  const sasPayMode = sasPaySecret.startsWith('sk_test_')
+    ? 'test'
+    : sasPaySecret.startsWith('sk_live_')
+      ? 'live'
+      : null;
 
   return (
     <div className="admin-layout">
       <AdminNavigation />
-      {sasPayTestMode && (
-        <div
-          role="status"
-          style={{
-            position: 'sticky',
-            top: 0,
-            zIndex: 20,
-            padding: '10px 20px',
-            background: '#fff4cc',
-            color: '#714d00',
-            borderBottom: '1px solid #e8cd78',
-            fontWeight: 800,
-            textAlign: 'center',
-          }}
-        >
-          MODE TEST — les paiements SasPay utilisent la sandbox.
-        </div>
-      )}
+      <div
+        role="status"
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
+          padding: '10px 20px',
+          background: sasPayMode ? (sasPayMode === 'test' ? '#fff4cc' : '#e7f6ec') : '#fdebec',
+          color: sasPayMode ? (sasPayMode === 'test' ? '#714d00' : '#175b31') : '#8c2028',
+          borderBottom: '1px solid currentColor',
+          fontWeight: 800,
+          textAlign: 'center',
+        }}
+      >
+        SasPay configuré : {sasPayMode ? `oui — mode ${sasPayMode}` : 'non'}
+      </div>
       {children}
     </div>
   );

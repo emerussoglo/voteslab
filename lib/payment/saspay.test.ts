@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import {
+  SasPayApiError,
   calculateSasPayCommission,
   createSasPayCheckoutSession,
   parseSasPayAmount,
   verifySasPayWebhookSignature,
 } from './saspay.ts';
+import { getPaymentProvider } from '../../server/paymentProvider.ts';
 
 test('checkout creation uses the sandbox API contract and keeps credentials server-side', async () => {
   const originalFetch = globalThis.fetch;
@@ -18,10 +20,11 @@ test('checkout creation uses the sandbox API contract and keeps credentials serv
     requestedHeaders = new Headers(init?.headers);
     requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     return new Response(JSON.stringify({
+      success: true,
       data: {
         id: 'session-id',
         slug: 'session-slug',
-        checkout_url: 'https://pay.saspay.me/checkout/session-slug',
+        checkout_url: 'https://sandbox-checkout.saspay.me/checkout/session-slug',
         status: 'PENDING',
       },
     }), { status: 201 });
@@ -33,8 +36,6 @@ test('checkout creation uses the sandbox API contract and keeps credentials serv
       description: 'Vote',
       customerName: 'Test Client',
       customerEmail: 'client@example.com',
-      customerPhone: '+22500000000',
-      country: 'CI',
       returnUrl: 'https://voteslab.example/paiement/retour?commande=order-id',
       orderId: 'order-id',
     }, 'sk_test_placeholder');
@@ -43,10 +44,104 @@ test('checkout creation uses the sandbox API contract and keeps credentials serv
     assert.equal(requestedHeaders?.get('authorization'), 'Bearer sk_test_placeholder');
     assert.equal(requestBody?.amount, '5000.00');
     assert.equal(requestBody?.currency, 'XOF');
+    assert.equal(requestBody?.customer_name, 'Test Client');
+    assert.equal(requestBody?.customer_email, 'client@example.com');
+    assert.equal(requestBody?.return_url, 'https://voteslab.example/paiement/retour?commande=order-id');
     assert.deepEqual(requestBody?.metadata, { voteslab_order_id: 'order-id' });
+    assert.equal('customer_phone' in (requestBody || {}), false);
+    assert.equal('country' in (requestBody || {}), false);
+    assert.equal(session.checkout_url, 'https://sandbox-checkout.saspay.me/checkout/session-slug');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('checkout creation accepts the unwrapped SasPay response shape', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'session-id',
+    slug: 'session-slug',
+    checkout_url: 'https://pay.saspay.me/checkout/session-slug',
+    status: 'PENDING',
+  }), { status: 201 });
+  try {
+    const session = await createSasPayCheckoutSession({
+      amount: 5000,
+      currency: 'XOF',
+      description: 'Billet',
+      customerName: 'Client Test',
+      customerEmail: 'client@example.com',
+      returnUrl: 'https://voteslab.example/paiement/retour?commande=order-id',
+      orderId: 'order-id',
+    }, 'sk_live_placeholder');
     assert.equal(session.checkout_url, 'https://pay.saspay.me/checkout/session-slug');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('sandbox checkout URLs cannot point to the live checkout host', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'session-id',
+    slug: 'session-slug',
+    checkout_url: 'https://pay.saspay.me/checkout/session-slug',
+    status: 'PENDING',
+  }), { status: 201 });
+  try {
+    await assert.rejects(
+      createSasPayCheckoutSession({
+        amount: 5000,
+        currency: 'XOF',
+        description: 'Test',
+        customerName: 'Client Test',
+        customerEmail: 'client@example.com',
+        returnUrl: 'https://voteslab.example/paiement/retour?commande=order-id',
+        orderId: 'order-id',
+      }, 'sk_test_placeholder'),
+      /adresse de paiement non sécurisée/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('checkout errors retain their HTTP status and response body for server logs', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalConsoleError = console.error;
+  globalThis.fetch = async () => new Response('{"message":"invalid checkout"}', { status: 422 });
+  console.error = () => undefined;
+  try {
+    await assert.rejects(
+      createSasPayCheckoutSession({
+        amount: 5000,
+        currency: 'XOF',
+        description: 'Don',
+        customerName: 'Client Test',
+        customerEmail: 'client@example.com',
+        returnUrl: 'https://voteslab.example/paiement/retour?commande=order-id',
+        orderId: 'order-id',
+      }, 'sk_test_placeholder'),
+      (error: unknown) => error instanceof SasPayApiError
+        && error.status === 422
+        && error.responseBody === '{"message":"invalid checkout"}',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalConsoleError;
+  }
+});
+
+test('SasPay is selected when a test or live secret key is configured', () => {
+  const originalKey = process.env.SASPAY_SECRET_KEY;
+  try {
+    process.env.SASPAY_SECRET_KEY = 'sk_test_placeholder';
+    assert.equal(getPaymentProvider().name, 'saspay');
+    process.env.SASPAY_SECRET_KEY = 'sk_live_placeholder';
+    assert.equal(getPaymentProvider().name, 'saspay');
+  } finally {
+    if (originalKey === undefined) delete process.env.SASPAY_SECRET_KEY;
+    else process.env.SASPAY_SECRET_KEY = originalKey;
   }
 });
 

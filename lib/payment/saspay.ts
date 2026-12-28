@@ -47,6 +47,7 @@ export class SasPayApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    public readonly responseBody: string,
   ) {
     super(message);
     this.name = 'SasPayApiError';
@@ -84,11 +85,17 @@ function apiUrl(secretKey: string): string {
   throw new Error('SASPAY_SECRET_KEY doit commencer par sk_test_ ou sk_live_.');
 }
 
+interface SasPayApiResponse {
+  data: Record<string, unknown>;
+  status: number;
+  responseBody: string;
+}
+
 async function request(
   path: string,
   secretKey: string,
   init: RequestInit = {},
-): Promise<Record<string, unknown>> {
+): Promise<SasPayApiResponse> {
   const baseUrl = apiUrl(secretKey);
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
@@ -104,18 +111,42 @@ async function request(
   try {
     decoded = text ? JSON.parse(text) as unknown : {};
   } catch {
-    if (response.ok) throw new Error('Réponse SasPay invalide.');
+    if (response.ok) {
+      console.error('SasPay API response is not valid JSON:', {
+        path,
+        status: response.status,
+        responseBody: text,
+      });
+      throw new Error('Réponse SasPay invalide.');
+    }
   }
   if (!response.ok) {
+    console.error('SasPay API request failed:', {
+      path,
+      status: response.status,
+      responseBody: text,
+    });
     const body = isRecord(decoded) ? decoded : {};
     const data = isRecord(body.data) ? body.data : body;
     throw new SasPayApiError(
       response.status,
       String(data.code || ''),
       typeof data.message === 'string' ? data.message : '',
+      text,
     );
   }
-  return responseData(decoded);
+  let data: Record<string, unknown>;
+  try {
+    data = responseData(decoded);
+  } catch (error) {
+    console.error('SasPay API response envelope is invalid:', {
+      path,
+      status: response.status,
+      responseBody: text,
+    });
+    throw error;
+  }
+  return { data, status: response.status, responseBody: text };
 }
 
 export async function createSasPayCheckoutSession(
@@ -125,8 +156,7 @@ export async function createSasPayCheckoutSession(
     description: string;
     customerName: string;
     customerEmail: string;
-    customerPhone: string;
-    country: string;
+    customerPhone?: string;
     returnUrl: string;
     orderId: string;
   },
@@ -135,7 +165,7 @@ export async function createSasPayCheckoutSession(
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
     throw new Error('Montant de paiement SasPay invalide.');
   }
-  const result = await request('/checkout-sessions/', secretKey, {
+  const response = await request('/checkout-sessions/', secretKey, {
     method: 'POST',
     body: JSON.stringify({
       amount: input.amount.toFixed(2),
@@ -143,22 +173,34 @@ export async function createSasPayCheckoutSession(
       description: input.description,
       customer_name: input.customerName,
       customer_email: input.customerEmail,
-      customer_phone: input.customerPhone,
-      country: input.country,
+      ...(input.customerPhone ? { customer_phone: input.customerPhone } : {}),
       return_url: input.returnUrl,
       metadata: { voteslab_order_id: input.orderId },
     }),
   });
+  const result = response.data;
   if (
     typeof result.id !== 'string' ||
     typeof result.slug !== 'string' ||
     typeof result.checkout_url !== 'string' ||
     result.status !== 'PENDING'
   ) {
-    throw new Error('SasPay a renvoyé une session de paiement incomplète.');
+    console.error('SasPay checkout response is incomplete:', {
+      status: response.status,
+      responseBody: response.responseBody,
+    });
+    throw new Error('SasPay n’a pas renvoyé checkout_url. Vérifiez la réponse dans les logs serveur.');
   }
   const checkoutUrl = new URL(result.checkout_url);
-  if (checkoutUrl.protocol !== 'https:' || checkoutUrl.hostname !== 'pay.saspay.me') {
+  const expectedCheckoutHost = secretKey.startsWith('sk_test_')
+    ? 'sandbox-checkout.saspay.me'
+    : 'pay.saspay.me';
+  if (checkoutUrl.protocol !== 'https:' || checkoutUrl.hostname !== expectedCheckoutHost) {
+    console.error('SasPay checkout URL host is not allowed:', {
+      status: response.status,
+      checkoutHost: checkoutUrl.hostname,
+      responseBody: response.responseBody,
+    });
     throw new Error('SasPay a renvoyé une adresse de paiement non sécurisée.');
   }
   return {
@@ -174,7 +216,7 @@ export async function getSasPayCheckoutStatus(
   secretKey = process.env.SASPAY_SECRET_KEY || '',
 ): Promise<SasPayCheckoutStatus> {
   if (!/^[0-9a-f-]{36}$/i.test(sessionId)) throw new Error('Identifiant de session SasPay invalide.');
-  const result = await request(`/checkout-sessions/${encodeURIComponent(sessionId)}/status/`, secretKey);
+  const { data: result } = await request(`/checkout-sessions/${encodeURIComponent(sessionId)}/status/`, secretKey);
   if (typeof result.id !== 'string' || typeof result.status !== 'string') {
     throw new Error('SasPay a renvoyé un statut de session incomplet.');
   }
@@ -194,7 +236,7 @@ export async function verifySasPayPayment(
   secretKey = process.env.SASPAY_SECRET_KEY || '',
 ): Promise<SasPayPaymentStatus> {
   if (!/^[0-9a-f-]{36}$/i.test(paymentId)) throw new Error('Identifiant de transaction SasPay invalide.');
-  const result = await request(`/payments/${encodeURIComponent(paymentId)}/verify/`, secretKey);
+  const { data: result } = await request(`/payments/${encodeURIComponent(paymentId)}/verify/`, secretKey);
   if (typeof result.id !== 'string' || typeof result.status !== 'string') {
     throw new Error('SasPay a renvoyé un statut de paiement incomplet.');
   }

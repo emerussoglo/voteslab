@@ -23,7 +23,6 @@ interface VoteDrawerProps {
   votePacks: { id: string; quantity: number; price: number; label: string }[];
   voteMinAmount: number;
   allowDailyFreeVote: boolean;
-  operators: { id: string; name: string; label: string }[];
   onClose: () => void;
   onSuccess: () => void;
   onShare: () => void;
@@ -35,7 +34,6 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   votePacks,
   voteMinAmount,
   allowDailyFreeVote,
-  operators,
   onClose,
   onSuccess,
   onShare,
@@ -47,9 +45,9 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   const [mode, setMode] = useState<'paid' | 'free'>(voteMode === 'free' ? 'free' : 'paid');
   const [quantity, setQuantity] = useState<number>(votePacks[1]?.quantity || 5);
   const [phone, setPhone] = useState('');
-  const [buyerName, setBuyerName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState(operators[0]?.id || 'wave');
   const [provider, setProvider] = useState('');
 
   // Step state: 'form' | 'waiting' | 'failed' | 'success'
@@ -67,11 +65,7 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
   const [captchaInput, setCaptchaInput] = useState('');
   const [freeSuccessMsg, setFreeSuccessMsg] = useState('');
 
-  const allOperators = [
-    ...operators,
-    { id: 'card', name: 'Carte bancaire', label: 'Visa / Mastercard' },
-  ];
-
+  const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
   const totalAmount = quantity * event.vote_price;
 
   useEffect(() => {
@@ -118,10 +112,12 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
           phone,
           buyerName,
           email,
-          paymentMethod,
           idempotencyKey,
         }),
       });
+      if (res.provider === 'saspay' && !res.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
       if (res.checkoutUrl) {
         window.location.assign(res.checkoutUrl);
         return;
@@ -160,20 +156,21 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
     }
   };
 
-  const handleRetryPayment = async (newMethod?: string) => {
+  const handleRetryPayment = async () => {
     if (!orderId) {
       setStep('form');
       return;
     }
     setLoading(true);
     setError('');
-    const methodToUse = newMethod || paymentMethod;
-    setPaymentMethod(methodToUse);
     try {
       const res = await apiFetch<{ aggregatorRef: string; instructions: string; provider: string; checkoutUrl?: string }>(`/api/orders/${orderId}/retry`, {
         method: 'POST',
-        body: JSON.stringify({ paymentMethod: methodToUse, phone, email, buyerName }),
+        body: JSON.stringify({ phone, email, buyerName }),
       });
+      if (res.provider === 'saspay' && !res.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
       if (res.checkoutUrl) {
         window.location.assign(res.checkoutUrl);
         return;
@@ -362,28 +359,41 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <span className="vl-label">2. Vos coordonnées (sans création de compte)</span>
                   <div className="vl-field">
-                    <label className="vl-label" htmlFor="vl-buyer-name" style={{ fontWeight: 500 }}>
-                      Nom complet
+                    <label className="vl-label" htmlFor="vl-first-name" style={{ fontWeight: 500 }}>
+                      Prénom
                     </label>
                     <input
-                      id="vl-buyer-name"
+                      id="vl-first-name"
                       type="text"
                       required
-                      autoComplete="name"
+                      autoComplete="given-name"
                       className="vl-input"
-                      value={buyerName}
-                      onChange={(e) => setBuyerName(e.target.value)}
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                    />
+                  </div>
+                  <div className="vl-field">
+                    <label className="vl-label" htmlFor="vl-last-name" style={{ fontWeight: 500 }}>
+                      Nom
+                    </label>
+                    <input
+                      id="vl-last-name"
+                      type="text"
+                      required
+                      autoComplete="family-name"
+                      className="vl-input"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
                     />
                   </div>
                   <div className="vl-field">
                     <label className="vl-label" htmlFor="vl-phone" style={{ fontWeight: 500 }}>
-                      Téléphone Mobile Money (obligatoire pour le reçu)
+                      Téléphone (facultatif)
                     </label>
                     <input
                       id="vl-phone"
                       type="tel"
-                      required
-                      placeholder="+225 07 00 00 00 00"
+                      autoComplete="tel"
                       className="vl-input"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
@@ -403,33 +413,6 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                     />
-                  </div>
-                </div>
-
-                <div>
-                  <span className="vl-label" style={{ display: 'block', marginBottom: 10 }}>
-                    3. Moyen de paiement
-                  </span>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    {allOperators.map((op) => (
-                      <button
-                        key={op.id}
-                        type="button"
-                        onClick={() => setPaymentMethod(op.id)}
-                        style={{
-                          minHeight: 48,
-                          padding: '10px 12px',
-                          borderRadius: 16,
-                          border: paymentMethod === op.id ? '2px solid var(--accent)' : '1px solid var(--line)',
-                          backgroundColor: paymentMethod === op.id ? 'var(--accent-tint)' : 'var(--paper)',
-                          fontWeight: 600,
-                          fontSize: '0.88rem',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {op.label}
-                      </button>
-                    ))}
                   </div>
                 </div>
 
@@ -457,7 +440,7 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                   </div>
                   <button type="submit" className="btn btn-primary" disabled={loading || totalAmount < voteMinAmount}>
                     {loading && <span className="btn-spinner" />}
-                    Payer &amp; voter
+                    {loading ? 'Préparation du paiement…' : 'Procéder au paiement'}
                   </button>
                 </div>
               </form>
@@ -503,7 +486,7 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
               <div className="pill-badge pill-warn" style={{ marginBottom: 12 }}>
                 En attente de confirmation
               </div>
-              <h3>Confirmez sur votre téléphone</h3>
+              <h3>Confirmation du paiement</h3>
               <p className="text-soft" style={{ marginTop: 8, fontSize: '0.94rem' }}>
                 {instructions}
               </p>
@@ -526,10 +509,10 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
                 }}
               >
                 <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--accent-ink)' }}>
-                  Mode Sandbox : simulation du webhook opérateur
+                  Mode Sandbox : simulation de la confirmation de paiement
                 </div>
                 <p style={{ fontSize: '0.82rem', color: 'var(--text-soft)' }}>
-                  Les votes ne sont comptés qu’après réception du webhook signé côté serveur.
+                  Cette simulation ne crédite les votes qu’après réception du webhook signé côté serveur.
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
@@ -568,36 +551,15 @@ export const VoteDrawer: React.FC<VoteDrawerProps> = ({
             >
               <h3 style={{ color: 'var(--danger)' }}>Paiement non abouti</h3>
               <p style={{ marginTop: 8, fontSize: '0.92rem' }}>
-                La transaction n’a pas été validée par l’opérateur (solde insuffisant ou délai expiré). Votre sélection de{' '}
+                La transaction n’a pas été validée ou a expiré. Votre sélection de{' '}
                 <strong>{quantity} votes</strong> pour <strong>{candidate.name}</strong> est conservée.
               </p>
             </div>
 
             <button type="button" className="btn btn-primary" disabled={loading} onClick={() => handleRetryPayment()}>
               {loading && <span className="btn-spinner" />}
-              Réessayer avec {allOperators.find((o) => o.id === paymentMethod)?.label || paymentMethod}
+              Procéder au paiement
             </button>
-
-            <div>
-              <div className="vl-label" style={{ marginBottom: 8 }}>
-                Ou changer de moyen de paiement :
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {allOperators
-                  .filter((o) => o.id !== paymentMethod)
-                  .map((op) => (
-                    <button
-                      key={op.id}
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={loading}
-                      onClick={() => handleRetryPayment(op.id)}
-                    >
-                      {op.label}
-                    </button>
-                  ))}
-              </div>
-            </div>
           </div>
         )}
 

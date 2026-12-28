@@ -137,7 +137,7 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
     const rows = data.donations
       .filter((donation) => donation.event_id === campaign.id)
       .map((donation) => [
-        donation.anonymous ? 'Don anonyme' : donation.donor_name,
+        donation.anonymous ? 'Anonyme' : donation.donor_name,
         formatMoney(Number(donation.amount), donation.currency),
         formatDateShort(donation.created_at),
       ]);
@@ -285,7 +285,7 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
                     </div>
                     {campaignDonations.slice(0, 3).map((donation) => (
                       <div key={donation.id} className="text-soft" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 8, fontSize: '0.8rem' }}>
-                        <span>{donation.anonymous ? 'Don anonyme' : donation.donor_name}</span>
+                        <span>{donation.anonymous ? 'Anonyme' : donation.donor_name}</span>
                         <span>{formatMoney(Number(donation.amount), donation.currency)} · {formatDateShort(donation.created_at)}</span>
                       </div>
                     ))}
@@ -320,7 +320,7 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
               <tbody>{data.donations.map((donation) => (
                 <tr key={donation.id}>
                   <td>{donation.campaign_title}</td>
-                  <td>{donation.anonymous ? 'Don anonyme' : donation.donor_name}</td>
+                  <td>{donation.anonymous ? 'Anonyme' : donation.donor_name}</td>
                   <td>{formatMoney(Number(donation.amount), donation.currency)}</td>
                   <td>{formatDateShort(donation.created_at)}</td>
                 </tr>

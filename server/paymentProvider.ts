@@ -39,19 +39,12 @@ export class SandboxPaymentProvider implements PaymentProvider {
   name = 'sandbox';
 
   async initiatePayment(req: PaymentInitiationRequest): Promise<PaymentInitiationResult> {
-    const aggregatorRef = `SBX-${req.paymentMethod.toUpperCase()}-${generateId().slice(0, 8).toUpperCase()}`;
-    const methodLabels: Record<string, string> = {
-      wave: 'Ouvrez votre application Wave ou confirmez la notification push reçue.',
-      orange_money: 'Composez #144*82# ou validez la demande Orange Money sur votre téléphone.',
-      mtn_momo: 'Confirmez le débit MTN MoMo avec votre code PIN sur votre mobile.',
-      moov_money: 'Validez la transaction Moov Money sur votre téléphone.',
-      card: 'Vérification 3D Secure en cours auprès de votre banque.',
-    };
+    const aggregatorRef = `SBX-${generateId().slice(0, 8).toUpperCase()}`;
     return {
       provider: this.name,
       aggregatorRef,
       status: 'pending',
-      instructions: methodLabels[req.paymentMethod] || 'Confirmez le paiement sur votre appareil.',
+      instructions: 'Le mode de simulation est actif. Utilisez les boutons de test pour simuler le résultat.',
     };
   }
 
@@ -72,7 +65,6 @@ export class SasPayPaymentProvider implements PaymentProvider {
       customerName: req.customerName,
       customerEmail: req.email,
       customerPhone: req.phone,
-      country: req.country,
       returnUrl: req.returnUrl,
       orderId: req.orderId,
     });

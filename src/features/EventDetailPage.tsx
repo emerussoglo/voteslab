@@ -225,7 +225,6 @@ export const EventDetailPage: React.FC<{
   }
 
   const { event, settings, categories, candidates, leaderboard, votePacks, ticketTypes, sponsors, liveFeed } = data;
-  const operators = config.countries.find((c) => c.code === event.country)?.operators || config.countries[0]?.operators || [];
   const isTicketOnly = event.type === 'ticket';
 
   const filteredCandidates = candidates.filter((c) => {
@@ -998,7 +997,6 @@ export const EventDetailPage: React.FC<{
           votePacks={votePacks}
           voteMinAmount={config.voteMinAmount}
           allowDailyFreeVote={settings.allow_daily_free_vote}
-          operators={operators}
           onClose={() => setVotingCandidate(null)}
           onSuccess={() => load()}
           onShare={() => {

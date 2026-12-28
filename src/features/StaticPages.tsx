@@ -26,7 +26,7 @@ export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) =>
     },
     {
       q: 'Que se passe-t-il si mon paiement Mobile Money échoue ou expire ?',
-      a: `Votre sélection est conservée. ${config.siteName} propose une relance immédiate ou le changement d'opérateur (Wave, Orange Money, MTN MoMo, Moov) en un clic sans repasser par tout le formulaire.`,
+      a: `Votre sélection est conservée. Vous pouvez relancer le paiement et choisir un autre moyen directement sur le checkout sécurisé du prestataire.`,
     },
     {
       q: 'Un billet numérique peut-il être utilisé deux fois à l’entrée ?',

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { Icon } from '../components/Icons';
@@ -30,16 +30,16 @@ export const DonationPage: React.FC<{
   slug: string;
   config: AppConfig;
   navigate: (path: string) => void;
-}> = ({ slug, config, navigate }) => {
+}> = ({ slug, navigate }) => {
   const [data, setData] = useState<DonationCampaignData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [amount, setAmount] = useState('');
-  const [donorName, setDonorName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [anonymous, setAnonymous] = useState(false);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('wave');
   const [orderId, setOrderId] = useState('');
   const [provider, setProvider] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -55,8 +55,6 @@ export const DonationPage: React.FC<{
         if (!active) return;
         setData(result);
         if (result.suggestedAmounts[0]) setAmount(String(result.suggestedAmounts[0]));
-        const firstMethod = config.countries.find((country) => country.code === result.campaign.country)?.operators[0]?.id;
-        if (firstMethod) setPaymentMethod(firstMethod);
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : 'Cette campagne n’est pas disponible.');
@@ -67,13 +65,10 @@ export const DonationPage: React.FC<{
     return () => {
       active = false;
     };
-  }, [slug, config.countries]);
+  }, [slug]);
 
   const event = data?.campaign;
-  const operators = useMemo(
-    () => config.countries.find((country) => country.code === event?.country)?.operators || config.countries[0]?.operators || [],
-    [config.countries, event?.country],
-  );
+  const donorName = `${firstName.trim()} ${lastName.trim()}`.trim();
   const progress = event?.goal_amount ? Math.min(100, Math.round(Number(event.raised_amount) / Number(event.goal_amount) * 100)) : 0;
 
   const refreshCampaign = async () => {
@@ -122,13 +117,15 @@ export const DonationPage: React.FC<{
           amount: Number(amount),
           donorName,
           anonymous,
-          buyerName: anonymous ? 'Don anonyme' : donorName,
+          buyerName: donorName,
           phone,
           email,
-          paymentMethod,
           idempotencyKey: `don_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         }),
       });
+      if (result.provider === 'saspay' && !result.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
       if (result.checkoutUrl) {
         window.location.assign(result.checkoutUrl);
         return;
@@ -155,8 +152,11 @@ export const DonationPage: React.FC<{
         checkoutUrl?: string;
       }>(`/api/orders/${encodeURIComponent(orderId)}/retry`, {
         method: 'POST',
-        body: JSON.stringify({ paymentMethod, phone, email, buyerName: anonymous ? 'Don anonyme' : donorName }),
+        body: JSON.stringify({ phone, email, buyerName: donorName }),
       });
+      if (result.provider === 'saspay' && !result.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
       if (result.checkoutUrl) {
         window.location.assign(result.checkoutUrl);
         return;
@@ -187,7 +187,7 @@ export const DonationPage: React.FC<{
         });
       } else {
         setPaymentFailed(true);
-        setError('Le paiement a échoué. Vérifiez votre numéro puis réessayez.');
+        setError('Le paiement a échoué. Réessayez depuis la page de paiement.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'La confirmation du paiement a échoué.');
@@ -280,18 +280,13 @@ export const DonationPage: React.FC<{
                     <input type="checkbox" checked={anonymous} onChange={(change) => setAnonymous(change.target.checked)} />
                     Faire un don anonyme
                   </label>
-                  {!anonymous && <label className="vl-field"><span className="vl-label">Nom</span><input className="vl-input" required value={donorName} onChange={(change) => setDonorName(change.target.value)} /></label>}
-                  <label className="vl-field"><span className="vl-label">Téléphone</span><input className="vl-input" type="tel" required value={phone} onChange={(change) => setPhone(change.target.value)} /></label>
+                  <label className="vl-field"><span className="vl-label">Prénom</span><input className="vl-input" autoComplete="given-name" required value={firstName} onChange={(change) => setFirstName(change.target.value)} /></label>
+                  <label className="vl-field"><span className="vl-label">Nom</span><input className="vl-input" autoComplete="family-name" required value={lastName} onChange={(change) => setLastName(change.target.value)} /></label>
+                  {anonymous && <p className="text-soft">Votre nom sera conservé pour le paiement et visible par l’administration, mais affiché comme « Anonyme » publiquement et à l’organisateur.</p>}
+                  <label className="vl-field"><span className="vl-label">Téléphone (facultatif)</span><input className="vl-input" type="tel" autoComplete="tel" value={phone} onChange={(change) => setPhone(change.target.value)} /></label>
                   <label className="vl-field"><span className="vl-label">Email (obligatoire)</span><input className="vl-input" type="email" autoComplete="email" required value={email} onChange={(change) => setEmail(change.target.value)} /></label>
-                  <label className="vl-field">
-                    <span className="vl-label">Moyen de paiement</span>
-                    <select className="vl-select" value={paymentMethod} onChange={(change) => setPaymentMethod(change.target.value)}>
-                      {operators.map((operator) => <option key={operator.id} value={operator.id}>{operator.label}</option>)}
-                      <option value="card">Visa / Mastercard</option>
-                    </select>
-                  </label>
                   {error && <p role="alert" style={{ color: 'var(--danger)' }}>{error}</p>}
-                  <button type="submit" className="btn btn-primary" disabled={busy || !amount || Number(amount) < 100}>{busy ? 'Préparation…' : `Faire un don de ${formatMoney(Number(amount) || 0, event.currency)}`}</button>
+                  <button type="submit" className="btn btn-primary" disabled={busy || !amount || Number(amount) < 100}>{busy ? 'Préparation du paiement…' : 'Procéder au paiement'}</button>
                 </form>
               )}
               {error && orderId && <p role="alert" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</p>}

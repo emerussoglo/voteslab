@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { countryName, formatMoney, statusLabel, typeLabel } from '../lib/format';
 import { Icon } from './Icons';
+import { ChatAssistant } from './ChatAssistant';
 import { useSessionContext } from './SessionContext';
 import { CONTACT_PHONE } from '../../lib/constants';
 
@@ -448,6 +449,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
       >
         <Icon name="arrowUp" size={18} />
       </button>
+
+      <ChatAssistant />
 
       <footer className="vl-footer">
         <div className="container">

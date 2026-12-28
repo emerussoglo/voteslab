@@ -3723,6 +3723,362 @@ textarea {
   font-weight: 800;
 }
 
+.vl-benefits-section {
+  padding: clamp(72px, 9vw, 112px) 0;
+  background:
+    radial-gradient(ellipse at 85% 20%, rgba(128, 105, 166, 0.11), transparent 34%),
+    #f7f6fa;
+}
+
+.vl-benefits-heading {
+  max-width: 650px;
+  margin: 0 auto 34px;
+  text-align: center;
+}
+
+.vl-benefits-heading h2 {
+  margin: 10px 0;
+  font-size: clamp(2rem, 4vw, 3.2rem);
+  letter-spacing: -0.045em;
+}
+
+.vl-benefits-heading > p:last-child {
+  color: var(--text-soft);
+  font-size: 1.05rem;
+}
+
+.vl-benefits-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(174px, auto);
+  gap: 16px;
+}
+
+.vl-benefit-card {
+  height: 100%;
+  min-height: 174px;
+  padding: clamp(20px, 2.4vw, 30px);
+  border: 1px solid rgba(35, 29, 48, 0.09);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 12px 35px rgba(34, 24, 55, 0.045);
+  transition: transform 220ms ease, box-shadow 220ms ease, border-color 220ms ease;
+}
+
+.vl-benefit-card:hover {
+  transform: translateY(-5px);
+  border-color: rgba(128, 105, 166, 0.34);
+  box-shadow: 0 22px 46px rgba(34, 24, 55, 0.12);
+}
+
+.vl-benefit-card-1 {
+  background: linear-gradient(145deg, #211b32, #493863);
+  color: #fff;
+}
+
+.vl-benefit-card-1 p {
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.vl-benefit-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 20px;
+  place-items: center;
+  border-radius: 15px;
+  background: rgba(128, 105, 166, 0.13);
+  color: #7556a2;
+}
+
+.vl-benefit-card-1 .vl-benefit-icon {
+  background: rgba(255, 255, 255, 0.12);
+  color: #e6d9ff;
+}
+
+.vl-benefit-card h3 {
+  margin: 0 0 9px;
+  font-size: 1.16rem;
+  letter-spacing: -0.02em;
+}
+
+.vl-benefit-card p {
+  margin: 0;
+  color: var(--text-soft);
+  line-height: 1.6;
+}
+
+.vl-benefits-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 22px;
+  padding: clamp(22px, 4vw, 38px);
+  border-radius: 26px;
+  background: #171321;
+  color: #fff;
+}
+
+.vl-benefits-cta span {
+  color: #d3c7e9;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.vl-benefits-cta h3 {
+  margin: 7px 0 0;
+  font-size: clamp(1.35rem, 2.7vw, 2rem);
+}
+
+.vl-benefits-cta .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.vl-chat-launcher {
+  position: fixed;
+  right: 20px;
+  bottom: 82px;
+  z-index: 79;
+  display: grid;
+  width: 54px;
+  height: 54px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: #6d4b99;
+  color: #fff;
+  box-shadow: 0 12px 32px rgba(34, 24, 55, 0.27);
+  cursor: pointer;
+  transition: transform 180ms ease, background 180ms ease;
+}
+
+.vl-chat-launcher:hover {
+  transform: translateY(-3px);
+  background: #553878;
+}
+
+.vl-chat-panel {
+  position: fixed;
+  right: 24px;
+  bottom: 84px;
+  z-index: 80;
+  display: flex;
+  width: min(380px, calc(100vw - 32px));
+  height: min(560px, calc(100dvh - 120px));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(35, 29, 48, 0.1);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 24px 80px rgba(24, 18, 38, 0.24);
+  animation: vl-chat-enter 180ms ease-out both;
+}
+
+.vl-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 21px 22px;
+  background: #211b32;
+  color: #fff;
+}
+
+.vl-chat-kicker {
+  color: #d3c7e9;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.vl-chat-header h2 {
+  margin: 5px 0 0;
+  font-size: 1.12rem;
+}
+
+.vl-chat-close {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+}
+
+.vl-chat-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 19px 17px;
+  background: #faf9fc;
+}
+
+.vl-chat-bubble {
+  max-width: 86%;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 17px 17px 17px 5px;
+  background: #efedf4;
+  color: #292434;
+  font-size: 0.91rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.vl-chat-bubble.is-user {
+  align-self: flex-end;
+  border-radius: 17px 17px 5px 17px;
+  background: #705797;
+  color: #fff;
+}
+
+.vl-chat-typing {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
+.vl-chat-suggestions {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 11px 15px;
+  background: #fff;
+}
+
+.vl-chat-suggestions button {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border: 1px solid #e3deea;
+  border-radius: 999px;
+  background: #fff;
+  color: #54416f;
+  font-size: 0.75rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.vl-chat-suggestions button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.vl-chat-error {
+  margin: 0;
+  padding: 6px 15px;
+  color: #a52c35;
+  font-size: 0.82rem;
+}
+
+.vl-chat-form {
+  display: flex;
+  gap: 9px;
+  padding: 12px 14px 15px;
+  border-top: 1px solid #eeeaf2;
+  background: #fff;
+}
+
+.vl-chat-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 14px;
+  border: 1px solid #e2dce9;
+  border-radius: 999px;
+  outline: none;
+  color: var(--ink);
+}
+
+.vl-chat-form input:focus {
+  border-color: #8069a6;
+  box-shadow: 0 0 0 3px rgba(128, 105, 166, 0.13);
+}
+
+.vl-chat-form button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: #705797;
+  color: #fff;
+  cursor: pointer;
+}
+
+.vl-chat-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@keyframes vl-chat-enter {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 900px) {
+  .vl-benefits-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .vl-benefits-grid {
+    grid-auto-rows: auto;
+  }
+
+  .vl-benefits-grid > .reveal {
+    grid-column: span 1 !important;
+    grid-row: auto !important;
+  }
+
+  .vl-benefit-card {
+    min-height: 0;
+  }
+
+  .vl-benefits-cta {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .vl-chat-launcher {
+    right: 16px;
+    bottom: 82px;
+  }
+
+  .vl-chat-panel {
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+    height: 85dvh;
+    max-height: 720px;
+    border-radius: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-chat-panel {
+    animation: none;
+  }
+
+  .vl-benefit-card,
+  .vl-chat-launcher {
+    transition: none;
+  }
+}
+
 .vl-ticket-scan-result-card h2 {
   margin: 0;
 }

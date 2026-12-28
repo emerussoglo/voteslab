@@ -309,6 +309,7 @@ export const OrganizerDashboard: React.FC<{
   const dashboardUser = useDashboardUser();
   const dashboardUserName = dashboardUser.name;
   const dashboardUserCountry = dashboardUser.country || 'BJ';
+  const [greeting, setGreeting] = useState('Bonjour ☀️');
   const [tab, setTab] = useState<DashTab>(() => {
     if (initialTab) return initialTab;
     if (initialCreateMode === 'ticket') return 'ticketing';
@@ -377,6 +378,11 @@ export const OrganizerDashboard: React.FC<{
 
   // Reports Range
   const [reportPeriod, setReportPeriod] = useState<'7d' | '30d' | '90d' | '12m' | 'all'>('30d');
+
+  useEffect(() => {
+    const hour = new Date().getHours();
+    setGreeting(hour >= 18 || hour < 6 ? 'Bonsoir 🌙' : 'Bonjour ☀️');
+  }, []);
 
   // Payout form
   const [payoutAmount, setPayoutAmount] = useState('');
@@ -924,7 +930,7 @@ export const OrganizerDashboard: React.FC<{
   ];
 
   const pageMeta: Record<DashTab, { eyebrow: string; title: string }> = {
-    home: { eyebrow: `Bonjour ${userFirstName}`, title: 'Tableau de bord' },
+    home: { eyebrow: `${greeting} ${userFirstName}`, title: 'Tableau de bord' },
     ticketing: { eyebrow: 'Billetterie', title: 'Mes événements' },
     votes: { eyebrow: overview.organization.name || 'Votes', title: 'Votes' },
     sales: { eyebrow: 'Argent', title: 'Ventes' },

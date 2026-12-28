@@ -15,10 +15,10 @@ export const TicketingPage: React.FC<{
   const [data, setData] = useState<EventDetailPayload | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [promoCode, setPromoCode] = useState('');
-  const [buyerName, setBuyerName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('wave');
 
   const [step, setStep] = useState<'cart' | 'waiting' | 'failed' | 'issued'>('cart');
   const [orderId, setOrderId] = useState('');
@@ -43,8 +43,6 @@ export const TicketingPage: React.FC<{
         if (res.ticketTypes[0]) {
           setQuantities({ [res.ticketTypes[0].id]: 1 });
         }
-        const ops = config.countries.find((c) => c.code === res.event.country)?.operators;
-        if (ops?.[0]) setPaymentMethod(ops[0].id);
       })
       .catch((err) => {
         if (!active) return;
@@ -89,10 +87,7 @@ export const TicketingPage: React.FC<{
   }
 
   const { event, ticketTypes } = data;
-  const operators = [
-    ...(config.countries.find((c) => c.code === event.country)?.operators || config.countries[0]?.operators || []),
-    { id: 'card', name: 'Carte bancaire', label: 'Visa / Mastercard' },
-  ];
+  const buyerName = `${firstName.trim()} ${lastName.trim()}`.trim();
 
   const subtotal = ticketTypes.reduce((sum, tt) => sum + (quantities[tt.id] || 0) * tt.price, 0);
   const selectedItems = ticketTypes
@@ -147,10 +142,12 @@ export const TicketingPage: React.FC<{
           buyerName,
           phone,
           email,
-          paymentMethod,
           idempotencyKey: `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         }),
       });
+      if (res.provider === 'saspay' && !res.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
       if (res.checkoutUrl) {
         window.location.assign(res.checkoutUrl);
         return;
@@ -194,15 +191,17 @@ export const TicketingPage: React.FC<{
     }
   };
 
-  const handleRetry = async (newMethod?: string) => {
+  const handleRetry = async () => {
     setLoading(true);
-    const m = newMethod || paymentMethod;
-    setPaymentMethod(m);
+    setError('');
     try {
       const res = await apiFetch<{ aggregatorRef: string; instructions: string; provider: string; checkoutUrl?: string }>(`/api/orders/${orderId}/retry`, {
         method: 'POST',
-        body: JSON.stringify({ paymentMethod: m, phone, email, buyerName }),
+        body: JSON.stringify({ phone, email, buyerName }),
       });
+      if (res.provider === 'saspay' && !res.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
       if (res.checkoutUrl) {
         window.location.assign(res.checkoutUrl);
         return;
@@ -304,30 +303,46 @@ export const TicketingPage: React.FC<{
                 </div>
               )}
               <div className="vl-field">
-                <label className="vl-label">Nom complet sur le billet</label>
+                <label className="vl-label" htmlFor="ticket-first-name">Prénom</label>
                 <input
+                  id="ticket-first-name"
                   type="text"
                   required
                   className="vl-input"
-                  placeholder="Ex: Amina Kouassi"
-                  value={buyerName}
-                  onChange={(e) => setBuyerName(e.target.value)}
+                  autoComplete="given-name"
+                  placeholder="Amina"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
                 />
               </div>
               <div className="vl-field">
-                <label className="vl-label">Téléphone Mobile Money / WhatsApp</label>
+                <label className="vl-label" htmlFor="ticket-last-name">Nom</label>
                 <input
-                  type="tel"
+                  id="ticket-last-name"
+                  type="text"
                   required
                   className="vl-input"
-                  placeholder="+225 07 00 00 00 00"
+                  autoComplete="family-name"
+                  placeholder="Kouassi"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                />
+              </div>
+              <div className="vl-field">
+                <label className="vl-label" htmlFor="ticket-phone">Téléphone (facultatif)</label>
+                <input
+                  id="ticket-phone"
+                  type="tel"
+                  autoComplete="tel"
+                  className="vl-input"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                 />
               </div>
               <div className="vl-field">
-                <label className="vl-label">E-mail (obligatoire)</label>
+                <label className="vl-label" htmlFor="ticket-email">E-mail (obligatoire)</label>
                 <input
+                  id="ticket-email"
                   type="email"
                   required
                   autoComplete="email"
@@ -347,30 +362,6 @@ export const TicketingPage: React.FC<{
                   onChange={(e) => setPromoCode(e.target.value)}
                 />
               </div>
-              <div>
-                <span className="vl-label" style={{ display: 'block', marginBottom: 8 }}>Moyen de paiement</span>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  {operators.map((op) => (
-                    <button
-                      key={op.id}
-                      type="button"
-                      onClick={() => setPaymentMethod(op.id)}
-                      style={{
-                        minHeight: 46,
-                        borderRadius: 14,
-                        border: paymentMethod === op.id ? '2px solid var(--accent)' : '1px solid var(--line)',
-                        backgroundColor: paymentMethod === op.id ? 'var(--accent-tint)' : 'var(--paper)',
-                        fontWeight: 600,
-                        fontSize: '0.86rem',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {op.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div style={{ paddingTop: 14, borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div className="text-soft" style={{ fontSize: '0.84rem' }}>Total</div>
@@ -386,7 +377,7 @@ export const TicketingPage: React.FC<{
                   )}
                   <button type="submit" className="btn btn-primary" disabled={loading || subtotal === 0}>
                     {loading && <span className="btn-spinner" />}
-                    Payer &amp; obtenir mes billets
+                    {loading ? 'Préparation du paiement…' : 'Procéder au paiement'}
                   </button>
                 </div>
               </div>
@@ -397,7 +388,7 @@ export const TicketingPage: React.FC<{
         {step === 'waiting' && (
           <div className="vl-card" style={{ maxWidth: 540, margin: '0 auto', padding: 32, textAlign: 'center' }}>
             <span className="pill-badge pill-warn" style={{ marginBottom: 14 }}>Paiement en attente</span>
-            <h3>Validation Mobile Money</h3>
+            <h3>Confirmation du paiement</h3>
             <p className="text-soft" style={{ marginTop: 10 }}>{instructions}</p>
             <p className="text-soft" style={{ marginTop: 8, fontSize: '0.86rem' }}>
               Référence : <strong className="tabular-nums">{aggregatorRef}</strong>
@@ -419,19 +410,13 @@ export const TicketingPage: React.FC<{
             <span className="pill-badge pill-danger" style={{ marginBottom: 12 }}>Échec du paiement</span>
             <h3>La transaction n’a pas abouti</h3>
             <p className="text-soft" style={{ marginTop: 8, marginBottom: 20 }}>
-              Votre panier est intact. Vous pouvez relancer le paiement ou choisir un autre opérateur.
+              Votre panier est intact. Vous pourrez choisir votre pays et votre moyen de paiement sur le checkout SasPay.
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
               <button type="button" className="btn btn-primary" disabled={loading} onClick={() => handleRetry()}>
-                Réessayer
+                {loading && <span className="btn-spinner" />}
+                Procéder au paiement
               </button>
-              {operators
-                .filter((o) => o.id !== paymentMethod)
-                .map((op) => (
-                  <button key={op.id} type="button" className="btn btn-secondary btn-sm" onClick={() => handleRetry(op.id)}>
-                    {op.label}
-                  </button>
-                ))}
             </div>
           </div>
         )}

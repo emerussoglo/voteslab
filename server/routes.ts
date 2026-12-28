@@ -691,7 +691,8 @@ async function processConfirmedPayment(
     });
   } else if (order.type === 'donation') {
     const anonymous = Boolean(meta.anonymous);
-    const donorName = anonymous ? 'Don anonyme' : String(meta.donorName || order.buyer_name || 'Donateur');
+    const donorName = String(meta.donorName || order.buyer_name || 'Donateur');
+    const notificationDonorName = anonymous ? 'Anonyme' : donorName;
     await db.execute({
       sql: `INSERT OR IGNORE INTO donations
               (id, order_id, event_id, donor_name, donor_phone, donor_email, anonymous, amount, currency, created_at)
@@ -719,7 +720,7 @@ async function processConfirmedPayment(
         userId: String(owner.rows[0].id),
         type: 'donation_received',
         title: `Don reçu — ${String(event.title)}`,
-        message: `${donorName} a contribué ${gross.toLocaleString('fr-FR')} ${String(order.currency)}.`,
+        message: `${notificationDonorName} a contribué ${gross.toLocaleString('fr-FR')} ${String(order.currency)}.`,
         link: `/dashboard/dons`,
         eventId: String(event.id),
         groupKey: `donation:${String(event.id)}`,
@@ -969,6 +970,17 @@ async function reconcilePendingSasPayOrders(orderId?: string): Promise<{
 
 export function createApiRouter(): express.Router {
   const router = express.Router();
+
+  router.post('/chat', async (req, res) => {
+    const message = sanitizeText(req.body?.message, 1200);
+    if (!message) {
+      res.status(400).json({ error: 'Saisissez un message pour continuer.' });
+      return;
+    }
+    res.json({
+      reply: 'Merci pour votre message. L’assistant VotesLab n’est pas encore connecté. Consultez la FAQ ou contactez notre équipe depuis la page Contact.',
+    });
+  });
 
   router.post(
     '/upload',
@@ -1717,9 +1729,9 @@ export function createApiRouter(): express.Router {
     const { eventId, type, candidateId, quantity, items, phone, email, buyerName, paymentMethod, promoCode, idempotencyKey } =
       req.body || {};
 
-    const cleanPhone = sanitizePhone(String(phone || ''));
-    if (cleanPhone.length < 8) {
-      res.status(400).json({ error: 'Veuillez saisir un numéro de téléphone valide pour recevoir votre reçu.' });
+    const cleanPhone = phone ? sanitizePhone(String(phone)) : '';
+    if (cleanPhone && cleanPhone.length < 8) {
+      res.status(400).json({ error: 'Le numéro de téléphone saisi est invalide.' });
       return;
     }
     const cleanEmail = sanitizeText(email, 254).toLowerCase();
@@ -1902,7 +1914,11 @@ export function createApiRouter(): express.Router {
         return;
       }
       computedAmount = amount;
-      meta = { ...meta, donorName: anonymous ? 'Don anonyme' : donorName, anonymous };
+      if (donorName.length < 2) {
+        res.status(400).json({ error: 'Le prénom et le nom du donateur sont obligatoires, même pour un don anonyme.' });
+        return;
+      }
+      meta = { ...meta, donorName, anonymous };
     } else {
       res.status(400).json({ error: 'Type de commande invalide.' });
       return;
@@ -1914,7 +1930,7 @@ export function createApiRouter(): express.Router {
     }
 
     const orderId = generateId('ord');
-    const method = sanitizeText(paymentMethod, 32) || 'wave';
+    const method = sanitizeText(paymentMethod, 32) || 'hosted_checkout';
     let provider: PaymentProvider;
     try {
       provider = getPaymentProvider();
@@ -1930,30 +1946,41 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    await db.execute({
-      sql: `INSERT INTO orders
-              (id, event_id, type, amount, currency, status, phone, email, buyer_name,
-               payment_method, aggregator_ref, idempotency_key, promo_code, discount_amount,
-               metadata_json, payment_provider, created_at)
-            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
-      args: [
-        orderId,
-        eventId,
-        type,
-        computedAmount,
-        ev.currency,
-        cleanPhone,
-        cleanEmail,
-        cleanBuyerName,
-        method,
-        idemKey,
-        sanitizeText(promoCode, 40),
-        discountAmount,
-        JSON.stringify(meta),
-        provider.name,
-        new Date().toISOString(),
-      ],
-    });
+    try {
+      await db.execute({
+        sql: `INSERT INTO orders
+                (id, event_id, type, amount, currency, status, phone, email, buyer_name,
+                 payment_method, aggregator_ref, idempotency_key, promo_code, discount_amount,
+                 metadata_json, payment_provider, created_at)
+              VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+        args: [
+          orderId,
+          eventId,
+          type,
+          computedAmount,
+          ev.currency,
+          cleanPhone,
+          cleanEmail,
+          cleanBuyerName,
+          method,
+          idemKey,
+          sanitizeText(promoCode, 40),
+          discountAmount,
+          JSON.stringify(meta),
+          provider.name,
+          new Date().toISOString(),
+        ],
+      });
+    } catch (error) {
+      console.error('Could not save payment order:', { orderId, eventId, error });
+      const details = error instanceof Error ? error.message : '';
+      res.status(503).json({
+        error: /no column named payment_provider|has no column named payment_provider/i.test(details)
+          ? 'La base de données doit être migrée avant de prendre des paiements. Contactez l’administrateur.'
+          : 'La commande n’a pas pu être enregistrée. Réessayez dans quelques instants.',
+      });
+      return;
+    }
 
     let init;
     try {
@@ -1977,7 +2004,17 @@ export function createApiRouter(): express.Router {
         description: `${ev.title} - ${type}`,
         returnUrl,
       });
+      if (init.provider === 'saspay' && !init.checkoutUrl) {
+        throw new Error('SasPay n’a pas fourni checkout_url.');
+      }
     } catch (error) {
+      console.error('Payment checkout creation failed:', {
+        orderId,
+        provider: provider.name,
+        status: error instanceof SasPayApiError ? error.status : undefined,
+        responseBody: error instanceof SasPayApiError ? error.responseBody : undefined,
+        error,
+      });
       await db.execute({
         sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
         args: [orderId],
@@ -1992,6 +2029,10 @@ export function createApiRouter(): express.Router {
       }
       if (error instanceof Error && error.message.includes('SASPAY_SECRET_KEY')) {
         res.status(503).json({ error: 'La clé SasPay configurée est invalide.' });
+        return;
+      }
+      if (error instanceof Error && error.message.includes('checkout_url')) {
+        res.status(502).json({ error: 'SasPay n’a pas fourni d’adresse de checkout valide. Contactez le support.' });
         return;
       }
       res.status(502).json({ error: 'Impossible de créer la session de paiement. Réessayez.' });
@@ -3694,7 +3735,9 @@ export function createApiRouter(): express.Router {
         args: [orgId],
       }),
       db.execute({
-        sql: `SELECT d.id, d.event_id, e.title AS campaign_title, d.donor_name, d.donor_phone,
+        sql: `SELECT d.id, d.event_id, e.title AS campaign_title,
+                     CASE WHEN d.anonymous = 1 THEN 'Anonyme' ELSE d.donor_name END AS donor_name,
+                     d.donor_phone,
                      d.donor_email, d.anonymous, d.amount, d.currency, d.created_at
               FROM donations d JOIN events e ON e.id = d.event_id
               WHERE e.organization_id = ?
@@ -5923,7 +5966,7 @@ export function createApiRouter(): express.Router {
   router.get('/admin/overview', requireSuperAdmin, async (_req, res) => {
     await reconcilePendingSasPayOrders();
 
-    const [counts, financials, payoutRequests] = await Promise.all([
+    const [counts, financials, payoutRequests, recentDonations] = await Promise.all([
       db.execute(
         `SELECT
            (SELECT COUNT(*) FROM users) AS users,
@@ -5961,6 +6004,13 @@ export function createApiRouter(): express.Router {
               ORDER BY p.requested_at DESC
               LIMIT 100`,
       }),
+      db.execute({
+              sql: `SELECT d.id, e.title AS campaign_title, d.donor_name, d.amount, d.currency, d.created_at
+                    FROM donations d
+                    JOIN events e ON e.id = d.event_id
+                    ORDER BY d.created_at DESC
+                    LIMIT 10`,
+      }),
     ]);
     res.json({
       counts: counts.rows[0],
@@ -5970,6 +6020,7 @@ export function createApiRouter(): express.Router {
         donationCommission: Number(row.donation_commission),
       })),
       payoutRequests: payoutRequests.rows,
+      recentDonations: recentDonations.rows,
     });
   });
 

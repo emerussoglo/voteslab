@@ -68,8 +68,10 @@ export const CandidateDetailPage: React.FC<{
   const [quantity, setQuantity] = useState<number>(20);
   const [step, setStep] = useState<'select' | 'payment' | 'waiting' | 'failed' | 'success'>('select');
   const [phone, setPhone] = useState('');
+  const [buyerFirstName, setBuyerFirstName] = useState('');
+  const [buyerLastName, setBuyerLastName] = useState('');
   const [email, setEmail] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('');
+  const [provider, setProvider] = useState('');
   const [loading, setLoading] = useState(false);
   const [voteError, setVoteError] = useState('');
   const [orderId, setOrderId] = useState('');
@@ -115,21 +117,17 @@ export const CandidateDetailPage: React.FC<{
 
   const initCandRef = React.useRef<string>('');
 
-  // Initialize default mode, operator & pack once per candidate
+  // Initialize the default mode and pack once per candidate.
   useEffect(() => {
     if (!data || initCandRef.current === data.candidate.id) return;
     initCandRef.current = data.candidate.id;
     const vm = data.event.vote_mode || (data.settings.allow_daily_free_vote ? 'mixed' : 'paid');
     setMode(vm === 'free' ? 'free' : 'paid');
-    const ops = config.countries.find((c) => c.code === data.event.country)?.operators || config.countries[0]?.operators || [];
-    if (ops[0]?.id) {
-      setPaymentMethod(ops[0].id);
-    }
     if (data.votePacks.length > 0) {
       const preferred = data.votePacks.find((p) => p.quantity === 20) || data.votePacks[Math.min(1, data.votePacks.length - 1)];
       if (preferred) setQuantity(preferred.quantity);
     }
-  }, [data, config.countries]);
+  }, [data]);
 
   // Poll order status when waiting for webhook confirmation
   useEffect(() => {
@@ -180,9 +178,6 @@ export const CandidateDetailPage: React.FC<{
   }
 
   const { event, settings, candidate, votePacks } = data;
-  const operators = config.countries.find((c) => c.code === event.country)?.operators || config.countries[0]?.operators || [];
-  const allOperators = [...operators, { id: 'card', name: 'Carte bancaire', label: 'Visa / Mastercard' }];
-
   const voteMode: 'free' | 'paid' | 'mixed' = event.vote_mode || (settings.allow_daily_free_vote ? 'mixed' : 'paid');
   const canPaid = voteMode !== 'free';
   const canFree = voteMode === 'free' || (voteMode === 'mixed' && settings.allow_daily_free_vote);
@@ -193,6 +188,7 @@ export const CandidateDetailPage: React.FC<{
       : [5, 10, 20, 50];
 
   const totalAmount = quantity * event.vote_price;
+  const buyerName = `${buyerFirstName.trim()} ${buyerLastName.trim()}`.trim();
   const firstName = candidate.name.split(' ')[0] || candidate.name;
   const shareUrl = `${window.location.origin}/e/${event.slug}/c/${candidate.slug}`;
   const waText = encodeURIComponent(`Soutenez ${candidate.name} (N°${candidate.number}) sur ${event.title} : ${shareUrl}`);
@@ -216,6 +212,8 @@ export const CandidateDetailPage: React.FC<{
         orderId: string;
         aggregatorRef: string;
         instructions: string;
+        provider: string;
+        checkoutUrl?: string;
       }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -223,15 +221,23 @@ export const CandidateDetailPage: React.FC<{
           type: 'vote',
           candidateId: candidate.id,
           quantity,
+          buyerName,
           phone,
           email,
-          paymentMethod: paymentMethod || allOperators[0]?.id || 'wave',
           idempotencyKey,
         }),
       });
+      if (res.provider === 'saspay' && !res.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
+      if (res.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
       setOrderId(res.orderId);
       setAggregatorRef(res.aggregatorRef);
       setInstructions(res.instructions);
+      setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
       setVoteError((err as Error).message);
@@ -262,22 +268,28 @@ export const CandidateDetailPage: React.FC<{
     }
   };
 
-  const handleRetryPayment = async (newMethod?: string) => {
+  const handleRetryPayment = async () => {
     if (!orderId) {
       setStep('payment');
       return;
     }
     setLoading(true);
     setVoteError('');
-    const methodToUse = newMethod || paymentMethod || allOperators[0]?.id || 'wave';
-    setPaymentMethod(methodToUse);
     try {
-      const res = await apiFetch<{ aggregatorRef: string; instructions: string }>(`/api/orders/${orderId}/retry`, {
+      const res = await apiFetch<{ aggregatorRef: string; instructions: string; provider: string; checkoutUrl?: string }>(`/api/orders/${orderId}/retry`, {
         method: 'POST',
-        body: JSON.stringify({ paymentMethod: methodToUse, phone }),
+        body: JSON.stringify({ phone, email, buyerName }),
       });
+      if (res.provider === 'saspay' && !res.checkoutUrl) {
+        throw new Error('La session SasPay a été créée sans adresse de paiement. Contactez le support.');
+      }
+      if (res.checkoutUrl) {
+        window.location.assign(res.checkoutUrl);
+        return;
+      }
       setAggregatorRef(res.aggregatorRef);
       setInstructions(res.instructions);
+      setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
       setVoteError((err as Error).message);
@@ -652,8 +664,8 @@ export const CandidateDetailPage: React.FC<{
                         </span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.83rem', color: 'var(--text-soft)' }}>
-                        <span>Frais réseau (selon opérateur)</span>
-                        <span>à l&apos;étape suivante</span>
+                        <span>Frais de paiement</span>
+                        <span>affichés sur le checkout</span>
                       </div>
                       <div
                         style={{
@@ -734,14 +746,45 @@ export const CandidateDetailPage: React.FC<{
                     </div>
 
                     <div className="vl-field">
+                      <label className="vl-label" htmlFor="cand-first-name" style={{ fontSize: '0.84rem' }}>
+                        Prénom
+                      </label>
+                      <input
+                        id="cand-first-name"
+                        type="text"
+                        required
+                        autoComplete="given-name"
+                        className="vl-input"
+                        style={{ minHeight: 42 }}
+                        value={buyerFirstName}
+                        onChange={(e) => setBuyerFirstName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="vl-field">
+                      <label className="vl-label" htmlFor="cand-last-name" style={{ fontSize: '0.84rem' }}>
+                        Nom
+                      </label>
+                      <input
+                        id="cand-last-name"
+                        type="text"
+                        required
+                        autoComplete="family-name"
+                        className="vl-input"
+                        style={{ minHeight: 42 }}
+                        value={buyerLastName}
+                        onChange={(e) => setBuyerLastName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="vl-field">
                       <label className="vl-label" htmlFor="cand-phone" style={{ fontSize: '0.84rem' }}>
-                        Téléphone Mobile Money
+                        Téléphone (facultatif)
                       </label>
                       <input
                         id="cand-phone"
                         type="tel"
-                        required
-                        placeholder="+229 01 90 00 00 00"
+                        autoComplete="tel"
                         className="vl-input"
                         style={{ minHeight: 42 }}
                         value={phone}
@@ -751,11 +794,13 @@ export const CandidateDetailPage: React.FC<{
 
                     <div className="vl-field">
                       <label className="vl-label" htmlFor="cand-email" style={{ fontSize: '0.84rem' }}>
-                        E-mail (optionnel)
+                        E-mail (obligatoire)
                       </label>
                       <input
                         id="cand-email"
                         type="email"
+                        required
+                        autoComplete="email"
                         placeholder="nom@exemple.com"
                         className="vl-input"
                         style={{ minHeight: 42 }}
@@ -764,36 +809,9 @@ export const CandidateDetailPage: React.FC<{
                       />
                     </div>
 
-                    <div>
-                      <span className="vl-label" style={{ display: 'block', marginBottom: 8, fontSize: '0.84rem' }}>
-                        Moyen de paiement
-                      </span>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-                        {allOperators.map((op) => (
-                          <button
-                            key={op.id}
-                            type="button"
-                            onClick={() => setPaymentMethod(op.id)}
-                            style={{
-                              minHeight: 42,
-                              padding: '8px 10px',
-                              borderRadius: 12,
-                              border: (paymentMethod || allOperators[0]?.id) === op.id ? '2px solid var(--accent)' : '1px solid var(--line)',
-                              backgroundColor: (paymentMethod || allOperators[0]?.id) === op.id ? 'var(--accent-tint)' : 'var(--paper)',
-                              fontWeight: 600,
-                              fontSize: '0.82rem',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {op.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
                     <button type="submit" className="btn btn-primary" disabled={loading} style={{ width: '100%' }}>
                       {loading && <span className="btn-spinner" />}
-                      Confirmer &amp; payer {formatMoney(totalAmount, event.currency)}
+                      {loading ? 'Préparation du paiement…' : 'Procéder au paiement'}
                     </button>
                   </form>
                 )}
@@ -812,7 +830,7 @@ export const CandidateDetailPage: React.FC<{
                       <div className="pill-badge pill-warn" style={{ marginBottom: 8 }}>
                         En attente de confirmation
                       </div>
-                      <h3 style={{ fontSize: '1.05rem' }}>Validez sur votre téléphone</h3>
+                      <h3 style={{ fontSize: '1.05rem' }}>Confirmation du paiement</h3>
                       <p className="text-soft" style={{ marginTop: 6, fontSize: '0.85rem' }}>
                         {instructions}
                       </p>
@@ -821,7 +839,7 @@ export const CandidateDetailPage: React.FC<{
                       </div>
                     </div>
 
-                    <div
+                    {provider === 'sandbox' && <div
                       style={{
                         padding: 14,
                         borderRadius: 16,
@@ -833,7 +851,7 @@ export const CandidateDetailPage: React.FC<{
                       }}
                     >
                       <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--accent-ink)' }}>
-                        Mode Sandbox : simulation webhook
+                        Mode Sandbox : simulation de la confirmation de paiement
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <button
@@ -854,7 +872,7 @@ export const CandidateDetailPage: React.FC<{
                           Simuler échec
                         </button>
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 )}
 
@@ -877,7 +895,7 @@ export const CandidateDetailPage: React.FC<{
                       Réessayer le paiement
                     </button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => setStep('payment')}>
-                      Changer d&apos;opérateur
+                      Modifier mes coordonnées
                     </button>
                   </div>
                 )}

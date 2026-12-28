@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getActiveSession } from '../../../server/session.ts';
 import { db } from '../../../server/db.ts';
+import { getSasPayMode } from '../../../lib/payment/saspay.ts';
 import { AdminNavigation } from './AdminNavigation';
 import './admin.css';
 
@@ -39,12 +40,7 @@ export default async function AdminLayout({
   }
   if (!authorized) redirect('/connexion');
 
-  const sasPaySecret = process.env.SASPAY_SECRET_KEY?.trim() || '';
-  const sasPayMode = sasPaySecret.startsWith('sk_test_')
-    ? 'test'
-    : sasPaySecret.startsWith('sk_live_')
-      ? 'live'
-      : null;
+  const sasPayMode = getSasPayMode();
 
   return (
     <div className="admin-layout">
@@ -63,7 +59,9 @@ export default async function AdminLayout({
           textAlign: 'center',
         }}
       >
-        SasPay configuré : {sasPayMode ? `oui — mode ${sasPayMode}` : 'non'}
+        {sasPayMode === 'test'
+          ? 'MODE TEST — SasPay configuré'
+          : `SasPay configuré : ${sasPayMode ? `oui — mode ${sasPayMode}` : 'non'}`}
       </div>
       {children}
     </div>

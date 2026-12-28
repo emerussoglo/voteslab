@@ -282,14 +282,14 @@ export const HomePage: React.FC<{
   const headlineWords = ['Votez', 'et', 'réservez', 'vos', 'billets', 'en', 'Afrique.'];
 
   const benefits = [
-    { icon: 'shield', title: 'Paiements sécurisés', text: 'Checkout hébergé pour payer par Mobile Money ou carte, sans saisir vos coordonnées de paiement sur VotesLab.' },
-    { icon: 'rocket', title: 'Mise en place rapide', text: 'Créez un événement, configurez votre campagne et partagez-la en quelques étapes.' },
-    { icon: 'chart', title: 'Résultats transparents', text: 'Consultez les chiffres et résultats selon les règles de visibilité définies pour votre événement.' },
-    { icon: 'share', title: 'Partage facile', text: 'Diffusez un lien public vers votre événement ou directement vers un candidat.' },
-    { icon: 'qr', title: 'Billets numériques', text: 'Émettez des billets avec QR code et contrôlez les entrées avec le scanner.' },
-    { icon: 'bell', title: 'Notifications par e-mail', text: 'Les participants reçoivent les informations importantes et confirmations liées à leur activité.' },
-    { icon: 'wallet', title: 'Campagnes de dons', text: 'Lancez une collecte dédiée, suivez les contributions et partagez son lien.' },
-    { icon: 'idCard', title: 'Organisateurs vérifiés', text: 'La vérification d’identité aide à sécuriser les organisations qui publient des événements.' },
+    { icon: 'shield', title: 'Paiement sécurisé', text: 'Mobile Money ou carte sur un checkout sécurisé.' },
+    { icon: 'rocket', title: 'Mise en place rapide', text: 'Créez et publiez votre campagne en quelques étapes.' },
+    { icon: 'chart', title: 'Résultats transparents', text: 'Suivez les résultats selon les règles de votre événement.' },
+    { icon: 'share', title: 'Partage facile', text: 'Un lien direct vers l’événement ou un candidat.' },
+    { icon: 'qr', title: 'Billets QR', text: 'Billets numériques et scan pour contrôler les entrées.' },
+    { icon: 'bell', title: 'Notifications e-mail', text: 'Confirmations et informations clés envoyées par e-mail.' },
+    { icon: 'wallet', title: 'Dons intégrés', text: 'Collectez les dons et suivez les contributions.' },
+    { icon: 'idCard', title: 'Organisateurs vérifiés', text: 'La vérification renforce la confiance dans les organisateurs.' },
   ] as const;
 
   const partners = [
@@ -572,6 +572,40 @@ export const HomePage: React.FC<{
           </div>
         </section>
       )}
+
+      <section className="vl-benefits-section">
+        <div className="container">
+          <Reveal>
+            <div className="vl-benefits-heading">
+              <p className="dash-eyebrow">Une plateforme, plusieurs usages</p>
+              <h2>Pourquoi choisir VotesLab</h2>
+              <p>Les outils essentiels pour organiser, mobiliser et accueillir votre communauté.</p>
+            </div>
+          </Reveal>
+          <div className="vl-benefits-grid">
+            {benefits.map((benefit, index) => (
+              <Reveal key={benefit.title} delay={index * 55}>
+                <article className={`vl-benefit-card vl-benefit-card-${index + 1}`}>
+                  <span className="vl-benefit-icon"><Icon name={benefit.icon} size={23} /></span>
+                  <h3>{benefit.title}</h3>
+                  <p>{benefit.text}</p>
+                </article>
+              </Reveal>
+            ))}
+          </div>
+          <Reveal>
+            <div className="vl-benefits-cta">
+              <div>
+                <span>Votre prochain événement commence ici</span>
+                <h3>Prêt à vous lancer ?</h3>
+              </div>
+              <button type="button" className="btn btn-primary" onClick={() => navigate('/inscription')}>
+                Organiser mon événement <Icon name="arrowRight" size={17} />
+              </button>
+            </div>
+          </Reveal>
+        </div>
+      </section>
 
       {/* 4. SÉCURITÉ RENFORCÉE (--paper, 2 cartes 3D + portrait réel central proéminent) */}
       <section className="section section-paper">
@@ -922,46 +956,6 @@ export const HomePage: React.FC<{
         </div>
       </section>
 
-      <section className="vl-benefits-section">
-        <div className="container">
-          <Reveal>
-            <div className="vl-benefits-heading">
-              <p className="dash-eyebrow">Une plateforme, plusieurs usages</p>
-              <h2>Pourquoi choisir VotesLab</h2>
-              <p>Les outils essentiels pour organiser, mobiliser et accueillir votre communauté.</p>
-            </div>
-          </Reveal>
-          <div className="vl-benefits-grid">
-            {benefits.map((benefit, index) => (
-              <Reveal
-                key={benefit.title}
-                delay={index * 55}
-                style={{
-                  gridColumn: [0, 5].includes(index) ? 'span 2' : 'span 1',
-                  gridRow: index === 0 ? 'span 2' : undefined,
-                }}
-              >
-                <article className={`vl-benefit-card vl-benefit-card-${index + 1}`}>
-                  <span className="vl-benefit-icon"><Icon name={benefit.icon} size={23} /></span>
-                  <h3>{benefit.title}</h3>
-                  <p>{benefit.text}</p>
-                </article>
-              </Reveal>
-            ))}
-          </div>
-          <Reveal>
-            <div className="vl-benefits-cta">
-              <div>
-                <span>Votre prochain événement commence ici</span>
-                <h3>Prêt à vous lancer ?</h3>
-              </div>
-              <button type="button" className="btn btn-primary" onClick={() => navigate('/inscription')}>
-                Organiser mon événement <Icon name="arrowRight" size={17} />
-              </button>
-            </div>
-          </Reveal>
-        </div>
-      </section>
     </div>
   );
 };

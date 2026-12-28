@@ -16,6 +16,26 @@ const suggestions = [
   'Faire un don',
 ];
 
+const AssistantIcon: React.FC<{ size?: number }> = ({ size = 25 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 32 32"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M5 8.5a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 4v-4.6a3 3 0 0 1-2-2.8v-7.6Z" />
+    <circle cx="10" cy="12.5" r="1" fill="currentColor" stroke="none" />
+    <circle cx="14" cy="12.5" r="1" fill="currentColor" stroke="none" />
+    <circle cx="18" cy="12.5" r="1" fill="currentColor" stroke="none" />
+    <path d="m25.3 2.8.9 2.5 2.5.9-2.5.9-.9 2.5-.9-2.5-2.5-.9 2.5-.9.9-2.5Z" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 export const ChatAssistant: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
@@ -86,6 +106,9 @@ export const ChatAssistant: React.FC = () => {
         >
           <header className="vl-chat-header">
             <div>
+              <span className="vl-chat-brand-icon"><AssistantIcon size={24} /></span>
+            </div>
+            <div className="vl-chat-header-copy">
               <span className="vl-chat-kicker">Assistance VotesLab</span>
               <h2 id="vl-chat-title">Comment vous aider ?</h2>
             </div>
@@ -149,7 +172,7 @@ export const ChatAssistant: React.FC = () => {
         aria-haspopup="dialog"
         aria-expanded={open}
       >
-        <Icon name={open ? 'close' : 'sparkles'} size={21} />
+        {open ? <Icon name="close" size={21} /> : <AssistantIcon size={27} />}
       </button>
     </>
   );

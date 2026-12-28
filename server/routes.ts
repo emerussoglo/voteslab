@@ -40,6 +40,7 @@ import {
 } from './paymentProvider.ts';
 import {
   calculateSasPayCommission,
+  isSandboxWebhookSimulationAllowed,
   getSasPayCheckoutStatus,
   parseSasPayAmount,
   parseSasPayCents,
@@ -752,6 +753,10 @@ async function processConfirmedPayment(
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clientPaymentProvider(provider: string): string {
+  return provider === 'sandbox' && !isSandboxWebhookSimulationAllowed() ? 'saspay' : provider;
 }
 
 const supportedSasPayEvents = new Set([
@@ -1775,7 +1780,7 @@ export function createApiRouter(): express.Router {
         currency: o.currency,
         aggregatorRef: o.aggregator_ref,
         checkoutUrl: o.status === 'pending' ? o.saspay_checkout_url : null,
-        provider: o.payment_provider,
+        provider: clientPaymentProvider(String(o.payment_provider)),
       });
       return;
     }
@@ -2088,6 +2093,10 @@ export function createApiRouter(): express.Router {
 
     const newMethod = sanitizeText(paymentMethod, 32) || String(order.payment_method);
     const newPhone = phone ? sanitizePhone(String(phone)) : String(order.phone);
+    if (order.payment_provider === 'sandbox' && !isSandboxWebhookSimulationAllowed()) {
+      res.status(409).json({ error: 'Cette commande sandbox ne peut pas être relancée avec la configuration de paiement actuelle.' });
+      return;
+    }
     let provider: PaymentProvider = new SandboxPaymentProvider();
     if (order.payment_provider === 'saspay') {
       const secretKey = process.env.SASPAY_SECRET_KEY?.trim();
@@ -2252,7 +2261,7 @@ export function createApiRouter(): express.Router {
             ? 'expired'
             : 'failed'
           : 'pending';
-    res.json({ orderId, status, provider: order.payment_provider });
+    res.json({ orderId, status, provider: clientPaymentProvider(String(order.payment_provider)) });
   });
 
   router.post('/webhooks/saspay', async (req, res) => {
@@ -2399,7 +2408,7 @@ export function createApiRouter(): express.Router {
 
   // Sandbox gateway simulator: signs a genuine webhook payload on the server & invokes the same verification pipeline
   router.post('/sandbox/simulate-webhook', async (req, res) => {
-    if ((process.env.PAYMENT_PROVIDER || 'sandbox') !== 'sandbox') {
+    if (!isSandboxWebhookSimulationAllowed()) {
       res.status(403).json({ error: 'Simulateur disponible uniquement en mode sandbox.' });
       return;
     }

@@ -42,6 +42,20 @@ export interface SasPayTransactionAmounts {
   currency: string;
 }
 
+export function getSasPayMode(secretKey = process.env.SASPAY_SECRET_KEY?.trim() || ''): 'test' | 'live' | null {
+  if (secretKey.startsWith('sk_test_')) return 'test';
+  if (secretKey.startsWith('sk_live_')) return 'live';
+  return null;
+}
+
+export function isSandboxWebhookSimulationAllowed(
+  secretKey = process.env.SASPAY_SECRET_KEY?.trim() || '',
+  configuredProvider = process.env.PAYMENT_PROVIDER,
+): boolean {
+  if (secretKey) return getSasPayMode(secretKey) === 'test';
+  return !configuredProvider || configuredProvider === 'sandbox';
+}
+
 export class SasPayApiError extends Error {
   constructor(
     public readonly status: number,
@@ -80,8 +94,9 @@ function responseData(value: unknown): Record<string, unknown> {
 }
 
 function apiUrl(secretKey: string): string {
-  if (secretKey.startsWith('sk_test_')) return TEST_API_URL;
-  if (secretKey.startsWith('sk_live_')) return LIVE_API_URL;
+  const mode = getSasPayMode(secretKey);
+  if (mode === 'test') return TEST_API_URL;
+  if (mode === 'live') return LIVE_API_URL;
   throw new Error('SASPAY_SECRET_KEY doit commencer par sk_test_ ou sk_live_.');
 }
 
@@ -192,7 +207,7 @@ export async function createSasPayCheckoutSession(
     throw new Error('SasPay n’a pas renvoyé checkout_url. Vérifiez la réponse dans les logs serveur.');
   }
   const checkoutUrl = new URL(result.checkout_url);
-  const expectedCheckoutHost = secretKey.startsWith('sk_test_')
+  const expectedCheckoutHost = getSasPayMode(secretKey) === 'test'
     ? 'sandbox-checkout.saspay.me'
     : 'pay.saspay.me';
   if (checkoutUrl.protocol !== 'https:' || checkoutUrl.hostname !== expectedCheckoutHost) {

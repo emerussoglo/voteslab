@@ -5,6 +5,8 @@ import {
   SasPayApiError,
   calculateSasPayCommission,
   createSasPayCheckoutSession,
+  getSasPayMode,
+  isSandboxWebhookSimulationAllowed,
   parseSasPayAmount,
   verifySasPayWebhookSignature,
 } from './saspay.ts';
@@ -143,6 +145,17 @@ test('SasPay is selected when a test or live secret key is configured', () => {
     if (originalKey === undefined) delete process.env.SASPAY_SECRET_KEY;
     else process.env.SASPAY_SECRET_KEY = originalKey;
   }
+});
+
+test('SasPay mode and sandbox webhook simulation follow the configured key', () => {
+  assert.equal(getSasPayMode('sk_test_placeholder'), 'test');
+  assert.equal(getSasPayMode('sk_live_placeholder'), 'live');
+  assert.equal(getSasPayMode('invalid'), null);
+  assert.equal(isSandboxWebhookSimulationAllowed('sk_test_placeholder', 'sandbox'), true);
+  assert.equal(isSandboxWebhookSimulationAllowed('sk_live_placeholder', 'sandbox'), false);
+  assert.equal(isSandboxWebhookSimulationAllowed('invalid', 'sandbox'), false);
+  assert.equal(isSandboxWebhookSimulationAllowed('', 'sandbox'), true);
+  assert.equal(isSandboxWebhookSimulationAllowed('', 'live'), false);
 });
 
 test('SasPay webhook signatures accept valid raw-body HMAC and reject tampering or stale timestamps', () => {

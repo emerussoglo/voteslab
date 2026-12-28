@@ -2127,7 +2127,7 @@ textarea {
 .vl-back-to-top {
   position: fixed;
   right: 20px;
-  bottom: 22px;
+  bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 45;
   width: 44px;
   height: 44px;
@@ -3724,7 +3724,7 @@ textarea {
 }
 
 .vl-benefits-section {
-  padding: clamp(72px, 9vw, 112px) 0;
+  padding: clamp(48px, 6vw, 76px) 0;
   background:
     radial-gradient(ellipse at 85% 20%, rgba(128, 105, 166, 0.11), transparent 34%),
     #f7f6fa;
@@ -3732,32 +3732,38 @@ textarea {
 
 .vl-benefits-heading {
   max-width: 650px;
-  margin: 0 auto 34px;
+  margin: 0 auto 26px;
   text-align: center;
 }
 
 .vl-benefits-heading h2 {
   margin: 10px 0;
-  font-size: clamp(2rem, 4vw, 3.2rem);
+  font-size: clamp(1.8rem, 3.4vw, 2.8rem);
   letter-spacing: -0.045em;
 }
 
 .vl-benefits-heading > p:last-child {
   color: var(--text-soft);
-  font-size: 1.05rem;
+  font-size: 0.96rem;
 }
 
 .vl-benefits-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-rows: minmax(174px, auto);
-  gap: 16px;
+  grid-auto-rows: minmax(174px, 1fr);
+  gap: 14px;
+}
+
+.vl-benefits-grid > .reveal {
+  height: 100%;
 }
 
 .vl-benefit-card {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 174px;
-  padding: clamp(20px, 2.4vw, 30px);
+  padding: clamp(18px, 2vw, 24px);
   border: 1px solid rgba(35, 29, 48, 0.09);
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.88);
@@ -3782,9 +3788,10 @@ textarea {
 
 .vl-benefit-icon {
   display: grid;
-  width: 46px;
-  height: 46px;
-  margin-bottom: 20px;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  margin-bottom: 14px;
   place-items: center;
   border-radius: 15px;
   background: rgba(128, 105, 166, 0.13);
@@ -3797,15 +3804,16 @@ textarea {
 }
 
 .vl-benefit-card h3 {
-  margin: 0 0 9px;
-  font-size: 1.16rem;
+  margin: 0 0 7px;
+  font-size: 1.02rem;
   letter-spacing: -0.02em;
 }
 
 .vl-benefit-card p {
   margin: 0;
   color: var(--text-soft);
-  line-height: 1.6;
+  font-size: 0.88rem;
+  line-height: 1.45;
 }
 
 .vl-benefits-cta {
@@ -3841,7 +3849,7 @@ textarea {
 .vl-chat-launcher {
   position: fixed;
   right: 20px;
-  bottom: 82px;
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 44px + 12px);
   z-index: 79;
   display: grid;
   width: 54px;
@@ -3881,11 +3889,28 @@ textarea {
 .vl-chat-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 16px;
   padding: 21px 22px;
   background: #211b32;
   color: #fff;
+}
+
+.vl-chat-brand-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e6d9ff;
+}
+
+.vl-chat-header-copy {
+  min-width: 0;
+  flex: 1;
 }
 
 .vl-chat-kicker {
@@ -4035,17 +4060,59 @@ textarea {
 }
 
 @media (max-width: 600px) {
-  .vl-benefits-grid {
-    grid-auto-rows: auto;
+  .vl-benefits-section {
+    padding: 46px 0;
   }
 
-  .vl-benefits-grid > .reveal {
-    grid-column: span 1 !important;
-    grid-row: auto !important;
+  .vl-benefits-heading {
+    margin-bottom: 20px;
+  }
+
+  .vl-benefits-heading h2 {
+    font-size: 1.65rem;
+  }
+
+  .vl-benefits-heading > p:last-child {
+    font-size: 0.86rem;
+  }
+
+  .vl-benefits-grid {
+    grid-auto-rows: minmax(156px, 1fr);
+    gap: 10px;
   }
 
   .vl-benefit-card {
-    min-height: 0;
+    min-height: 156px;
+    padding: 14px;
+    border-radius: 18px;
+  }
+
+  .vl-benefit-icon {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+    margin-bottom: 9px;
+    border-radius: 11px;
+  }
+
+  .vl-benefit-icon svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .vl-benefit-card h3 {
+    margin-bottom: 5px;
+    font-size: 0.88rem;
+    line-height: 1.22;
+  }
+
+  .vl-benefit-card p {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.76rem;
+    line-height: 1.35;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }
 
   .vl-benefits-cta {
@@ -4055,13 +4122,20 @@ textarea {
 
   .vl-chat-launcher {
     right: 16px;
-    bottom: 82px;
+    width: 50px;
+    height: 50px;
+    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 44px + 12px);
+  }
+
+  .vl-back-to-top {
+    right: 16px;
   }
 
   .vl-chat-panel {
     right: 12px;
+    left: 12px;
     bottom: max(12px, env(safe-area-inset-bottom));
-    width: calc(100vw - 24px);
+    width: auto;
     height: 85dvh;
     max-height: 720px;
     border-radius: 24px;

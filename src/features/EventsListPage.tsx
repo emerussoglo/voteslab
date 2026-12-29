@@ -86,7 +86,7 @@ export const EventsListPage: React.FC<{
                 { id: 'all', label: 'Tous' },
                 { id: 'vote', label: 'e-vote' },
                 { id: 'ticket', label: 'e-ticket' },
-                { id: 'donation', label: 'Dons' },
+                { id: 'donation', label: 'Dons / Cagnottes' },
               ].map((t) => (
                 <button
                   key={t.id}

@@ -5,6 +5,8 @@ import { uploadPublicImage } from '../../../lib/upload';
 import { CountryFlag } from '../../../components/CountryFlag';
 import { Icon } from '../../../components/Icons';
 import type { AppConfig } from '../../../components/PublicLayout';
+import { CommissionSimulator } from '../../../components/CommissionSimulator';
+import { VOTE_COMMISSION_PERCENT, TICKET_COMMISSION_PERCENT, DONATION_COMMISSION_PERCENT } from '../../../../lib/constants';
 
 export const EVENT_CATEGORIES = [
   'Conférence',
@@ -543,6 +545,11 @@ export const VoteFormPage: React.FC<{
             />
           </div>
 
+          <div className="dash-card">
+            <h3>Estimer mes revenus</h3>
+            <CommissionSimulator compact initialTab="vote" rates={{ vote: VOTE_COMMISSION_PERCENT, ticket: TICKET_COMMISSION_PERCENT, donation: DONATION_COMMISSION_PERCENT }} />
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-secondary" style={{ backgroundColor: '#FFFFFF' }} onClick={onCancel}>
               Annuler
@@ -939,6 +946,11 @@ export const TicketEventFormPage: React.FC<{
                 </div>
               </div>
             </div>
+          </div>
+
+          <div className="dash-card">
+            <h3>Estimer mes revenus</h3>
+            <CommissionSimulator compact initialTab="ticket" rates={{ vote: VOTE_COMMISSION_PERCENT, ticket: TICKET_COMMISSION_PERCENT, donation: DONATION_COMMISSION_PERCENT }} />
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AppConfig } from '../components/PublicLayout';
+import { TEAM_MEMBERS } from '../lib/team';
 
 export const AboutPage: React.FC<{
   config: AppConfig;
@@ -74,8 +75,7 @@ export const AboutPage: React.FC<{
               direct, {config.siteName} fait compter chaque vote et chaque voix grâce à une technologie de niveau
               professionnel, pensée pour la confiance, la participation, la montée en charge et la maîtrise financière.{' '}
               <span className="about-statement-muted">
-                Nous proposons également le suivi en temps réel, la billetterie QR anti-fraude et les paiements Mobile
-                Money instantanés aux organisateurs d&apos;événements à travers le continent.
+                Nous proposons également le suivi en direct, la billetterie numérique QR et les dons-cagnottes, avec des paiements Mobile Money et cartes selon les pays.
               </span>
             </p>
           </div>
@@ -92,7 +92,7 @@ export const AboutPage: React.FC<{
                 organisateurs gèrent le vote sereinement et que le public participe sans friction.
               </p>
               <p className="text-soft" style={{ fontSize: '0.95rem', lineHeight: 1.65 }}>
-                Notre ambition est d&apos;élever le niveau du vote numérique et de la billetterie en Afrique en
+                Notre ambition est d&apos;élever le niveau du vote numérique, de la billetterie et des collectes en Afrique en
                 facilitant la participation, en renforçant la transparence et en offrant aux organisateurs
                 d&apos;événements une plateforme qui soutient l&apos;engagement, les revenus et la fiabilité
                 opérationnelle à chaque étape du parcours.
@@ -119,9 +119,7 @@ export const AboutPage: React.FC<{
               Une plateforme de vote conçue pour la crédibilité
             </h2>
             <p className="text-on-ink-soft" style={{ fontSize: '0.94rem', lineHeight: 1.6 }}>
-              Plus de 100 000 votants et organisateurs font confiance à {config.siteName} pour un vote sécurisé, une
-              forte participation et une expérience événementielle professionnelle. Notre approche repose sur trois
-              principes :
+              {config.siteName} construit ses outils autour de trois principes simples :
             </p>
           </div>
 
@@ -141,8 +139,7 @@ export const AboutPage: React.FC<{
                 L&apos;excellence opérationnelle
               </h3>
               <p className="text-on-ink-soft" style={{ fontSize: '0.88rem', lineHeight: 1.6 }}>
-                Nous aidons les organisateurs à mener des campagnes de vote soignées et fiables, avec un support réactif
-                24 h/24 et une infrastructure solide.
+                Nous aidons les organisateurs à mener des campagnes de vote, des ventes de billets et des collectes grâce à un tableau de bord et des outils de suivi.
               </p>
             </div>
 
@@ -162,10 +159,33 @@ export const AboutPage: React.FC<{
       {/* 4. White Bottom CTA with Overlapping Team Portraits */}
       <section className="section section-paper">
         <div className="container">
+          <div style={{ maxWidth: 720, margin: '0 auto 38px', textAlign: 'center' }}>
+            <p className="dash-eyebrow">Notre équipe</p>
+            <h2 style={{ fontSize: 'clamp(1.9rem, 3.6vw, 2.7rem)', lineHeight: 1.12 }}>Les personnes derrière VotesLab</h2>
+          </div>
+          <div className="team-grid">
+            {TEAM_MEMBERS.map((member) => (
+              <article className="team-card" key={member.name}>
+                <img
+                  src={member.photo}
+                  alt={member.name}
+                  onError={(event) => { event.currentTarget.src = '/team/avatar.svg'; }}
+                />
+                <div>
+                  <h3>{member.name}</h3>
+                  <p>{member.role}</p>
+                  {member.networkUrl && (
+                    <a href={member.networkUrl} target="_blank" rel="noopener noreferrer">Voir le profil</a>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+
           <div
             style={{
               maxWidth: 540,
-              margin: '0 auto',
+              margin: '38px auto 0',
               textAlign: 'center',
               display: 'flex',
               flexDirection: 'column',
@@ -173,24 +193,6 @@ export const AboutPage: React.FC<{
               gap: 14,
             }}
           >
-            <div className="about-avatar-stack">
-              <img
-                src="/src/assets/images/candidate_portrait_b_1796410277886.jpg"
-                alt="Membre de l'équipe produit"
-                referrerPolicy="no-referrer"
-              />
-              <img
-                src="/src/assets/images/security_support_agent_1796506598335.jpg"
-                alt="Responsable support organisateurs"
-                referrerPolicy="no-referrer"
-              />
-              <img
-                src="/src/assets/images/candidate_portrait_a_1796410277264.jpg"
-                alt="Spécialiste opérations événementielles"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-
             <h2 style={{ fontSize: 'clamp(1.9rem, 3.6vw, 2.7rem)', lineHeight: 1.12 }}>
               Construisez l&apos;avenir du vote avec nous
             </h2>

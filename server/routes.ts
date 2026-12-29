@@ -39,7 +39,6 @@ import {
   type PaymentProvider,
 } from './paymentProvider.ts';
 import {
-  calculateSasPayCommission,
   isSandboxWebhookSimulationAllowed,
   getSasPayCheckoutStatus,
   parseSasPayAmount,
@@ -547,18 +546,12 @@ async function processConfirmedPayment(
   }
 
   const gross = Number(order.amount);
-  const commissionPercent =
-    order.type === 'ticket'
-      ? TICKET_COMMISSION_PERCENT
-      : order.type === 'donation'
-        ? DONATION_COMMISSION_PERCENT
-        : VOTE_COMMISSION_PERCENT;
   const recordedAmount = payment?.amounts;
   const paymentFee = recordedAmount ? parseSasPayAmount(recordedAmount.fee) : Math.round(gross * 0.025);
   const charged = recordedAmount?.charged || `${gross}.00`;
   const providerNet = recordedAmount ? parseSasPayAmount(recordedAmount.netAmount) : gross;
-  const platformCommission = calculateSasPayCommission(charged, commissionPercent);
-  const organizerNet = Math.max(0, providerNet - platformCommission);
+  const platformCommission = 0;
+  const organizerNet = Math.max(0, providerNet);
 
   await db.execute({
     sql: `INSERT OR IGNORE INTO transactions_ledger
@@ -5366,7 +5359,15 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const payoutAmounts = calculatePayoutAmounts(reqAmount, voteBalance, ticketBalance, donationBalance);
+      const payoutAmounts = calculatePayoutAmounts(
+        reqAmount,
+        voteBalance,
+        ticketBalance,
+        donationBalance,
+        VOTE_COMMISSION_PERCENT,
+        TICKET_COMMISSION_PERCENT,
+        DONATION_COMMISSION_PERCENT,
+      );
       const { voteAmount, ticketAmount, donationAmount } = payoutAmounts;
       commissionAmount = payoutAmounts.commissionAmount;
       netAmount = payoutAmounts.netAmount;

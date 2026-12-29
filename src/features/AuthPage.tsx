@@ -331,7 +331,7 @@ export const AuthPage: React.FC<{
               : mode === 'register'
                 ? scannerInvite
                   ? 'Créez votre compte pour accéder à l’espace de scan de votre événement.'
-                  : 'Créez votre compte organisateur pour lancer vos votes et billetteries.'
+                  : 'Créez votre compte organisateur pour lancer vos votes en ligne, votre billetterie numérique ou votre collecte de dons-cagnottes.'
                 : 'Bienvenue ! Veuillez saisir vos informations.'}
           </p>
         </div>

@@ -345,7 +345,7 @@ export const HomePage: React.FC<{
             </h1>
 
             <p className="text-on-ink-soft" style={{ fontSize: '1.02rem', maxWidth: 560, lineHeight: 1.58 }}>
-              La plateforme panafricaine pour des votes en ligne sécurisés, la billetterie QR instantanée et des paiements Mobile Money fiables.
+              La plateforme panafricaine pour les votes en ligne, la billetterie numérique QR, les dons et les cagnottes, avec des paiements Mobile Money et cartes.
             </p>
 
             <div className="vl-hero-actions">
@@ -396,7 +396,7 @@ export const HomePage: React.FC<{
                   { id: 'all' as const, label: 'Tous' },
                   { id: 'vote' as const, label: 'e-vote' },
                   { id: 'ticket' as const, label: 'e-ticket' },
-                  { id: 'donation' as const, label: 'Dons' },
+                  { id: 'donation' as const, label: 'Dons / Cagnottes' },
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -638,7 +638,7 @@ export const HomePage: React.FC<{
                 />
                 <div className="security-card-top-scrim">
                   <h3 style={{ fontSize: '1.18rem', color: '#FFFFFF', maxWidth: 230, lineHeight: 1.25 }}>
-                    Sécurité multicouche et surveillance 24 h/24
+                    Validation des transactions et traçabilité des opérations
                   </h3>
                 </div>
               </div>
@@ -653,7 +653,7 @@ export const HomePage: React.FC<{
                 />
                 <div className="security-card-center-overlay">
                   <h3 style={{ fontSize: '1.22rem', color: '#FFFFFF', lineHeight: 1.26 }}>
-                    Assistance client 24 h/24 et 7 j/7, quand vous en avez besoin
+                    Assistance par le canal de contact de VotesLab
                   </h3>
                 </div>  
               </div>

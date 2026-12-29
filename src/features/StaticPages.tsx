@@ -34,15 +34,15 @@ export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) =>
     },
     {
       q: 'Quel accompagnement proposez-vous aux organisateurs qui utilisent votre plateforme ?',
-      a: `Nos équipes accompagnent les organisateurs 24 h/24 et 7 j/7 : configuration des catégories, personnalisation de la visibilité publique, suivi en direct pendant les galas et assistance technique dédiée le jour J.`,
+      a: `Les organisateurs disposent du tableau de bord pour configurer les catégories, publier leurs campagnes et suivre leurs données disponibles.`,
     },
     {
       q: 'Proposez-vous des fonctionnalités d’analyse aux organisateurs d’événements ?',
-      a: `Oui. Le tableau de bord organisateur offre le suivi des votes en temps réel, l'évolution des recettes par opérateur, l'export des rapports et 14 interrupteurs en direct pour personnaliser l'affichage public.`,
+      a: `Oui. Le tableau de bord organisateur offre le suivi des votes, des ventes et des collectes, ainsi que des rapports selon les données disponibles.`,
     },
     {
       q: 'Quels pays et devises peuvent utiliser la plateforme aujourd’hui ?',
-      a: `Les fans peuvent voter dans plus de 16 devises locales en Afrique (XOF, XAF, GHS, NGN, KES, ZAR, etc.) via Mobile Money et dans plus de 100 autres devises internationales par carte bancaire.`,
+      a: `Les moyens disponibles dépendent du pays et de l'opérateur. La page Couverture présente les zones prises en compte et les options indiquées pour chacune.`,
     },
   ];
 

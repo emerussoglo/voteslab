@@ -3,6 +3,9 @@ export function calculatePayoutAmounts(
   voteBalance: number,
   ticketBalance: number,
   donationBalance = 0,
+  votePercent = 10,
+  ticketPercent = 8,
+  donationPercent = 8,
 ) {
   const votes = Math.max(0, Math.floor(voteBalance));
   const tickets = Math.max(0, Math.floor(ticketBalance));
@@ -15,11 +18,15 @@ export function calculatePayoutAmounts(
     ? Math.min(amount - voteAmount, Math.round((amount * tickets) / eligibleTotal))
     : 0;
   const donationAmount = amount - voteAmount - ticketAmount;
+  const commissionAmount =
+    Math.round(voteAmount * votePercent / 100) +
+    Math.round(ticketAmount * ticketPercent / 100) +
+    Math.round(donationAmount * donationPercent / 100);
   return {
     voteAmount,
     ticketAmount,
     donationAmount,
-    commissionAmount: 0,
-    netAmount: amount,
+    commissionAmount,
+    netAmount: Math.max(0, amount - commissionAmount),
   };
 }

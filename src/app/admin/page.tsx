@@ -46,7 +46,7 @@ const countCards: { key: keyof AdminSummary['counts']; label: string }[] = [
   { key: 'events_closed', label: 'Événements clôturés' },
   { key: 'votes', label: 'Votes reçus' },
   { key: 'tickets_sold', label: 'Billets vendus' },
-  { key: 'donations_received', label: 'Dons reçus' },
+  { key: 'donations_received', label: 'Dons / Cagnottes reçus' },
 ];
 
 const amount = (value: number, currency: string) =>
@@ -134,7 +134,7 @@ export default function AdminOverviewPage() {
         {(['gross', 'commission', 'donations_gross', 'donationCommission'] as const).map((metric) => (
           <article className="admin-metric-card" key={metric}>
             <span>
-              {metric === 'gross' ? 'Volume brut' : metric === 'commission' ? 'Commissions générées' : metric === 'donations_gross' ? 'Dons encaissés' : 'Commissions sur dons'}
+              {metric === 'gross' ? 'Volume brut' : metric === 'commission' ? 'Commissions générées' : metric === 'donations_gross'               ? 'Dons / Cagnottes encaissés' : 'Commissions sur dons'}
             </span>
             {loading || !summary ? <strong>—</strong> : (
               <div className="admin-money-list">

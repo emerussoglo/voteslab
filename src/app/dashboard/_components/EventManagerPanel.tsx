@@ -303,7 +303,7 @@ export const EventManagerPanel: React.FC<{
   }
 
   const { event, settings, categories, candidates, votes, orders, ticketTypes, tickets, promos, sponsors } = data;
-  const commissionRates = data.commissionRates || { vote: 12, ticket: 8, donation: 8 };
+  const commissionRates = data.commissionRates || { vote: 10, ticket: 8, donation: 8 };
   const commissionRateLabel = event.type === 'both'
     ? `${commissionRates.ticket} % billets / ${commissionRates.vote} % votes`
     : `${event.type === 'ticket' ? commissionRates.ticket : commissionRates.vote} %`;

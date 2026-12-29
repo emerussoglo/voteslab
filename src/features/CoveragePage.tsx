@@ -317,9 +317,9 @@ export const CoveragePage: React.FC<{
       <section className="vl-page-hero">
         <div className="container">
           <div className="vl-page-hero-inner">
-            <h1>Votez où que vous soyez</h1>
+            <h1>Votez, réservez ou soutenez où que vous soyez</h1>
             <p className="text-on-ink-soft" style={{ fontSize: '1.04rem', maxWidth: 560, lineHeight: 1.55 }}>
-              Les fans votent dans 16 devises locales et 41 pays, et dans plus de 100 autres par carte internationale.
+              Les moyens disponibles varient selon le pays. Consultez les options Mobile Money, cartes et dispositifs pris en charge.
             </p>
           </div>
         </div>

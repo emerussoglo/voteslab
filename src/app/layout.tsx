@@ -10,12 +10,12 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://voteslab.com'),
 
   title: {
-    default: 'VotesLab — Vote en ligne et billetterie numérique',
+    default: 'VotesLab — Votes, billetterie et dons-cagnottes',
     template: '%s | VotesLab',
   },
 
   description:
-    'VotesLab est une plateforme numérique dédiée à l’organisation de votes en ligne, de concours, d’élections et à la gestion de billetterie. Organisez vos événements, mobilisez votre communauté et gérez vos votes en toute simplicité.',
+    'VotesLab aide à organiser des votes en ligne, vendre des billets numériques et lancer des dons ou cagnottes. Publiez vos campagnes et suivez les contributions depuis un tableau de bord.',
 
   applicationName: 'VotesLab',
   icons: {
@@ -33,11 +33,13 @@ export const metadata: Metadata = {
     'élections numériques',
     'plateforme de vote',
     'billetterie événementielle',
+    'dons',
+    'cagnottes',
     'Afrique',
   ],
 
   openGraph: {
-    title: 'VotesLab — Vote en ligne et billetterie numérique',
+    title: 'VotesLab — Votes, billetterie et dons-cagnottes',
     description:
       'Organisez vos votes, concours et événements avec une plateforme numérique simple, moderne et accessible.',
     siteName: 'VotesLab',

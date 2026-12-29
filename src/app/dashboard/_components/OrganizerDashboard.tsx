@@ -233,7 +233,7 @@ const EMPTY_OVERVIEW: OverviewPayload = {
   kycRequest: null,
   kycData: {},
   availableBalance: 0,
-  commissionRates: { vote: 12, ticket: 8, donation: 8 },
+  commissionRates: { vote: 10, ticket: 8, donation: 8 },
   notifications: [],
   teamEvents: [],
   organization: {
@@ -670,11 +670,15 @@ export const OrganizerDashboard: React.FC<{
     }
   };
 
-  const openCreatePage = (kind: 'vote' | 'ticket') => {
+  const openCreatePage = (kind: 'vote' | 'ticket' | 'donation') => {
     setCreateSuccess('');
     setCreateMenuOpen(false);
     setMobileDrawerOpen(false);
     setSelectedEventId(null);
+    if (kind === 'donation') {
+      switchTab('donations');
+      return;
+    }
     navigate(`/dashboard/creer?type=${kind}`);
   };
 
@@ -923,7 +927,7 @@ export const OrganizerDashboard: React.FC<{
   ];
 
   const accountNav: { id: DashTab; label: string; icon: IconName }[] = [
-    { id: 'donations', label: 'Dons', icon: 'wallet' },
+    { id: 'donations', label: 'Dons / Cagnottes', icon: 'wallet' },
     { id: 'kyc', label: 'Identité (KYC)', icon: 'idCard' },
     { id: 'team', label: 'Équipe', icon: 'users' },
     { id: 'security', label: 'Sécurité', icon: 'shield' },
@@ -937,7 +941,7 @@ export const OrganizerDashboard: React.FC<{
     wallet: { eyebrow: 'Argent', title: 'Portefeuille' },
     payouts: { eyebrow: 'Argent', title: 'Retraits' },
     reports: { eyebrow: 'Argent', title: 'Rapports' },
-    donations: { eyebrow: 'Collecte solidaire', title: 'Dons' },
+    donations: { eyebrow: 'Collecte solidaire', title: 'Dons / Cagnottes' },
     kyc: { eyebrow: 'Compte', title: 'Identité (KYC)' },
     team: { eyebrow: 'Compte', title: 'Équipe' },
     security: { eyebrow: 'Compte', title: 'Sécurité & Profil' },
@@ -1410,6 +1414,22 @@ export const OrganizerDashboard: React.FC<{
                               </div>
                             </div>
                           </button>
+                          <button
+                            type="button"
+                            className="dash-popover-item"
+                            style={{ padding: '10px 12px', alignItems: 'flex-start' }}
+                            onClick={() => openCreatePage('donation')}
+                          >
+                            <span className="dash-pastel-icon is-donation" style={{ width: 34, height: 34, borderRadius: 10 }}>
+                              <Icon name="wallet" size={16} />
+                            </span>
+                            <div>
+                              <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>Don / Cagnotte</div>
+                              <div style={{ fontSize: '0.73rem', color: '#6B7280', fontWeight: 400, marginTop: 1 }}>
+                                Collectez des contributions et suivez-les
+                              </div>
+                            </div>
+                          </button>
                         </div>
                       )}
                     </>
@@ -1610,7 +1630,7 @@ export const OrganizerDashboard: React.FC<{
                       <div className="dash-kpi-value tabular-nums" style={{ fontSize: '1.6rem' }}>
                         {formatNumber(overview.kpis.paidOrdersCount)}
                       </div>
-                      <div className="dash-kpi-sub">votes et billetterie confondus</div>
+                      <div className="dash-kpi-sub">votes, billetterie et cagnottes confondus</div>
                     </div>
                   </div>
 
@@ -2087,7 +2107,7 @@ export const OrganizerDashboard: React.FC<{
                         <option value="all">Tous les services</option>
                         <option value="vote">Votes</option>
                         <option value="ticket">Billetterie</option>
-                        <option value="donation">Dons</option>
+                        <option value="donation">Dons / Cagnottes</option>
                       </select>
 
                       <select className="vl-select" value={salesStatus} onChange={(e) => setSalesStatus(e.target.value as typeof salesStatus)}>
@@ -2152,7 +2172,7 @@ export const OrganizerDashboard: React.FC<{
                           <strong className="tabular-nums">{formatMoney(ticketSalesTotal, 'XOF')}</strong>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span className="text-soft">Dons reçus</span>
+                          <span className="text-soft">Dons / Cagnottes reçus</span>
                           <strong className="tabular-nums">{formatMoney(donationSalesTotal, 'XOF')}</strong>
                         </div>
                       </div>
@@ -2186,7 +2206,7 @@ export const OrganizerDashboard: React.FC<{
                           <strong>{overview.commissionRates.ticket} %</strong>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <span className="text-soft">Dons</span>
+                          <span className="text-soft">Dons / Cagnottes</span>
                           <strong>{overview.commissionRates.donation} %</strong>
                         </div>
                       </div>
@@ -2600,7 +2620,7 @@ export const OrganizerDashboard: React.FC<{
                             <span className="dash-pastel-icon is-ticket" style={{ width: 32, height: 32, borderRadius: 9 }}>
                               <Icon name="wallet" size={15} />
                             </span>
-                            <span style={{ fontWeight: 600 }}>Dons reçus</span>
+                            <span style={{ fontWeight: 600 }}>Dons / Cagnottes reçus</span>
                           </div>
                           <strong className="tabular-nums">{formatMoney(donationSalesTotal, 'XOF')}</strong>
                         </div>
@@ -3182,7 +3202,7 @@ export const OrganizerDashboard: React.FC<{
           { id: 'home' as const, label: 'Accueil', icon: 'home' as const },
           { id: 'ticketing' as const, label: 'Billetterie', icon: 'ticket' as const },
           { id: 'votes' as const, label: 'Votes', icon: 'trophy' as const },
-          { id: 'donations' as const, label: 'Dons', icon: 'wallet' as const },
+          { id: 'donations' as const, label: 'Cagnottes', icon: 'wallet' as const },
           { id: 'scanner' as const, label: 'Scanner', icon: 'camera' as const },
         ]).map((item) => (
           <button

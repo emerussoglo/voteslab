@@ -1,1 +1,5 @@
 export const CONTACT_PHONE = '+229 01 41 51 64 89';
+
+export const VOTE_COMMISSION_PERCENT = 10;
+export const TICKET_COMMISSION_PERCENT = 8;
+export const DONATION_COMMISSION_PERCENT = 8;

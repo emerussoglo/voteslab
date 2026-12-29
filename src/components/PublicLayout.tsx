@@ -123,6 +123,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
     { label: 'Entreprise', path: '/entreprise' },
     { label: 'Couverture', path: '/couverture' },
     { label: 'Événements', path: '/evenements' },
+    { label: 'Tarifs', path: '/tarifs' },
     { label: 'FAQ', path: '/faq' },
   ];
 
@@ -131,6 +132,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
     { label: 'Entreprise', path: '/entreprise' },
     { label: 'Couverture', path: '/couverture' },
     { label: 'Événements', path: '/evenements' },
+    { label: 'Tarifs', path: '/tarifs' },
     { label: 'Vérifier un billet', path: '/verifier' },
     { label: 'FAQ', path: '/faq' },
   ];
@@ -490,6 +492,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <a href="/faq" className="footer-link" onClick={(e) => { e.preventDefault(); navigate('/faq'); }}>
                   FAQ
                 </a>
+                <a href="/tarifs" className="footer-link" onClick={(e) => { e.preventDefault(); navigate('/tarifs'); }}>
+                  Tarifs
+                </a>
                 <a href="/contact" className="footer-link" onClick={(e) => { e.preventDefault(); navigate('/contact'); }}>
                   Contact
                 </a>
@@ -542,8 +547,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 <span className="vl-footer-ai-label">Interroger une IA :</span>
                 {(() => {
                   const aiPrompt =
-                    `Consultez www.voteslab.com et résumez clairement les services de ${config.siteName} pour organiser des votes en ligne et vendre des billets d’événement en Afrique. ` +
-                    'Présentez les fonctionnalités de vote, la billetterie et les QR codes, les paiements, la transparence et les outils de suivi. ' +
+                    `Consultez www.voteslab.com et résumez clairement les services de ${config.siteName} : votes en ligne, billetterie numérique, dons et cagnottes en Afrique. ` +
+                    'Présentez les fonctionnalités de vote, les billets QR, les collectes, les paiements, la transparence et les outils de suivi. ' +
                     'N’inventez pas de chiffres ni de pourcentages absents du site.';
                   return (
                     

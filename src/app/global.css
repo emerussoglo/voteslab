@@ -4181,3 +4181,61 @@ textarea {
   font-weight: 700;
   text-align: right;
 }
+
+/* Tarifs & équipe */
+.tariff-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.tariff-card { border: 1px solid var(--line); border-radius: 22px; padding: 22px; background: var(--paper); box-shadow: var(--shadow-soft); }
+.tariff-card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.tariff-card-head h2 { font-size: 1.08rem; margin: 0; }
+.tariff-card-head strong { border-radius: 999px; background: var(--accent-tint); color: var(--accent-ink); padding: 8px 12px; }
+.tariff-kept { margin: 18px 0; color: var(--text-soft); }
+.tariff-kept strong { color: var(--ink); }
+.tariff-example { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: end; border-radius: 14px; background: var(--mist); padding: 14px; }
+.tariff-example span { grid-column: 1 / -1; font-size: 0.82rem; color: var(--text-soft); }
+.tariff-example div { display: grid; gap: 3px; }
+.tariff-example small { color: var(--text-soft); }
+.tariff-card ul { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.tariff-card li::before { content: '✓'; color: var(--ok); font-weight: 800; margin-right: 8px; }
+.tariff-withdrawal { margin: 18px auto 46px; max-width: 760px; text-align: center; color: var(--text-soft); }
+.tariff-simulator-wrap { max-width: 860px; margin: 0 auto 58px; }
+.commission-simulator { border: 1px solid var(--line); border-radius: 22px; padding: 22px; background: var(--paper); box-shadow: var(--shadow-soft); }
+.commission-tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+.commission-tabs button { border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--text-soft); padding: 9px 14px; font-weight: 700; cursor: pointer; }
+.commission-tabs button.is-active { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.commission-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.quick-amounts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.quick-amounts button { border: 1px solid var(--line); border-radius: 10px; background: var(--mist); padding: 8px 10px; cursor: pointer; }
+.commission-result { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+.commission-result div { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: 14px; padding: 13px; }
+.commission-result span { color: var(--text-soft); font-size: 0.78rem; }
+.commission-result strong { font-size: 1rem; }
+.commission-result .commission-net { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.commission-result .commission-net span { color: rgba(255,255,255,.68); }
+.commission-disclaimer { margin: 10px 0 0; color: var(--text-soft); font-size: 0.76rem; }
+.payment-countries-section { margin: 58px 0; }
+.payment-country-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.payment-country-card { border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: var(--paper); }
+.payment-country-name { display: flex; align-items: center; gap: 9px; }
+.payment-country-name span { font-size: 1.45rem; }
+.payment-country-card p { margin: 8px 0 0; color: var(--text-soft); font-size: 0.82rem; line-height: 1.5; }
+.international-methods { margin: 16px 0 0; text-align: center; }
+.tariff-faq { max-width: 860px; margin: 0 auto 58px; }
+.tariff-faq details { border-bottom: 1px solid var(--line); padding: 16px 0; }
+.tariff-faq summary { cursor: pointer; font-weight: 750; }
+.tariff-faq details p { color: var(--text-soft); line-height: 1.6; margin: 10px 0 0; }
+.tariff-cta { text-align: center; border-radius: 24px; background: var(--mist); padding: 38px 20px; }
+.tariff-cta h2 { margin: 0 0 18px; }
+.team-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 280px)); justify-content: center; gap: 16px; }
+.team-card { border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: var(--paper); box-shadow: var(--shadow-soft); }
+.team-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--mist); }
+.team-card div { padding: 16px; }
+.team-card h3 { margin: 0; font-size: 1rem; }
+.team-card p { margin: 5px 0 0; color: var(--text-soft); }
+.team-card a { display: inline-block; margin-top: 10px; color: var(--accent-ink); font-weight: 700; }
+@media (max-width: 820px) {
+  .tariff-cards, .payment-country-grid { grid-template-columns: 1fr; }
+  .commission-fields { grid-template-columns: 1fr; }
+  .commission-result { grid-template-columns: 1fr; }
+  .commission-simulator { padding: 16px; }
+  .tariff-example { grid-template-columns: 1fr 1fr; }
+}

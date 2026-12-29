@@ -12,7 +12,7 @@ function readCommissionPercent(name: string, fallback: number): number {
   return value;
 }
 
-export const VOTE_COMMISSION_PERCENT = readCommissionPercent('VOTE_COMMISSION_PERCENT', 12);
+export const VOTE_COMMISSION_PERCENT = readCommissionPercent('VOTE_COMMISSION_PERCENT', 10);
 export const TICKET_COMMISSION_PERCENT = readCommissionPercent('TICKET_COMMISSION_PERCENT', 8);
 export const DONATION_COMMISSION_PERCENT = readCommissionPercent('DONATION_COMMISSION_PERCENT', 8);
 export const PLATFORM_COMMISSION_BPS = VOTE_COMMISSION_PERCENT * 100;

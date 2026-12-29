@@ -110,7 +110,7 @@ export default function AdminEventsPage() {
             { value: 'all', label: 'Tous' },
             { value: 'vote', label: 'Votes' },
             { value: 'ticket', label: 'Billetteries' },
-            { value: 'donation', label: `Dons${pendingDonations ? ` (${pendingDonations})` : ''}` },
+            { value: 'donation', label: `Dons / Cagnottes${pendingDonations ? ` (${pendingDonations})` : ''}` },
           ].map((item) => (
             <button
               key={item.value}
@@ -139,7 +139,7 @@ export default function AdminEventsPage() {
                     {event.rejection_reason && <small>Motif : {event.rejection_reason}</small>}
                   </td>
                   <td>{event.organization_name}</td>
-                  <td>{event.type === 'donation' ? 'Dons' : event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</td>
+                  <td>{event.type === 'donation' ? 'Dons / Cagnottes' : event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</td>
                   <td><span className={`admin-status status-${event.status}`}>{statusLabel(event.status)}</span></td>
                   <td>{dateLabel(event.starts_at)}<small>au {dateLabel(event.ends_at)}</small></td>
                   <td>{Number(event.votes).toLocaleString('fr-FR')}</td>

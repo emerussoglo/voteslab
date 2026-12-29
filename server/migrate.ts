@@ -106,6 +106,14 @@ async function applySasPayMigration(): Promise<void> {
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_saspay_webhook_events_pending
     ON saspay_webhook_events (processed_at)`);
 
+  await db.execute({
+    sql: `UPDATE transactions_ledger
+          SET platform_commission = 0,
+              organizer_net = MAX(0, gross_amount - payment_fee),
+              commission_calculated = 1
+          WHERE platform_commission != 0 OR commission_calculated = 0`,
+  });
+
   const legacyRows = await db.execute({
     sql: `SELECT l.id, l.gross_amount, l.payment_fee, o.type
           FROM transactions_ledger l
@@ -113,19 +121,12 @@ async function applySasPayMigration(): Promise<void> {
           WHERE l.commission_calculated = 0`,
   });
   for (const row of legacyRows.rows) {
-    const percent =
-      row.type === 'ticket'
-        ? TICKET_COMMISSION_PERCENT
-        : row.type === 'donation'
-          ? DONATION_COMMISSION_PERCENT
-          : VOTE_COMMISSION_PERCENT;
-    const commission = Math.round((Number(row.gross_amount) * percent) / 100);
-    const organizerNet = Math.max(0, Number(row.gross_amount) - Number(row.payment_fee) - commission);
+    const organizerNet = Math.max(0, Number(row.gross_amount) - Number(row.payment_fee));
     await db.execute({
       sql: `UPDATE transactions_ledger
             SET platform_commission = ?, organizer_net = ?, commission_calculated = 1
             WHERE id = ? AND commission_calculated = 0`,
-      args: [commission, organizerNet, row.id],
+      args: [0, organizerNet, row.id],
     });
   }
 }

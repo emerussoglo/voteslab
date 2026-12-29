@@ -116,7 +116,7 @@ export default function AdminEventReviewPage({ params }: { params: Promise<{ id:
         <h2>Aperçu</h2>
         {event.cover_image && <img className="admin-event-cover" src={event.cover_image} alt={`Couverture de ${event.title}`} />}
         <dl className="admin-details">
-          <div><dt>Type</dt><dd>{event.type === 'donation' ? 'Campagne de dons' : event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</dd></div>
+          <div><dt>Type</dt>          <dd>{event.type === 'donation' ? 'Campagne de dons / cagnottes' : event.type === 'ticket' ? 'Billetterie' : event.type === 'vote' ? 'Vote' : 'Vote et billetterie'}</dd></div>
           <div><dt>Statut</dt><dd>{event.status}</dd></div>
           <div><dt>Pays / ville</dt><dd>{event.country} · {event.city || '—'}</dd></div>
           <div><dt>Catégorie</dt><dd>{event.category_tag || '—'}</dd></div>

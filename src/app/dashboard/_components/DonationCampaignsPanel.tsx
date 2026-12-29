@@ -5,6 +5,8 @@ import { apiFetch } from '../../../lib/api';
 import { formatDateShort, formatMoney, statusLabel } from '../../../lib/format';
 import { downloadPdfReport } from '../../../lib/pdf-export';
 import { uploadPublicImage } from '../../../lib/upload';
+import { CommissionSimulator } from '../../../components/CommissionSimulator';
+import { VOTE_COMMISSION_PERCENT, TICKET_COMMISSION_PERCENT, DONATION_COMMISSION_PERCENT } from '../../../../lib/constants';
 
 interface DonationCampaign {
   id: string;
@@ -221,6 +223,10 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
           <input type="checkbox" checked={allowCustomAmount} onChange={(event) => setAllowCustomAmount(event.target.checked)} />
           Autoriser un montant libre
         </label>
+        <div className="dash-card" style={{ padding: 14 }}>
+          <h3>Estimer mes revenus</h3>
+          <CommissionSimulator compact initialTab="donation" rates={{ vote: VOTE_COMMISSION_PERCENT, ticket: TICKET_COMMISSION_PERCENT, donation: DONATION_COMMISSION_PERCENT }} />
+        </div>
         <button type="submit" className="btn btn-dark" disabled={saving || !coverImage}>
           {saving ? 'Enregistrement…' : 'Créer le brouillon'}
         </button>
@@ -229,7 +235,7 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
 
       <section className="dash-card">
         <div className="dash-section-heading">
-          <div><div className="dash-eyebrow">Mes campagnes</div><h2>Campagnes et dons reçus</h2></div>
+          <div><div className="dash-eyebrow">Mes campagnes</div><h2>Campagnes et dons / cagnottes reçus</h2></div>
           <span className="pill-badge">{data.campaigns.length} campagne{data.campaigns.length === 1 ? '' : 's'}</span>
         </div>
         {loading ? <p className="text-soft">Chargement des campagnes…</p> : data.campaigns.length === 0 ? (

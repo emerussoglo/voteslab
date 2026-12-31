@@ -16,7 +16,7 @@ export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) =>
     { group: 'Votes', q: 'Comment sont confirmés les votes ?', a: 'Un vote n’est crédité qu’après confirmation du paiement par notification signée du partenaire.' },
     { group: 'Votes', q: 'Le classement est-il fiable ?', a: 'Les votes confirmés sont horodatés. L’organisateur peut contrôler l’affichage public depuis le tableau de bord.' },
     { group: 'Billetterie', q: 'Comment créer une billetterie ?', a: 'Choisissez « Billetterie », ajoutez les catégories de billets, les prix, les quotas et les dates, puis publiez.' },
-    { group: 'Billetterie', q: 'Que faire si un billet est perdu ?', a: 'L’organisateur peut rechercher la commande dans le tableau de bord. Selon les règles, il peut régénérer ou remplacer le billet.' },
+    { group: 'Billetterie', q: 'Que faire si un billet est perdu ?', a: 'Conservez le code ou le QR si possible. Sinon, contactez l’organisateur avec la référence de commande. Le remplacement dépend des règles de l’événement.' },
     { group: 'Billetterie', q: 'Un billet peut-il être scanné plusieurs fois ?', a: 'Non. Après le premier scan valide, le billet est marqué utilisé. Tout second passage est refusé.' },
     { group: 'Billetterie', q: 'Puis-je demander un remboursement ?', a: 'Le remboursement dépend des conditions de l’événement et du statut du paiement. Contactez l’organisateur ou le support.' },
     { group: 'Cagnottes / Dons', q: 'Comment lancer une cagnotte ?', a: 'Créez une campagne de dons depuis le tableau de bord, ajoutez son objectif et sa description, puis partagez le lien.' },
@@ -227,7 +227,7 @@ export const LegalPage: React.FC<{
             <strong>Éditeur :</strong> {config.legal.company} — {config.legal.address}. Contact : {config.legal.email}.
           </p>
           <p className="text-soft">
-            <strong>Finalité &amp; minimisation :</strong> {config.siteName} collecte uniquement le numéro de téléphone et, le cas échéant, l’adresse e-mail nécessaires à l’émission des reçus de vote et des billets numériques sécurisés.
+            <strong>Finalité &amp; minimisation :</strong> {config.siteName} collecte uniquement les informations nécessaires à l’émission des reçus de vote, des billets numériques et des confirmations de dons.
           </p>
           <p className="text-soft">
             <strong>Conservation &amp; sécurité :</strong> Les empreintes anti-fraude sont anonymisées par hachage cryptographique. Les billets numériques comportent une signature HMAC côté serveur vérifiée à chaque contrôle d’entrée.

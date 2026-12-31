@@ -595,7 +595,7 @@ export const HomePage: React.FC<{
                     Validation des transactions et traçabilité des opérations
                   </h3>
                 </div>
-              </div>
+              </div>  
 
               {/* Carte centrale proéminente : Vraie photo conseillère support */}
               <div className="security-card security-card-center">

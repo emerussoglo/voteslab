@@ -2,7 +2,6 @@
 
 import React from 'react';
 import { CommissionSimulator } from '../components/CommissionSimulator';
-import { PAYMENT_COUNTRIES, INTERNATIONAL_METHODS } from '../lib/paymentCountries';
 import { VOTE_COMMISSION_PERCENT, TICKET_COMMISSION_PERCENT, DONATION_COMMISSION_PERCENT } from '../../lib/constants';
 import { usePublicRuntime } from '@/hooks/usePublicRuntime';
 
@@ -64,15 +63,11 @@ export const TariffsPage: React.FC = () => {
               <p className="dash-eyebrow">Pays et moyens de paiement</p>
               <h2>Pays et moyens de paiement acceptés</h2>
             </div>
-            <div className="payment-country-grid">
-              {PAYMENT_COUNTRIES.map((country) => (
-                <article className="payment-country-card" key={country.code}>
-                  <div className="payment-country-name"><span aria-hidden="true">{country.flag}</span><strong>{country.name}</strong></div>
-                  <p>{country.methods.join(' · ')}</p>
-                </article>
-              ))}
+            <div style={{ textAlign: 'center' }}>
+              <a href="/couverture" className="btn btn-dark" onClick={(e) => { e.preventDefault(); runtime.navigate('/couverture'); }}>
+                Voir les pays couverts
+              </a>
             </div>
-            <p className="international-methods"><strong>International :</strong> {INTERNATIONAL_METHODS.join(' · ')}</p>
           </section>
 
           <section className="tariff-faq">

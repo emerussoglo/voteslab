@@ -464,10 +464,14 @@ async function processConfirmedPayment(
       Number(meta.quantity) < 1 ||
       !meta.candidateId)
   ) {
-    await db.execute({
-      sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
-      args: [orderId],
-    });
+    const retryableSasPayFailure =
+      error instanceof SasPayApiError && (error.status === 504 || error.status >= 500);
+    if (!retryableSasPayFailure) {
+      await db.execute({
+        sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
+        args: [orderId],
+      });
+    }
     return { ok: false, status: 'failed', reason: 'voting_closed' };
   }
   if (order.type === 'vote') {
@@ -1057,7 +1061,7 @@ export function createApiRouter(): express.Router {
     const siteName = SITE_NAME;
     const countries = await getSetting('countries', DEFAULT_COUNTRIES);
     const legal = await getSetting('legal_texts', {
-      company: `${siteName} Afrique SAS`,
+      company: siteName,
       email: 'contactvoteslab@gmail.com',
       phone: CONTACT_PHONE,
       address: 'Cotonou, Bénin',
@@ -2018,7 +2022,10 @@ export function createApiRouter(): express.Router {
         args: [orderId],
       });
       if (error instanceof SasPayApiError) {
-        res.status(error.status).json({ error: error.userMessage() });
+        res.status(retryableSasPayFailure ? 503 : error.status).json({
+          error: error.userMessage(),
+          orderId,
+        });
         return;
       }
       if (error instanceof Error && error.message.startsWith('NEXT_PUBLIC_SITE_URL')) {
@@ -2111,9 +2118,8 @@ export function createApiRouter(): express.Router {
         });
         return;
       }
-      if (order.status === 'pending') {
-        res.status(409).json({ error: 'La création de la session de paiement est encore en cours. Réessayez.' });
-        return;
+      if (order.status === 'pending' && !order.saspay_checkout_url) {
+        // Continue: create a new session only when no pending checkout URL is stored.
       }
     }
 
@@ -2607,14 +2613,14 @@ export function createApiRouter(): express.Router {
   });
 
   router.post('/contact', async (req, res) => {
-    const { name, email, phone, message } = req.body || {};
+    const { name, email, phone, subject, message } = req.body || {};
     if (!name || !message) {
       res.status(400).json({ error: 'Nom et message requis.' });
       return;
     }
     await db.execute({
       sql: `INSERT INTO notifications (id, recipient, channel, template, payload_json, status, created_at) VALUES (?, 'contactvoteslab@gmail.com', 'email', 'contact_support', ?, 'received', ?)`,
-      args: [generateId('ntf'), JSON.stringify({ name, email, phone, message }), new Date().toISOString()],
+      args: [generateId('ntf'), JSON.stringify({ name, email, phone, subject, message }), new Date().toISOString()],
     });
     res.json({ ok: true });
   });

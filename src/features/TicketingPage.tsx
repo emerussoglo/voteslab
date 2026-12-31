@@ -158,6 +158,7 @@ export const TicketingPage: React.FC<{
       setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
+      if (err instanceof ApiError && typeof err.details?.orderId === 'string') setOrderId(err.details.orderId);
       setError((err as Error).message);
     } finally {
       setLoading(false);
@@ -300,6 +301,11 @@ export const TicketingPage: React.FC<{
               {error && (
                 <div style={{ padding: 12, borderRadius: 14, backgroundColor: 'var(--danger-tint)', color: 'var(--danger)', fontSize: '0.9rem' }}>
                   {error}
+                  {orderId && error.includes('momentanément indisponible') && (
+                    <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 10 }} onClick={() => void handleRetry()}>
+                      Réessayer
+                    </button>
+                  )}
                 </div>
               )}
               <div className="vl-field">

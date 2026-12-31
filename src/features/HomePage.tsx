@@ -12,57 +12,6 @@ const ARTICLE_IMAGES = [
   '/src/assets/images/about_team_tablet_1796506599509.jpg',
 ]; 
 
-const TESTIMONIALS = [
-  {
-    id: 't1',
-    name: 'Mireille Adébayo',
-    role: 'Directrice de gala · Abidjan Awards',
-    avatar: '/src/assets/images/candidate_portrait_a_1796410277264.jpg',
-    quote:
-      "Pour notre troisième édition, nous redoutions les pics de trafic en fin de soirée. VotesLab a encaissé plus de 42 000 voix via Wave et Orange Money sans aucun ralentissement, avec un suivi limpide pour nos huissiers.",
-  },
-  {
-    id: 't2',
-    name: 'Merwane SAGBO',
-    role: 'Promoteur culturel · Cotonou Live',
-    avatar: '/src/assets/images/candidate_portrait_b_1796410277886.jpg',
-    quote:
-      "Ce qui a tout changé pour notre équipe, c'est la transparence des frais et le contrôle d'accès par QR code le jour du spectacle. Nos spectateurs ont reçu leurs billets instantanément et les retraits ont suivi sans friction.",
-  },
-  {
-    id: 't3',
-    name: 'Aminata Diop',
-    role: 'Coordinatrice · Dakar Talents',
-    avatar: '/src/assets/images/security_support_agent_1796506598335.jpg',
-    quote:
-      "Les candidats partagent directement leur fiche officielle avec leur lien dédié et le classement s'actualise en temps réel. L'accompagnement du support pendant la grande finale a vraiment fait la différence.",
-  },
-  {
-    id: 't4',
-    name: 'Sébastien Gbaguidi',
-    role: 'Président · Miss Campus Afrique',
-    avatar: '/src/assets/images/about_team_meeting_1796506599133.jpg',
-    quote:
-      "Le vote mixte gratuit et payant nous a permis d'impliquer tous les étudiants dès l'ouverture, tout en finançant la cérémonie grâce aux packs de voix. L'interface mobile est rapide même sur connexion 3G.",
-  },
-  {
-    id: 't5',
-    name: 'Chantal Nguema',
-    role: 'Productrice · Festival Urban Beat',
-    avatar: '/src/assets/images/candidate_portrait_a_1796410277264.jpg',
-    quote:
-      "Nous avons combiné la vente de pass VIP et le concours du meilleur espoir sur la même plateforme. Avoir toutes les statistiques et nos reversements au même endroit fait gagner des heures précieuses.",
-  },
-  {
-    id: 't6',
-    name: 'Ousmane Traoré',
-    role: 'Fondateur · Trophee Jeunesse',
-    avatar: '/src/assets/images/candidate_portrait_b_1796410277886.jpg',
-    quote:
-      "Nos partenaires appréciaient surtout la possibilité de masquer temporairement le classement avant la remise des prix. Tout est paramétrable en deux clics et l'export des rapports comptables est immédiat.",
-  },
-];
-
 export interface EventSummary {
   id: string;
   slug: string;
@@ -279,16 +228,16 @@ export const HomePage: React.FC<{
 
   const featuredStrip = (data?.events || []).slice(0, 3);
 
-  const headlineWords = ['Votez', 'et', 'réservez', 'vos', 'billets', 'en', 'Afrique.'];
+  const headlineWords = ['Organisez', 'des', 'votes,', 'vendez', 'des', 'billets,', 'lancez', 'des', 'cagnottes.'];
 
   const benefits = [
-    { icon: 'shield', title: 'Paiement sécurisé', text: 'Mobile Money ou carte sur un checkout sécurisé.' },
+    { icon: 'shield', title: 'Paiement sécurisé', text: 'Mobile Money ou carte via un checkout hébergé par un partenaire agréé.' },
     { icon: 'rocket', title: 'Mise en place rapide', text: 'Créez et publiez votre campagne en quelques étapes.' },
     { icon: 'chart', title: 'Résultats transparents', text: 'Suivez les résultats selon les règles de votre événement.' },
     { icon: 'share', title: 'Partage facile', text: 'Un lien direct vers l’événement ou un candidat.' },
     { icon: 'qr', title: 'Billets QR', text: 'Billets numériques et scan pour contrôler les entrées.' },
-    { icon: 'bell', title: 'Notifications e-mail', text: 'Confirmations et informations clés envoyées par e-mail.' },
-    { icon: 'wallet', title: 'Dons intégrés', text: 'Collectez les dons et suivez les contributions.' },
+    { icon: 'bell', title: 'Notifications fiables', text: 'Confirmations de paiement vérifiées par notification signée.' },
+    { icon: 'wallet', title: 'Dons intégrés', text: 'Votes, billets ou cagnottes : suivez les contributions depuis un seul tableau de bord.' },
     { icon: 'idCard', title: 'Organisateurs vérifiés', text: 'La vérification renforce la confiance dans les organisateurs.' },
   ] as const;
 
@@ -345,22 +294,27 @@ export const HomePage: React.FC<{
             </h1>
 
             <p className="text-on-ink-soft" style={{ fontSize: '1.02rem', maxWidth: 560, lineHeight: 1.58 }}>
-              La plateforme panafricaine pour les votes en ligne, la billetterie numérique QR, les dons et les cagnottes, avec des paiements Mobile Money et cartes.
+              Créez votre concours avec vote en ligne, votre billetterie avec billets QR ou votre collecte de dons. Partagez un lien, encaissez par Mobile Money ou carte et suivez tout depuis un seul tableau de bord.
             </p>
 
             <div className="vl-hero-actions">
-              <a href="#evenements-en-cours" className="btn btn-light" style={{ minHeight: 46, padding: '10px 24px' }}>
-                Voter maintenant
+              <button type="button" className="btn btn-light" style={{ minHeight: 46, padding: '10px 24px' }} onClick={() => navigate('/inscription')}>
+                Créer mon événement
                 <Icon name="arrowRight" size={16} />
-              </a>
+              </button>
               <button
                 type="button"
                 className="btn btn-secondary-dark"
                 style={{ minHeight: 46, padding: '10px 24px' }}
-                onClick={() => navigate('/inscription')}
+                onClick={() => navigate('/evenements')}
               >
-                Organiser mon événement
+                Voir les événements en cours
               </button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 18 }}>
+              {['Votes en ligne', 'Billetterie QR', 'Dons / Cagnottes'].map((label) => (
+                <span key={label} className="pill-badge" style={{ background: 'rgba(255,255,255,.08)', color: '#fff', border: '1px solid rgba(255,255,255,.16)' }}>{label}</span>
+              ))}
             </div>
           </div>
 
@@ -579,7 +533,7 @@ export const HomePage: React.FC<{
             <div className="vl-benefits-heading">
               <p className="dash-eyebrow">Une plateforme, plusieurs usages</p>
               <h2>Pourquoi choisir VotesLab</h2>
-              <p>Les outils essentiels pour organiser, mobiliser et accueillir votre communauté.</p>
+              <p>Votes, billets QR et cagnottes réunis dans un seul tableau de bord.</p>
             </div>
           </Reveal>
           <div className="vl-benefits-grid">
@@ -596,8 +550,8 @@ export const HomePage: React.FC<{
           <Reveal>
             <div className="vl-benefits-cta">
               <div>
-                <span>Votre prochain événement commence ici</span>
-                <h3>Prêt à vous lancer ?</h3>
+                <span>Votre prochain concours, spectacle ou collecte commence ici</span>
+                <h3>Votes, billets ou dons : lancez votre événement.</h3>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => navigate('/inscription')}>
                 Organiser mon événement <Icon name="arrowRight" size={17} />
@@ -647,13 +601,13 @@ export const HomePage: React.FC<{
               <div className="security-card security-card-center">
                 <img
                   src="/img/assist-voteslab.jpg"
-                  alt="Conseillère d'assistance client 24h/24 et 7j/7"
+                  alt="Conseillère d'assistance VotesLab"
                   loading="lazy"
                   referrerPolicy="no-referrer"
                 />
                 <div className="security-card-center-overlay">
                   <h3 style={{ fontSize: '1.22rem', color: '#FFFFFF', lineHeight: 1.26 }}>
-                    Assistance par le canal de contact de VotesLab
+                    Assistance par email et téléphone, réponse sous 24 h
                   </h3>
                 </div>  
               </div>
@@ -662,14 +616,14 @@ export const HomePage: React.FC<{
               <div className="security-card">
                 <img
                   src="/src/assets/images/security_shield_3d_1796506597863.jpg"
-                  alt="Bouclier 3D symbolisant le chiffrement et la confidentialité"
+                  alt="Bouclier 3D symbolisant la sécurité des paiements"
                   className="security-card-img"
                   loading="lazy"
                   referrerPolicy="no-referrer"
                 />
                 <div className="security-card-top-scrim">
                   <h3 style={{ fontSize: '1.18rem', color: '#FFFFFF', maxWidth: 230, lineHeight: 1.25 }}>
-                    Chiffrement et confidentialité de premier plan
+                    Paiement sécurisé via un partenaire agréé
                   </h3>
                 </div>
               </div>
@@ -683,9 +637,9 @@ export const HomePage: React.FC<{
         <div className="container">
           <Reveal>
             <div className="section-header-center">
-              <h2>Nos partenaires</h2>
+              <h2>Ils nous soutiennent</h2>
               <p className="text-soft" style={{ fontSize: '0.95rem' }}>
-                Opérateurs Mobile Money, banques, studios et comités qui font confiance à {config.siteName}.
+                Organismes et partenaires qui soutiennent VotesLab.
               </p>
             </div>
           </Reveal>
@@ -706,35 +660,40 @@ export const HomePage: React.FC<{
           <Reveal>
             <div className="section-header-center">
               <h2>La confiance en chiffres</h2>
-              <p className="text-soft" style={{ fontSize: '0.95rem' }}>
-                Une infrastructure éprouvée lors des plus grands concours et cérémonies.
-              </p>
             </div>
             <div className="stats-grid">
-              <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
-                <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Votes vérifiés</div>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data.stats.totalVotes} animate={false} />
+              {data.stats.totalVotes > 0 && (
+                <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
+                  <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Votes vérifiés</div>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
+                    <AnimatedCounter target={data.stats.totalVotes} animate={false} />
+                  </div>
                 </div>
-              </div>
-              <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
-                <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Événements</div>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data.stats.totalEvents} animate={false} />
+              )}
+              {data.stats.totalEvents > 0 && (
+                <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
+                  <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Événements</div>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
+                    <AnimatedCounter target={data.stats.totalEvents} animate={false} />
+                  </div>
                 </div>
-              </div>
-              <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
-                <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Pays couverts</div>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data.stats.totalCountries} animate={false} />
+              )}
+              {data.stats.totalCountries > 0 && (
+                <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
+                  <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Pays couverts</div>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
+                    <AnimatedCounter target={data.stats.totalCountries} animate={false} />
+                  </div>
                 </div>
-              </div>
-              <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
-                <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Billets QR émis</div>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
-                  <AnimatedCounter target={data.stats.totalTickets} animate={false} />
+              )}
+              {data.stats.totalTickets > 0 && (
+                <div className="vl-card" style={{ padding: 22, textAlign: 'center' }}>
+                  <div className="text-soft" style={{ fontSize: '0.86rem', fontWeight: 600 }}>Billets QR émis</div>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 800, marginTop: 6 }}>
+                    <AnimatedCounter target={data.stats.totalTickets} animate={false} />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </Reveal>
         </div>
@@ -748,7 +707,7 @@ export const HomePage: React.FC<{
               <span className="vl-eyebrow">COMMENT ÇA MARCHE</span>
               <h2 style={{ color: '#FFFFFF' }}>Simple pour les votants, fiable pour les organisateurs</h2>
               <p style={{ fontSize: '0.96rem', color: 'rgba(255, 255, 255, 0.68)' }}>
-                Trois étapes simples pour voter ou obtenir votre billet certifié.
+                Trois étapes simples pour participer à un vote, obtenir un billet ou soutenir une cagnotte.
               </p>
             </div>
 
@@ -756,8 +715,8 @@ export const HomePage: React.FC<{
               {[
                 {
                   num: '01',
-                  title: 'Choisir son candidat ou billet',
-                  text: 'Sélectionnez un nominé ou votre pass et lancez le vote en quelques secondes depuis mobile ou ordinateur.',
+                  title: 'Choisir son événement',
+                  text: 'Sélectionnez un concours, une billetterie ou une cagnotte depuis votre téléphone ou ordinateur.',
                 },
                 {
                   num: '02',
@@ -766,8 +725,8 @@ export const HomePage: React.FC<{
                 },
                 {
                   num: '03',
-                  title: 'Confirmation immédiate',
-                  text: 'Les voix sont créditées dès validation opérateur et les billets QR signés sont émis sans délai.',
+                  title: 'Confirmation après validation',
+                  text: 'Les votes, billets ou dons sont confirmés après validation du paiement. Les billets QR sont ensuite disponibles.',
                 },
               ].map((step) => (
                 <div key={step.num} className="vl-step-item">
@@ -785,75 +744,24 @@ export const HomePage: React.FC<{
         </div>
       </section>
 
-      {/* 8. TÉMOIGNAGES ORGANISATEURS (--mist, titres centrés + carrousel horizontal) */}
+      {/* Événements publiés */}
+      {data.events.length > 0 && (
       <section className="section section-mist">
         <div className="container">
           <Reveal>
             <div className="vl-testimonials-header">
-              <span className="vl-eyebrow">TÉMOIGNAGES</span>
-              <h2>Ils organisent avec {config.siteName}</h2>
+              <span className="vl-eyebrow">NOS ÉVÉNEMENTS</span>
+              <h2>Événements publiés sur {config.siteName}</h2>
             </div>
 
-            <div
-              className="vl-testimonials-marquee"
-              role="region"
-              aria-label="Témoignages des organisateurs, défilement automatique"
-              tabIndex={0}
-            >
-              <div className="vl-testimonials-track">
-                <div className="vl-testimonials-group">
-                  {TESTIMONIALS.map((t) => (
-                    <article key={t.id} className="vl-testimonial-card">
-                      <div>
-                        <div className="vl-testimonial-quote-mark" aria-hidden="true">&ldquo;</div>
-                        <p className="vl-testimonial-text">{t.quote}</p>
-                      </div>
-
-                      <div className="vl-testimonial-author">
-                        <img
-                          src={t.avatar}
-                          alt={t.name}
-                          className="vl-testimonial-avatar"
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--ink)' }}>{t.name}</div>
-                          <div className="text-soft" style={{ fontSize: '0.8rem' }}>{t.role}</div>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-                <div className="vl-testimonials-group vl-testimonials-group--duplicate" aria-hidden="true">
-                  {TESTIMONIALS.map((t) => (
-                    <article key={t.id} className="vl-testimonial-card">
-                      <div>
-                        <div className="vl-testimonial-quote-mark" aria-hidden="true">&ldquo;</div>
-                        <p className="vl-testimonial-text">{t.quote}</p>
-                      </div>
-
-                      <div className="vl-testimonial-author">
-                        <img
-                          src={t.avatar}
-                          alt=""
-                          className="vl-testimonial-avatar"
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--ink)' }}>{t.name}</div>
-                          <div className="text-soft" style={{ fontSize: '0.8rem' }}>{t.role}</div>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              </div>
+            <div className="events-grid">
+              {data.events.slice(0, 3).map((ev) => (
+                <EventCard key={ev.id} ev={ev} onOpen={(slug) => navigate(ev.type === 'donation' ? `/don/${slug}` : `/e/${slug}`)} />
+              ))}
             </div>
           </Reveal>
         </div>
-      </section>
+      </section>)}
 
       {/* 8. ARTICLES RÉCENTS (--paper, déplacés avant le Call-to-Action, avec visuels) */}
       {data?.blogPosts && data.blogPosts.length > 0 && (
@@ -944,11 +852,11 @@ export const HomePage: React.FC<{
               </h2>
 
               <p className="vl-cta-sub">
-                Créez votre campagne de vote en ligne ou votre billetterie QR en quelques minutes. Encaissements Mobile Money automatisés et retraits rapides.
+                Créez un concours avec vote en ligne, une billetterie QR ou une cagnotte. Encaissez par Mobile Money ou carte. Les retraits sont traités sur demande après vérification.
               </p>
 
               <button type="button" className="vl-cta-btn" onClick={() => navigate('/inscription')}>
-                <span>Créer mon compte</span>
+                <span>Créer mon événement</span>
                 <Icon name="arrowRight" size={17} />
               </button>
             </div>

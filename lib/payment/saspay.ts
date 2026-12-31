@@ -80,7 +80,7 @@ export class SasPayApiError extends Error {
     if (this.status === 401) {
       return 'La configuration SasPay est invalide. Contactez le support.';
     }
-    return 'Le service de paiement SasPay est momentanément indisponible. Réessayez dans quelques instants.';
+    return 'Le paiement est momentanément indisponible, réessayez dans un instant';
   }
 }
 
@@ -110,17 +110,37 @@ async function request(
   path: string,
   secretKey: string,
   init: RequestInit = {},
+  retryCount = 0,
 ): Promise<SasPayApiResponse> {
   const baseUrl = apiUrl(secretKey);
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...init,
-    cache: 'no-store',
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...init.headers,
-    },
-  });
+  let response: Response;
+  while (true) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      response = await fetch(`${baseUrl}${path}`, {
+        ...init,
+        cache: 'no-store',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+          ...init.headers,
+        },
+      });
+      break;
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'AbortError';
+      const retryable = timedOut || (error instanceof Error && error.message.includes('fetch failed'));
+      if (!retryable || retryCount >= 2) {
+        throw new SasPayApiError(504, 'TIMEOUT', 'Le paiement est momentanément indisponible, réessayez dans un instant', '');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400 * (retryCount + 1)));
+      return request(path, secretKey, init, retryCount + 1);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const text = await response.text();
   let decoded: unknown = {};
   try {
@@ -141,6 +161,10 @@ async function request(
       status: response.status,
       responseBody: text,
     });
+    if ((response.status >= 500 || response.status === 408) && retryCount < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * (retryCount + 1)));
+      return request(path, secretKey, init, retryCount + 1);
+    }
     const body = isRecord(decoded) ? decoded : {};
     const data = isRecord(body.data) ? body.data : body;
     throw new SasPayApiError(

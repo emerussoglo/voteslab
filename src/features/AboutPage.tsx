@@ -12,12 +12,10 @@ export const AboutPage: React.FC<{
       <section className="vl-page-hero" style={{ paddingBottom: 'clamp(2.8rem, 6vw, 4.5rem)' }}>
         <div className="container">
           <div className="vl-page-hero-inner" style={{ maxWidth: 680 }}>
-            <h1>Une infrastructure de vote moderne pour l&apos;Afrique</h1>
+            <h1>VotesLab, une plateforme simple pour vos événements</h1>
             <p className="text-on-ink-soft" style={{ fontSize: '0.98rem', maxWidth: 560, lineHeight: 1.6 }}>
-              {config.siteName} est la plateforme de vote électronique et de billetterie de référence en Afrique, conçue
-              pour les événements modernes qui exigent des expériences sécurisées, transparentes et accessibles. Nous
-              accompagnons les organisateurs, les nominés et le public en Afrique de l&apos;Ouest, centrale et dans la
-              diaspora avec un vote en ligne, Mobile Money et billetterie QR fluide.
+              {config.siteName} aide les organisateurs à créer des concours avec vote en ligne, des billetteries avec billets QR
+              et des collectes de dons ou cagnottes. Le public partage un lien, paie par Mobile Money ou carte et reçoit une confirmation.
             </p>
             <button
               type="button"
@@ -25,44 +23,10 @@ export const AboutPage: React.FC<{
               style={{ marginTop: 6 }}
               onClick={() => navigate('/contact')}
             >
-              Contacter l&apos;équipe commerciale
+              Nous contacter
             </button>
           </div>
 
-          <div className="about-collage">
-            <div className="about-collage-item">
-              <img
-                src="/src/assets/images/about_team_meeting_1796506599133.jpg"
-                alt="Équipe produit et opérations en réunion"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-
-            <div className="about-collage-item">
-              <img
-                src="/src/assets/images/about_team_tablet_1796506599509.jpg"
-                alt="Ingénieurs analysant les résultats en direct sur tablette"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-
-            <div className="about-collage-stack">
-              <div className="about-collage-item">
-                <img
-                  src="/src/assets/images/event_tech_summit_1796410278121.jpg"
-                  alt="Conférence et cérémonie événementielle en Afrique"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-              <div className="about-collage-item">
-                <img
-                  src="/src/assets/images/about_mission_laptop_1796506599683.jpg"
-                  alt="Collaboration technique sur ordinateur portable"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -71,11 +35,9 @@ export const AboutPage: React.FC<{
         <div className="container">
           <div style={{ paddingTop: 12, paddingBottom: 'clamp(3rem, 6vw, 5rem)' }}>
             <p className="about-statement">
-              Des concours de beauté et cérémonies de récompenses aux campagnes médias, écoles, clubs et expériences en
-              direct, {config.siteName} fait compter chaque vote et chaque voix grâce à une technologie de niveau
-              professionnel, pensée pour la confiance, la participation, la montée en charge et la maîtrise financière.{' '}
+              {config.siteName} rassemble les votes, les billets QR et les dons dans un seul outil.{' '}
               <span className="about-statement-muted">
-                Nous proposons également le suivi en direct, la billetterie numérique QR et les dons-cagnottes, avec des paiements Mobile Money et cartes selon les pays.
+                Organisateurs et participants suivent les informations utiles depuis des pages simples.
               </span>
             </p>
           </div>
@@ -83,30 +45,17 @@ export const AboutPage: React.FC<{
           <div className="about-mission-grid">
             <div>
               <h2 style={{ fontSize: 'clamp(1.75rem, 3vw, 2.35rem)', marginBottom: 16, lineHeight: 1.15 }}>
-                Notre mission : rendre le vote simple, fiable et accessible à tous
+                Notre mission : rendre les événements faciles à organiser et accessibles
               </h2>
               <p className="text-soft" style={{ fontSize: '0.95rem', lineHeight: 1.65, marginBottom: 14 }}>
-                {config.siteName} existe pour aider les organisations à proposer des expériences de vote dignes de
-                confiance. Nous associons une conception produit intuitive, des paiements Mobile Money et cartes
-                pratiques, des systèmes attentifs à la fraude et une visibilité en temps réel, afin que les
-                organisateurs gèrent le vote sereinement et que le public participe sans friction.
+                {config.siteName} existe pour aider les organisations à lancer leurs événements sans outil compliqué.
+                Nous réunissons la création, le paiement, la confirmation et le suivi.
               </p>
               <p className="text-soft" style={{ fontSize: '0.95rem', lineHeight: 1.65 }}>
-                Notre ambition est d&apos;élever le niveau du vote numérique, de la billetterie et des collectes en Afrique en
-                facilitant la participation, en renforçant la transparence et en offrant aux organisateurs
-                d&apos;événements une plateforme qui soutient l&apos;engagement, les revenus et la fiabilité
-                opérationnelle à chaque étape du parcours.
+                Notre ambition est de faciliter la participation, la transparence et la gestion des recettes pour les organisateurs.
               </p>
             </div>
 
-            <div style={{ borderRadius: 24, overflow: 'hidden', border: '1px solid var(--line)' }}>
-              <img
-                src="/src/assets/images/about_mission_laptop_1796506599683.jpg"
-                alt="Équipe vérifiant les statistiques de vote en direct"
-                style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover' }}
-                referrerPolicy="no-referrer"
-              />
-            </div>
           </div>
         </div>
       </section>
@@ -116,7 +65,7 @@ export const AboutPage: React.FC<{
         <div className="container" style={{ maxWidth: 960 }}>
           <div className="about-principles-top">
             <h2 style={{ fontSize: 'clamp(1.75rem, 3vw, 2.4rem)', color: '#FFFFFF', lineHeight: 1.15 }}>
-              Une plateforme de vote conçue pour la crédibilité
+              Trois engagements simples
             </h2>
             <p className="text-on-ink-soft" style={{ fontSize: '0.94rem', lineHeight: 1.6 }}>
               {config.siteName} construit ses outils autour de trois principes simples :
@@ -129,8 +78,7 @@ export const AboutPage: React.FC<{
                 La confiance dès la conception
               </h3>
               <p className="text-on-ink-soft" style={{ fontSize: '0.88rem', lineHeight: 1.6 }}>
-                Nous misons sur la transparence, la confirmation par webhook signé, la traçabilité et la confiance dans
-                chaque expérience de vote et de billetterie.
+                La confirmation des paiements repose sur une notification signée. Les organisateurs peuvent être vérifiés.
               </p>
             </div>
 
@@ -139,7 +87,7 @@ export const AboutPage: React.FC<{
                 L&apos;excellence opérationnelle
               </h3>
               <p className="text-on-ink-soft" style={{ fontSize: '0.88rem', lineHeight: 1.6 }}>
-                Nous aidons les organisateurs à mener des campagnes de vote, des ventes de billets et des collectes grâce à un tableau de bord et des outils de suivi.
+                Un tableau de bord réunit les votes, les billets et les dons.
               </p>
             </div>
 
@@ -148,8 +96,7 @@ export const AboutPage: React.FC<{
                 L&apos;accès à grande échelle
               </h3>
               <p className="text-on-ink-soft" style={{ fontSize: '0.88rem', lineHeight: 1.6 }}>
-                Nous élargissons la participation grâce au Mobile Money local et aux cartes internationales, pour que
-                davantage de personnes puissent voter, où qu&apos;elles soient.
+                Mobile Money ou carte, selon les pays couverts, pour participer depuis un téléphone ou un ordinateur.
               </p>
             </div>
           </div>
@@ -194,13 +141,11 @@ export const AboutPage: React.FC<{
             }}
           >
             <h2 style={{ fontSize: 'clamp(1.9rem, 3.6vw, 2.7rem)', lineHeight: 1.12 }}>
-              Construisez l&apos;avenir du vote avec nous
+              Une question sur VotesLab ?
             </h2>
 
             <p className="text-soft" style={{ fontSize: '0.94rem', lineHeight: 1.6, maxWidth: 460 }}>
-              Nous bâtissons la prochaine génération d&apos;infrastructures de vote fiables pour l&apos;Afrique. Si la
-              qualité produit, la fiabilité, l&apos;accessibilité et une technologie qui a du sens vous tiennent à
-              cœur, écrivez-nous.
+              Écrivez-nous pour une question sur les votes, la billetterie, les cagnottes ou votre compte.
             </p>
 
             <button
@@ -209,7 +154,7 @@ export const AboutPage: React.FC<{
               style={{ marginTop: 6 }}
               onClick={() => navigate('/contact')}
             >
-              Écrivez-nous <span aria-hidden="true">›</span>
+              Nous contacter <span aria-hidden="true">›</span>
             </button>
           </div>
         </div>

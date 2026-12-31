@@ -7,7 +7,7 @@ import { GlobalCookieConsent } from '../components/GlobalCookieConsent';
 import './global.css';
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://voteslab.com'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://voteslab.com'),
 
   title: {
     default: 'VotesLab — Votes, billetterie et dons-cagnottes',
@@ -45,6 +45,17 @@ export const metadata: Metadata = {
     siteName: 'VotesLab',
     locale: 'fr_FR',
     type: 'website',
+    url: process.env.NEXT_PUBLIC_SITE_URL || 'https://voteslab.com',
+    images: [{ url: `${process.env.NEXT_PUBLIC_SITE_URL || 'https://voteslab.com'}/assets/share/voteslab-share-1200x630.png`, width: 1200, height: 630, alt: 'VotesLab' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'VotesLab — Votes, billetterie et dons-cagnottes',
+    description: 'Organisez des votes, vendez des billets QR ou lancez une cagnotte.',
+    images: [`${process.env.NEXT_PUBLIC_SITE_URL || 'https://voteslab.com'}/assets/share/voteslab-share-1200x630.png`],
+  },
+  alternates: {
+    canonical: process.env.NEXT_PUBLIC_SITE_URL || 'https://voteslab.com',
   },
 
   robots: {

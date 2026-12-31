@@ -2,7 +2,7 @@ export const DEFAULT_SITE_NAME =
   process.env.NEXT_PUBLIC_SITE_NAME || 'VotesLab';
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(message: string, public readonly status: number, public readonly details?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
   }
@@ -48,7 +48,7 @@ export async function apiFetch<T = unknown>(url: string, options: RequestInit = 
     ) {
       window.location.replace('/connexion?expired=1');
     }
-    throw new ApiError(errorData.error || `Erreur serveur (${res.status})`, res.status);
+    throw new ApiError(errorData.error || `Erreur serveur (${res.status})`, res.status, data as Record<string, unknown>);
   }
   return data as T;
 }

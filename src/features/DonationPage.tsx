@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, ApiError } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { Icon } from '../components/Icons';
 import { PegtopLoader } from '../components/PegtopLoader';
@@ -135,6 +135,7 @@ export const DonationPage: React.FC<{
       setInstructions(result.instructions);
       setPaymentFailed(false);
     } catch (err) {
+      if (err instanceof ApiError && typeof err.details?.orderId === 'string') setOrderId(err.details.orderId);
       setError(err instanceof Error ? err.message : 'Le paiement n’a pas pu être démarré.');
     } finally {
       setBusy(false);
@@ -289,7 +290,12 @@ export const DonationPage: React.FC<{
                   <button type="submit" className="btn btn-primary" disabled={busy || !amount || Number(amount) < 100}>{busy ? 'Préparation du paiement…' : 'Procéder au paiement'}</button>
                 </form>
               )}
-              {error && orderId && <p role="alert" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</p>}
+              {error && orderId && (
+                <div role="alert" style={{ color: 'var(--danger)', marginTop: 10 }}>
+                  <p>{error}</p>
+                  {error.includes('momentanément indisponible') && <button type="button" className="btn btn-secondary btn-sm" onClick={() => void retryDonation()}>Réessayer</button>}
+                </div>
+              )}
             </div>
           </div>
         </article>

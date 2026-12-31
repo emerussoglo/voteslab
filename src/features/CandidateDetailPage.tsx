@@ -240,6 +240,7 @@ export const CandidateDetailPage: React.FC<{
       setProvider(res.provider);
       setStep('waiting');
     } catch (err) {
+      if (err instanceof ApiError && typeof err.details?.orderId === 'string') setOrderId(err.details.orderId);
       setVoteError((err as Error).message);
     } finally {
       setLoading(false);
@@ -603,6 +604,11 @@ export const CandidateDetailPage: React.FC<{
                     }}
                   >
                     {voteError}
+                    {orderId && voteError.includes('momentanément indisponible') && (
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 10 }} onClick={() => void handleRetryPayment()}>
+                        Réessayer
+                      </button>
+                    )}
                   </div>
                 )}
 

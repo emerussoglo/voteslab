@@ -11,7 +11,7 @@ const INITIAL_CONFIG: AppConfig = {
   voteMinAmount: 500,
   countries: [],
   legal: {
-    company: `${DEFAULT_SITE_NAME} Afrique SAS`,
+    company: DEFAULT_SITE_NAME,
     email: 'contactvoteslab@gmail.com',
     phone: CONTACT_PHONE,
     address: 'Cotonou, Bénin',

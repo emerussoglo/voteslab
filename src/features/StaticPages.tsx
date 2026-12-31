@@ -12,38 +12,22 @@ export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) =>
   const [openIdx, setOpenIdx] = useState<number | null>(0);
 
   const faqs = [
-    {
-      q: 'Comment garantissez-vous la sécurité des votes ?',
-      a: `Nous utilisons des mesures de sécurité avancées pour empêcher tout accès non autorisé ou toute manipulation des données de vote. Aucun vote n'est crédité sur une simple redirection navigateur : chaque transaction est validée par webhook cryptographique signé, avec journal d'audit et détection d'anomalies.`,
-    },
-    {
-      q: `Les utilisateurs peuvent-ils se fier aux résultats obtenus avec ${config.siteName} ?`,
-      a: `Oui. Chaque vote confirmé par l'opérateur Mobile Money ou carte bancaire est horodaté et enregistré de manière immuable. Les organisateurs peuvent contrôler l'affichage public en direct tout en conservant un audit complet et transparent.`,
-    },
-    {
-      q: `${config.siteName} peut-il être utilisé pour des concours, cérémonies d'awards, écoles ou associations ?`,
-      a: `Tout à fait. ${config.siteName} accompagne les cérémonies de récompenses, concours de beauté, campagnes médias, festivals, écoles, clubs et associations souhaitant organiser un vote fiable ou vendre des billets QR.`,
-    },
-    {
-      q: 'Que se passe-t-il si mon paiement Mobile Money échoue ou expire ?',
-      a: `Votre sélection est conservée. Vous pouvez relancer le paiement et choisir un autre moyen directement sur le checkout sécurisé du prestataire.`,
-    },
-    {
-      q: 'Un billet numérique peut-il être utilisé deux fois à l’entrée ?',
-      a: `Non. Chaque billet contient un QR code signé côté serveur par HMAC. Dès le premier scan à l'entrée, il est marqué utilisé et tout second passage est refusé avec l'heure exacte du premier contrôle.`,
-    },
-    {
-      q: 'Quel accompagnement proposez-vous aux organisateurs qui utilisent votre plateforme ?',
-      a: `Les organisateurs disposent du tableau de bord pour configurer les catégories, publier leurs campagnes et suivre leurs données disponibles.`,
-    },
-    {
-      q: 'Proposez-vous des fonctionnalités d’analyse aux organisateurs d’événements ?',
-      a: `Oui. Le tableau de bord organisateur offre le suivi des votes, des ventes et des collectes, ainsi que des rapports selon les données disponibles.`,
-    },
-    {
-      q: 'Quels pays et devises peuvent utiliser la plateforme aujourd’hui ?',
-      a: `Les moyens disponibles dépendent du pays et de l'opérateur. La page Couverture présente les zones prises en compte et les options indiquées pour chacune.`,
-    },
+    { group: 'Votes', q: 'Comment créer un événement de vote ?', a: 'Créez un compte organisateur, choisissez « Vote », ajoutez les informations, les candidats et les règles, puis publiez après validation.' },
+    { group: 'Votes', q: 'Comment sont confirmés les votes ?', a: 'Un vote n’est crédité qu’après confirmation du paiement par notification signée du partenaire.' },
+    { group: 'Votes', q: 'Le classement est-il fiable ?', a: 'Les votes confirmés sont horodatés. L’organisateur peut contrôler l’affichage public depuis le tableau de bord.' },
+    { group: 'Billetterie', q: 'Comment créer une billetterie ?', a: 'Choisissez « Billetterie », ajoutez les catégories de billets, les prix, les quotas et les dates, puis publiez.' },
+    { group: 'Billetterie', q: 'Que faire si un billet est perdu ?', a: 'L’organisateur peut rechercher la commande dans le tableau de bord. Selon les règles, il peut régénérer ou remplacer le billet.' },
+    { group: 'Billetterie', q: 'Un billet peut-il être scanné plusieurs fois ?', a: 'Non. Après le premier scan valide, le billet est marqué utilisé. Tout second passage est refusé.' },
+    { group: 'Billetterie', q: 'Puis-je demander un remboursement ?', a: 'Le remboursement dépend des conditions de l’événement et du statut du paiement. Contactez l’organisateur ou le support.' },
+    { group: 'Cagnottes / Dons', q: 'Comment lancer une cagnotte ?', a: 'Créez une campagne de dons depuis le tableau de bord, ajoutez son objectif et sa description, puis partagez le lien.' },
+    { group: 'Cagnottes / Dons', q: 'Puis-je donner anonymement ?', a: 'Oui, lorsque l’organisateur autorise les dons anonymes. Votre identité n’est pas affichée publiquement.' },
+    { group: 'Cagnottes / Dons', q: 'Quand un don est-il confirmé ?', a: 'Après validation du paiement par notification signée. Le don apparaît alors dans le suivi de la campagne.' },
+    { group: 'Compte et paiements', q: 'Pourquoi vérifier l’identité de l’organisateur ?', a: 'La vérification KYC confirme l’identité avant certains paiements ou retraits. Elle protège l’organisateur et les participants.' },
+    { group: 'Compte et paiements', q: 'Mon événement doit-il être validé ?', a: 'Oui. L’équipe vérifie les informations essentielles avant publication, selon le type d’événement.' },
+    { group: 'Compte et paiements', q: 'Quels sont les délais de retrait ?', a: 'La demande est traitée après vérification. Le délai dépend du moyen choisi et du partenaire de paiement.' },
+    { group: 'Compte et paiements', q: 'La commission est-elle prélevée au retrait ?', a: 'Oui. La commission VotesLab est prélevée au moment du retrait : 10 % votes, 8 % billets, 8 % dons/cagnottes.' },
+    { group: 'Compte et paiements', q: 'Que faire si le paiement échoue ?', a: 'La commande reste conservée. Réessayez depuis la page de paiement ou choisissez un autre moyen sur le checkout.' },
+    { group: 'Compte et paiements', q: 'Quels pays sont disponibles ?', a: 'Consultez la page Couverture. Elle utilise la liste SasPay : pays concernés et moyens proposés.' },
   ];
 
   return (
@@ -67,7 +51,10 @@ export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) =>
           <div className="faq-list">
             {faqs.map((item, idx) => {
               const isOpen = openIdx === idx;
+              const showGroup = idx === 0 || faqs[idx - 1].group !== item.group;
               return (
+                <React.Fragment key={item.q}>
+                {showGroup && <h2 style={{ marginTop: idx === 0 ? 0 : 36, marginBottom: 10 }}>{item.group}</h2>}
                 <div key={idx} className={`faq-item ${isOpen ? 'is-open' : ''}`}>
                   <button
                     type="button"
@@ -82,6 +69,7 @@ export const FaqPage: React.FC<{ config: AppConfig; navigate?: (path: string) =>
                   </button>
                   {isOpen && <div className="faq-panel">{item.a}</div>}
                 </div>
+                </React.Fragment>
               );
             })}
           </div>
@@ -132,6 +120,7 @@ export const ContactPage: React.FC<{ config: AppConfig }> = ({ config }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [subject, setSubject] = useState('Vote');
   const [message, setMessage] = useState('');
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -145,7 +134,7 @@ export const ContactPage: React.FC<{ config: AppConfig }> = ({ config }) => {
       await withMinDelay(
         apiFetch('/api/contact', {
           method: 'POST',
-          body: JSON.stringify({ name, email, phone, message }),
+          body: JSON.stringify({ name, email, phone, subject, message }),
         }),
         2000
       );
@@ -162,10 +151,11 @@ export const ContactPage: React.FC<{ config: AppConfig }> = ({ config }) => {
       <div className="container" style={{ maxWidth: 680 }}>
         <h1 style={{ fontSize: 'clamp(2rem, 4vw, 3rem)', marginBottom: 10 }}>Support &amp; contact</h1>
         <p className="text-soft" style={{ marginBottom: 28 }}>
-          Une question sur un vote, un billet ou l’organisation d’une cérémonie ? Notre équipe vous répond sous 24h.
+          Une question sur un vote, un billet, une cagnotte ou votre compte ? Notre équipe vous répond sous 24 h.
         </p>
         <p className="text-soft" style={{ marginBottom: 20 }}>
           Téléphone : <a href={`tel:${CONTACT_PHONE.replace(/\s+/g, '')}`}>{CONTACT_PHONE}</a>
+          {' · '}E-mail : <a href={`mailto:${config.legal.email}`}>{config.legal.email}</a>
         </p>
 
         {sent ? (
@@ -198,6 +188,12 @@ export const ContactPage: React.FC<{ config: AppConfig }> = ({ config }) => {
             <div className="vl-field">
               <label className="vl-label">Téléphone</label>
               <input type="tel" className="vl-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            </div>
+            <div className="vl-field">
+              <label className="vl-label">Sujet</label>
+              <select className="vl-select" value={subject} onChange={(e) => setSubject(e.target.value)}>
+                {['Vote', 'Billetterie', 'Cagnotte', 'Compte', 'Autre'].map((item) => <option key={item}>{item}</option>)}
+              </select>
             </div>
             <div className="vl-field">
               <label className="vl-label">Message</label>

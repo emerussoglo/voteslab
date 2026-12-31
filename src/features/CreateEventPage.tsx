@@ -304,9 +304,12 @@ export const CreateEventPage: React.FC<{
               <div>
                 <h2 style={{ marginBottom: 4 }}>Informations générales</h2>
                 <p className="text-soft" style={{ fontSize: '0.84rem' }}>
-                  Configurez l&apos;identité, le lieu, la devise et la période de votre campagne.
+                  Configurez votre vote, votre billetterie ou votre cagnotte. Choisissez le format, le lieu, la devise et la période.
                 </p>
               </div>
+              <button type="button" className="btn btn-secondary" onClick={() => navigate('/dashboard?tab=donations')}>
+                Cagnotte / Don : créer une collecte
+              </button>
 
               <div className="vl-field">
                 <label className="vl-label">Format de l&apos;opération</label>

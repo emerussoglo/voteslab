@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { Icon } from '../components/Icons';
 import type { AppConfig } from '../components/PublicLayout';
@@ -7,11 +7,12 @@ import { EventCard, type EventSummary } from './HomePage';
 export const EventsListPage: React.FC<{
   config: AppConfig;
   initialQuery: URLSearchParams;
+  initialEvents?: EventSummary[];
   navigate: (path: string) => void;
-}> = ({ config, initialQuery, navigate }) => {
-  const [events, setEvents] = useState<EventSummary[]>([]);
+}> = ({ config, initialQuery, initialEvents = [], navigate }) => {
+  const [events, setEvents] = useState<EventSummary[]>(initialEvents);
   const [loadError, setLoadError] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [type, setType] = useState(initialQuery.get('type') || 'all');
   const [country, setCountry] = useState(initialQuery.get('country') || 'all');
@@ -20,8 +21,13 @@ export const EventsListPage: React.FC<{
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 3;
+  const firstRender = useRef(true);
 
   useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      if (initialEvents.length > 0 || (type === 'all' && country === 'all' && status === 'all' && sort === 'recent' && !q.trim())) return;
+    }
     const params = new URLSearchParams();
     if (type !== 'all') params.set('type', type);
     if (country !== 'all') params.set('country', country);
@@ -54,7 +60,7 @@ export const EventsListPage: React.FC<{
     return () => {
       active = false;
     };
-  }, [type, country, status, sort, q, loadAttempt]);
+  }, [type, country, status, sort, q, loadAttempt, initialEvents.length]);
 
   const resetFilters = () => {
     setType('all');
@@ -151,8 +157,8 @@ export const EventsListPage: React.FC<{
         </div>
 
         {isLoading ? (
-          <div className="vl-card" role="status" aria-live="polite" style={{ padding: 36, textAlign: 'center' }}>
-            <p className="text-soft">Chargement des événements…</p>
+          <div className="events-grid" role="status" aria-live="polite" aria-label="Chargement des événements">
+            {[0, 1, 2].map((item) => <div key={item} className="vl-card" style={{ padding: 20, minHeight: 260, background: 'linear-gradient(90deg,var(--mist),var(--paper),var(--mist))', backgroundSize: '200% 100%' }} />)}
           </div>
         ) : events.length === 0 ? (
           <div className="vl-card" style={{ padding: 36, textAlign: 'center' }}>
@@ -178,6 +184,9 @@ export const EventsListPage: React.FC<{
               <button type="button" className="btn btn-primary btn-sm" onClick={resetFilters}>
                 Réinitialiser les filtres
               </button>
+            )}
+            {!loadError && !q && type === 'all' && country === 'all' && status === 'all' && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/inscription')}>Organiser mon événement</button>
             )}
           </div>
         ) : (

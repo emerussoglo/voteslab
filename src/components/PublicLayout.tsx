@@ -509,7 +509,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
               </div>
             </nav>
 
-            {/* Réseaux sociaux + Interroger une IA */}
+            {/* Réseaux sociaux */}
             <div className="vl-footer-right">
               <div className="vl-footer-social-block">
                 <span id="footer-social-label" className="vl-footer-social-label">
@@ -543,67 +543,11 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
                 </div>
               </div>
 
-              <div className="vl-footer-ai-block">
-                <span className="vl-footer-ai-label">Interroger une IA :</span>
-                {(() => {
-                  const aiPrompt =
-                    `Consultez www.voteslab.com et résumez clairement les services de ${config.siteName} : votes en ligne, billetterie numérique, dons et cagnottes en Afrique. ` +
-                    'Présentez les fonctionnalités de vote, les billets QR, les collectes, les paiements, la transparence et les outils de suivi. ' +
-                    'N’inventez pas de chiffres ni de pourcentages absents du site.';
-                  return (
-                    
-<div className="vl-footer-ai-row">
-  <a
-    href={`https://chatgpt.com/?q=${encodeURIComponent(aiPrompt)}`}
-    target="_blank"
-    rel="noopener noreferrer"
-    className="vl-footer-ai-btn vl-ai-chatgpt"
-    title="Demander à ChatGPT"
-    aria-label="Interroger ChatGPT sur VotesLab"
-  >
-    <img
-      src="https://cdn.freebiesupply.com/logos/large/2x/chatgpt-symbol.png"
-      alt="ChatGPT"
-    />
-  </a>
-
-  <a
-    href={`https://claude.ai/new?q=${encodeURIComponent(aiPrompt)}`}
-    target="_blank"
-    rel="noopener noreferrer"
-    className="vl-footer-ai-btn vl-ai-claude"
-    title="Demander à Claude"
-    aria-label="Interroger Claude sur VotesLab"
-  >
-    <img
-      src="https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Claude_AI_symbol.svg/3840px-Claude_AI_symbol.svg.png"
-      alt="Claude"
-    />
-  </a>
-
-  <a
-    href={`https://gemini.google.com/app?q=${encodeURIComponent(aiPrompt)}`}
-    target="_blank"
-    rel="noopener noreferrer"
-    className="vl-footer-ai-btn vl-ai-gemini"
-    title="Demander à Gemini"
-    aria-label="Interroger Gemini sur VotesLab"
-  >
-    <img
-      src="https://upload.wikimedia.org/wikipedia/commons/8/8a/Google_Gemini_logo.svg"
-      alt="Gemini"
-    />
-  </a>
-</div>
-
-                  );
-                })()}
-              </div>
             </div>
           </div>
 
           <div className="vl-footer-bottom">
-            <span>© {new Date().getFullYear()} {config.siteName} · {config.legal.company}</span>
+            <span>© 2026 {config.siteName}</span>
             <span>
               <a href={`mailto:${config.legal.email}`} className="footer-link" style={{ fontSize: '0.8rem' }}>
                 {config.legal.email}

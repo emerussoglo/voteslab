@@ -464,14 +464,10 @@ async function processConfirmedPayment(
       Number(meta.quantity) < 1 ||
       !meta.candidateId)
   ) {
-    const retryableSasPayFailure =
-      error instanceof SasPayApiError && (error.status === 504 || error.status >= 500);
-    if (!retryableSasPayFailure) {
-      await db.execute({
-        sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
-        args: [orderId],
-      });
-    }
+    await db.execute({
+      sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
+      args: [orderId],
+    });
     return { ok: false, status: 'failed', reason: 'voting_closed' };
   }
   if (order.type === 'vote') {
@@ -2017,10 +2013,14 @@ export function createApiRouter(): express.Router {
         responseBody: error instanceof SasPayApiError ? error.responseBody : undefined,
         error,
       });
-      await db.execute({
-        sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
-        args: [orderId],
-      });
+      const retryableSasPayFailure =
+        error instanceof SasPayApiError && (error.status === 504 || error.status >= 500);
+      if (!retryableSasPayFailure) {
+        await db.execute({
+          sql: `UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'`,
+          args: [orderId],
+        });
+      }
       if (error instanceof SasPayApiError) {
         res.status(retryableSasPayFailure ? 503 : error.status).json({
           error: error.userMessage(),

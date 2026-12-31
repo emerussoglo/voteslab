@@ -27,5 +27,5 @@ export default async function Page({
     else if (value !== undefined) queryParams.set(key, value);
   });
   const initialEvents = await getInitialEvents();
-  return <EventsPageClient initialQuery={queryParams} initialEvents={initialEvents} />;
+  return <EventsPageClient initialQuery={queryParams.toString()} initialEvents={initialEvents} />;
 }

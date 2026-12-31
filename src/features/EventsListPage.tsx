@@ -6,17 +6,18 @@ import { EventCard, type EventSummary } from './HomePage';
 
 export const EventsListPage: React.FC<{
   config: AppConfig;
-  initialQuery: URLSearchParams;
+  initialQuery: string;
   initialEvents?: EventSummary[];
   navigate: (path: string) => void;
 }> = ({ config, initialQuery, initialEvents = [], navigate }) => {
+  const initialQueryParams = new URLSearchParams(initialQuery);
   const [events, setEvents] = useState<EventSummary[]>(initialEvents);
   const [loadError, setLoadError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [type, setType] = useState(initialQuery.get('type') || 'all');
-  const [country, setCountry] = useState(initialQuery.get('country') || 'all');
-  const [status, setStatus] = useState(initialQuery.get('status') || 'all');
+  const [type, setType] = useState(initialQueryParams.get('type') || 'all');
+  const [country, setCountry] = useState(initialQueryParams.get('country') || 'all');
+  const [status, setStatus] = useState(initialQueryParams.get('status') || 'all');
   const [sort, setSort] = useState('recent');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);

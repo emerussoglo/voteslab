@@ -10,7 +10,7 @@ export default function EventsPageClient({
   initialQuery,
   initialEvents,
 }: {
-  initialQuery: URLSearchParams;
+  initialQuery: string;
   initialEvents: EventSummary[];
 }) {
   const runtime = usePublicRuntime();

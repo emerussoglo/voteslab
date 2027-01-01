@@ -12,6 +12,7 @@ const links: { href: string; label: string; icon: IconName }[] = [
   { href: '/admin/kyc', label: 'KYC', icon: 'idCard' },
   { href: '/admin/utilisateurs', label: 'Utilisateurs', icon: 'users' },
   { href: '/admin/evenements', label: 'Événements', icon: 'calendar' },
+  { href: '/admin/diagnostic-paiement', label: 'Diagnostic paiement', icon: 'ticket' },
 ];
 
 export function AdminNavigation() {

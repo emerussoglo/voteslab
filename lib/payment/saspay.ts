@@ -299,17 +299,20 @@ export function verifySasPayWebhookSignature(
   rawBody: string,
   timestamp: string | undefined,
   signature: string | undefined,
-  secret = process.env.SASPAY_WEBHOOK_SECRET || '',
+  secret: string | string[] = process.env.SASPAY_WEBHOOK_SECRET || '',
   nowSeconds = Math.floor(Date.now() / 1000),
 ): boolean {
-  if (!secret || !timestamp || !signature || !/^\d{1,12}$/.test(timestamp) || !/^[0-9a-f]{64}$/i.test(signature)) {
+  if (!timestamp || !signature || !/^\d{1,12}$/.test(timestamp) || !/^[0-9a-f]{64}$/i.test(signature)) {
     return false;
   }
   const timestampSeconds = Number(timestamp);
   if (!Number.isSafeInteger(timestampSeconds) || Math.abs(nowSeconds - timestampSeconds) > 300) return false;
-  const expected = createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest();
   const actual = Buffer.from(signature, 'hex');
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  const secrets = (Array.isArray(secret) ? secret : [secret]).filter(Boolean);
+  return secrets.some((currentSecret) => {
+    const expected = createHmac('sha256', currentSecret).update(`${timestamp}.${rawBody}`).digest();
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  });
 }
 
 export function parseSasPayAmount(value: string): number {

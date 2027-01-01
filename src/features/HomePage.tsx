@@ -190,10 +190,11 @@ export const EventCard: React.FC<{
 export const HomePage: React.FC<{
   config: AppConfig;
   navigate: (path: string) => void;
-}> = ({ config, navigate }) => {
-  const [data, setData] = useState<HomeData>(EMPTY_HOME_DATA);
+  initialData?: HomeData;
+}> = ({ config, navigate, initialData }) => {
+  const [data, setData] = useState<HomeData>(initialData ?? EMPTY_HOME_DATA);
   const [loadError, setLoadError] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!initialData);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [filterType, setFilterType] = useState<'all' | 'vote' | 'ticket' | 'donation'>('all');
   const [filterCountry, setFilterCountry] = useState('all');
@@ -201,6 +202,7 @@ export const HomePage: React.FC<{
   const pageSize = 3;
 
   useEffect(() => {
+    if (initialData && loadAttempt === 0) return;
     setIsLoading(true);
     setLoadError('');
     apiFetch<HomeData>('/api/home')
@@ -210,9 +212,10 @@ export const HomePage: React.FC<{
       })
       .catch(() => setLoadError('Les événements ne sont pas disponibles pour le moment. Réessayez plus tard.'))
       .finally(() => setIsLoading(false));
-  }, [loadAttempt]);
+  }, [loadAttempt, initialData]);
 
   const liveEventsCount = data?.stats.liveEvents ?? data?.events.filter((e) => e.status === 'live' && e.type !== 'donation').length ?? 0;
+  const hasStats = data.stats.totalVotes > 0 || data.stats.totalEvents > 0 || data.stats.totalCountries > 0 || data.stats.totalTickets > 0;
 
   const filteredEvents = (data?.events || []).filter((ev) => {
     if (filterType === 'vote' && !['vote', 'both'].includes(ev.type)) return false;
@@ -654,7 +657,7 @@ export const HomePage: React.FC<{
       </section>
 
       {/* 6. CHIFFRES CLÉS (--paper, avant Comment ça marche) */}
-      <section className="section section-paper" style={{ overflow: 'hidden' }}>
+      {hasStats && <section className="section section-paper" style={{ overflow: 'hidden' }}>
         <BackgroundFloatingIcons variant="light" />
         <div className="container" style={{ position: 'relative', zIndex: 2 }}>
           <Reveal>
@@ -697,7 +700,7 @@ export const HomePage: React.FC<{
             </div>
           </Reveal>
         </div>
-      </section>
+      </section>}
 
       {/* 7. COMMENT ÇA MARCHE (--ink, textes centrés, étapes 01-03 épurées) */}
       <section className="vl-steps-section">

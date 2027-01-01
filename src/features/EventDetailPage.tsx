@@ -381,6 +381,16 @@ export const EventDetailPage: React.FC<{
                 </button>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {event.badge_enabled === 1 && event.type !== 'donation' && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ borderRadius: 11, minHeight: 38 }}
+                      onClick={() => navigate(`/e/${event.slug}/billets/badge`)}
+                    >
+                      Créer mon badge J’y serai
+                    </button>
+                  )}
                   {event.type !== 'vote' && ticketTypes.length > 0 && (
                     <button
                       type="button"

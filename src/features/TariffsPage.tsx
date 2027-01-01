@@ -4,6 +4,7 @@ import React from 'react';
 import { CommissionSimulator } from '../components/CommissionSimulator';
 import { VOTE_COMMISSION_PERCENT, TICKET_COMMISSION_PERCENT, DONATION_COMMISSION_PERCENT } from '../../lib/constants';
 import { usePublicRuntime } from '@/hooks/usePublicRuntime';
+import { PAYMENT_COUNTRIES } from '../lib/paymentCountries';
 
 export const TariffsPage: React.FC = () => {
   const runtime = usePublicRuntime();
@@ -67,6 +68,14 @@ export const TariffsPage: React.FC = () => {
               <a href="/couverture" className="btn btn-dark" onClick={(e) => { e.preventDefault(); runtime.navigate('/couverture'); }}>
                 Voir les pays couverts
               </a>
+            </div>
+            <div className="payment-country-grid" style={{ marginTop: 24 }}>
+              {PAYMENT_COUNTRIES.map((country) => (
+                <article className="payment-country-card" key={country.code}>
+                  <div className="payment-country-name"><span aria-hidden="true">{country.flag}</span><strong>{country.name}</strong></div>
+                  <p>{country.methods.join(' · ')}</p>
+                </article>
+              ))}
             </div>
           </section>
 

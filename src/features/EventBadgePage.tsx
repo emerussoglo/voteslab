@@ -18,6 +18,25 @@ const PHOTO_SIZE = 480;
 const PHOTO_CENTER_X = BADGE_WIDTH / 2;
 const PHOTO_CENTER_Y = 680;
 
+const formatEventDate = (startsAt: string, endsAt: string) => {
+  const start = startsAt ? new Date(startsAt) : null;
+  const end = endsAt ? new Date(endsAt) : null;
+  if (!start && !end) return '';
+  const dateFormatter = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (start && end && start.toDateString() !== end.toDateString()) {
+    const startDay = start.toLocaleDateString('fr-FR', { day: 'numeric' });
+    const endDay = end.toLocaleDateString('fr-FR', { day: 'numeric' });
+    const startMonth = start.toLocaleDateString('fr-FR', { month: 'long' });
+    const endMonth = end.toLocaleDateString('fr-FR', { month: 'long' });
+    const year = end.getFullYear();
+    return startMonth === endMonth
+      ? `${startDay} – ${endDay} ${endMonth} ${year}`
+      : `${startDay} ${startMonth} – ${endDay} ${endMonth} ${year}`;
+  }
+  const date = start || end;
+  return date ? dateFormatter.format(date) : '';
+};
+
 const loadImage = (src: string, allowCrossOrigin = false) => new Promise<HTMLImageElement>((resolve, reject) => {
   const image = new Image();
   image.onload = () => {
@@ -59,7 +78,7 @@ const renderBadge = (
   context: CanvasRenderingContext2D,
   event: EventDetailPayload['event'],
   cover: HTMLImageElement | null,
-  photo: HTMLImageElement,
+  photo: HTMLImageElement | null,
   attendeeName: string,
   zoom: number,
   offset: { x: number; y: number },
@@ -87,7 +106,7 @@ const renderBadge = (
   let titleFontSize = 48;
   let titleLines: string[];
   do {
-    context.font = `800 ${titleFontSize}px Arial, sans-serif`;
+    context.font = `800 ${titleFontSize}px "Bricolage Grotesque", sans-serif`;
     titleLines = wrapText(context, event.title, 920);
     if (titleLines.length <= 2 || titleFontSize <= 32) break;
     titleFontSize -= 2;
@@ -104,10 +123,8 @@ const renderBadge = (
   titleLines.forEach((line, index) => {
     context.fillText(line, PHOTO_CENTER_X, titleStartY + index * titleLineHeight, 920);
   });
-  context.font = '500 28px Arial, sans-serif';
-  const eventDate = event.starts_at
-    ? new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' }).format(new Date(event.starts_at))
-    : '';
+  context.font = '500 28px "Plus Jakarta Sans", sans-serif';
+  const eventDate = formatEventDate(event.starts_at, event.ends_at);
   if (eventDate) context.fillText(eventDate, PHOTO_CENTER_X, 330, 920);
 
   context.shadowBlur = 0;
@@ -115,16 +132,20 @@ const renderBadge = (
   context.beginPath();
   context.arc(PHOTO_CENTER_X, PHOTO_CENTER_Y, PHOTO_SIZE / 2, 0, Math.PI * 2);
   context.clip();
-  const photoScale = Math.max(PHOTO_SIZE / photo.naturalWidth, PHOTO_SIZE / photo.naturalHeight) * zoom;
-  const photoWidth = photo.naturalWidth * photoScale;
-  const photoHeight = photo.naturalHeight * photoScale;
-  context.drawImage(
-    photo,
-    PHOTO_CENTER_X - photoWidth / 2 + offset.x,
-    PHOTO_CENTER_Y - photoHeight / 2 + offset.y,
-    photoWidth,
-    photoHeight,
-  );
+  if (photo) {
+    const photoScale = Math.max(PHOTO_SIZE / photo.naturalWidth, PHOTO_SIZE / photo.naturalHeight) * zoom;
+    const photoWidth = photo.naturalWidth * photoScale;
+    const photoHeight = photo.naturalHeight * photoScale;
+    context.drawImage(photo, PHOTO_CENTER_X - photoWidth / 2 + offset.x, PHOTO_CENTER_Y - photoHeight / 2 + offset.y, photoWidth, photoHeight);
+  } else {
+    context.fillStyle = '#b9b7c4';
+    context.beginPath();
+    context.arc(PHOTO_CENTER_X, PHOTO_CENTER_Y - 55, 92, 0, Math.PI * 2);
+    context.fill();
+    context.beginPath();
+    context.arc(PHOTO_CENTER_X, PHOTO_CENTER_Y + 145, 185, Math.PI, 0);
+    context.fill();
+  }
   context.restore();
 
   context.beginPath();
@@ -140,7 +161,7 @@ const renderBadge = (
   let nameFontSize = 38;
   let nameLines: string[];
   do {
-    context.font = `800 ${nameFontSize}px Arial, sans-serif`;
+    context.font = `800 ${nameFontSize}px "Bricolage Grotesque", sans-serif`;
     nameLines = wrapText(context, attendeeName.trim().slice(0, 80) || 'Votre nom', 920);
     if (nameLines.length <= 2 || nameFontSize <= 28) break;
     nameFontSize -= 2;
@@ -154,7 +175,7 @@ const renderBadge = (
   const nameLineHeight = nameFontSize * 1.2;
   const nameStartY = 1060 - ((nameLines.length - 1) * nameLineHeight) / 2;
   nameLines.forEach((line, index) => context.fillText(line, PHOTO_CENTER_X, nameStartY + index * nameLineHeight, 920));
-  context.font = '900 58px Arial, sans-serif';
+  context.font = '900 58px "Plus Jakarta Sans", sans-serif';
   context.fillText('J’y serai', PHOTO_CENTER_X, 1190, 940);
   context.shadowBlur = 0;
 };
@@ -173,11 +194,22 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [fontsReady, setFontsReady] = useState(false);
   const photoRef = useRef<HTMLImageElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{ x: number; y: number } | null>(null);
   const coverUrl = data?.event.cover_image ? `/api/events/${encodeURIComponent(slug)}/badge-cover` : '';
   const coverReady = coverStatus === 'ready';
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      document.fonts.load('800 48px "Bricolage Grotesque"'),
+      document.fonts.load('500 28px "Plus Jakarta Sans"'),
+      document.fonts.ready,
+    ]).then(() => { if (active) setFontsReady(true); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -258,35 +290,35 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
     const canvas = previewCanvasRef.current;
     const photo = photoRef.current;
     const event = data?.event;
-    if (!canvas || !event || !coverReady || !photoLoaded || !photo?.naturalWidth) return;
+    if (!canvas || !event || !coverReady || !fontsReady) return;
     const context = canvas.getContext('2d');
     if (!context) {
       setPreviewError('Votre navigateur ne permet pas de créer l’aperçu du badge.');
       return;
     }
     try {
-      renderBadge(context, event, coverImage, photo, attendeeName, zoom, offset);
+      renderBadge(context, event, coverImage, photo?.naturalWidth ? photo : null, attendeeName, zoom, offset);
       setPreviewError('');
     } catch {
       setPreviewError('Impossible de dessiner les images du badge. Vérifiez la photo et les autorisations de la couverture.');
     }
-  }, [data, coverImage, coverReady, photoLoaded, photoUrl, attendeeName, zoom, offset]);
+  }, [data, coverImage, coverReady, fontsReady, photoLoaded, photoUrl, attendeeName, zoom, offset]);
 
   const downloadBadge = async () => {
     const photo = photoRef.current;
     const event = data?.event;
-    if (!photo || !event || !coverReady || !photoLoaded) return;
+    if (!event || !coverReady) return;
 
     setExportError('');
     setExporting(true);
     try {
-      await Promise.all([waitForImage(photo), coverImage ? waitForImage(coverImage) : Promise.resolve()]);
+      await Promise.all([document.fonts.ready, photo ? waitForImage(photo) : Promise.resolve(), coverImage ? waitForImage(coverImage) : Promise.resolve()]);
       const canvas = document.createElement('canvas');
       canvas.width = BADGE_WIDTH;
       canvas.height = BADGE_HEIGHT;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Votre navigateur ne permet pas de créer l’image du badge.');
-      renderBadge(context, event, coverImage, photo, attendeeName, zoom, offset);
+      renderBadge(context, event, coverImage, photo?.naturalWidth ? photo : null, attendeeName, zoom, offset);
 
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob((result) => {
@@ -388,7 +420,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                 </div>
               )}
               {exportError && <p role="alert" style={{ color: 'var(--danger)' }}>{exportError}</p>}
-              <button type="button" className="btn btn-primary" disabled={!photoLoaded || !coverReady || !attendeeName.trim() || exporting} onClick={downloadBadge}>
+              <button type="button" className="btn btn-primary" disabled={!coverReady || exporting} onClick={downloadBadge}>
                 {exporting ? 'Création du badge…' : 'Télécharger mon badge PNG'}
               </button>
             </div>
@@ -426,7 +458,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                 >
                   {photoError}
                 </div>
-              ) : !coverReady || !photoLoaded ? (
+              ) : !coverReady ? (
                 <div
                   aria-label="Aperçu du badge en attente des images"
                   style={{
@@ -441,7 +473,7 @@ export const EventBadgePage: React.FC<EventBadgePageProps> = ({ slug, navigate }
                     boxShadow: '0 18px 50px rgba(37, 32, 77, 0.16)',
                   }}
                 >
-                  {!coverReady ? 'Chargement de la couverture…' : photoUrl ? 'Chargement de votre photo…' : 'Choisissez une photo pour afficher votre badge.'}
+                  Chargement de la couverture…
                 </div>
               ) : (
                 <div style={{ position: 'relative' }}>

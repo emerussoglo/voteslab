@@ -153,6 +153,21 @@ test('SasPay mode and sandbox webhook simulation follow the configured key', () 
   assert.equal(getSasPayMode('invalid'), null);
   assert.equal(isSandboxWebhookSimulationAllowed('sk_test_placeholder', 'sandbox'), true);
   assert.equal(isSandboxWebhookSimulationAllowed('sk_live_placeholder', 'sandbox'), false);
+});
+
+test('SasPay webhook signatures accept any configured live/test/fallback secret', () => {
+  const rawBody = '{"event":"transaction.success","data":{"id":"txn"}}';
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', 'test-secret')
+    .update(`${timestamp}.${rawBody}`)
+    .digest('hex');
+  assert.equal(verifySasPayWebhookSignature(
+    rawBody,
+    timestamp,
+    signature,
+    ['live-secret', 'test-secret', 'fallback-secret'],
+    Number(timestamp),
+  ), true);
   assert.equal(isSandboxWebhookSimulationAllowed('invalid', 'sandbox'), false);
   assert.equal(isSandboxWebhookSimulationAllowed('', 'sandbox'), true);
   assert.equal(isSandboxWebhookSimulationAllowed('', 'live'), false);

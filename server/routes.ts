@@ -40,6 +40,8 @@ import {
 } from './paymentProvider.ts';
 import {
   isSandboxWebhookSimulationAllowed,
+  createSasPayCheckoutSession,
+  getSasPayMode,
   getSasPayCheckoutStatus,
   parseSasPayAmount,
   parseSasPayCents,
@@ -2263,18 +2265,40 @@ export function createApiRouter(): express.Router {
     res.json({ orderId, status, provider: clientPaymentProvider(String(order.payment_provider)) });
   });
 
+  const sasPayWebhookSecrets = [
+    process.env.SASPAY_WEBHOOK_SECRET_LIVE?.trim(),
+    process.env.SASPAY_WEBHOOK_SECRET_TEST?.trim(),
+    process.env.SASPAY_WEBHOOK_SECRET?.trim(),
+  ].filter((value): value is string => Boolean(value));
+
+  const sasPayWebhookProbe = (req: Request, res: Response) => {
+    console.info('SasPay webhook verification request:', {
+      method: req.method,
+      headers: req.headers,
+      contentType: req.headers['content-type'],
+      eventHeader: req.headers['x-webhook-event'],
+      timestampHeader: req.headers['x-webhook-timestamp'],
+      signaturePresent: Boolean(req.headers['x-webhook-signature']),
+    });
+    res.status(200).json({ ok: true, verified: true });
+  };
+  router.get('/webhooks/saspay', sasPayWebhookProbe);
+  router.head('/webhooks/saspay', sasPayWebhookProbe);
+
   router.post('/webhooks/saspay', async (req, res) => {
+    console.info('SasPay webhook request:', {
+      method: req.method,
+      headers: req.headers,
+      contentType: req.headers['content-type'],
+      eventHeader: req.headers['x-webhook-event'],
+      timestampHeader: req.headers['x-webhook-timestamp'],
+      signaturePresent: Boolean(req.headers['x-webhook-signature']),
+    });
     const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
     const timestampHeader = req.headers['x-webhook-timestamp'];
     const signatureHeader = req.headers['x-webhook-signature'];
     const timestamp = typeof timestampHeader === 'string' ? timestampHeader : undefined;
     const signature = typeof signatureHeader === 'string' ? signatureHeader : undefined;
-    if (!verifySasPayWebhookSignature(rawBody, timestamp, signature)) {
-      console.warn('SasPay webhook rejected: invalid timestamp or signature.');
-      res.status(403).json({ error: 'Signature webhook SasPay invalide.' });
-      return;
-    }
-
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody) as unknown;
@@ -2287,6 +2311,20 @@ export function createApiRouter(): express.Router {
       return;
     }
     const event = payload.event;
+    const isPaymentEvent = event === 'transaction.success' || event === 'transaction.failed';
+    if (isPaymentEvent && !verifySasPayWebhookSignature(rawBody, timestamp, signature, sasPayWebhookSecrets)) {
+      console.warn('SasPay payment webhook rejected: invalid timestamp or signature.', {
+        event,
+        timestampPresent: Boolean(timestamp),
+        signaturePresent: Boolean(signature),
+      });
+      res.status(403).json({ error: 'Signature webhook SasPay invalide.' });
+      return;
+    }
+    if (event === 'webhook.test') {
+      res.status(200).json({ ok: true, test: true });
+      return;
+    }
     if (!supportedSasPayEvents.has(event)) {
       res.status(400).json({ error: 'Type d’événement SasPay non pris en charge.' });
       return;
@@ -6037,6 +6075,76 @@ export function createApiRouter(): express.Router {
       })),
       payoutRequests: payoutRequests.rows,
       recentDonations: recentDonations.rows,
+    });
+
+    router.get('/admin/saspay-diagnostic', requireSuperAdmin, async (_req, res) => {
+      const secretKey = process.env.SASPAY_SECRET_KEY?.trim() || '';
+      const mode = getSasPayMode(secretKey);
+      const result = {
+        keyPresent: Boolean(secretKey),
+        mode,
+        httpStatus: 0,
+        errorMessage: '',
+        liveWebhookSecretPresent: Boolean(process.env.SASPAY_WEBHOOK_SECRET_LIVE?.trim()),
+        testWebhookSecretPresent: Boolean(process.env.SASPAY_WEBHOOK_SECRET_TEST?.trim()),
+        siteUrlPresent: Boolean(process.env.NEXT_PUBLIC_SITE_URL?.trim()),
+      };
+      if (!secretKey) {
+        res.json(result);
+        return;
+      }
+      try {
+        const response = await fetch(
+          `${mode === 'test' ? 'https://sandbox-api.saspay.me/api/v1' : 'https://api.saspay.me/api/v1'}/merchant-balances/?page=1&page_size=1`,
+          {
+            cache: 'no-store',
+            headers: { Authorization: `Bearer ${secretKey}` },
+            signal: AbortSignal.timeout(8_000),
+          },
+        );
+        result.httpStatus = response.status;
+        const text = await response.text();
+        if (!response.ok) {
+          let decoded: unknown = {};
+          try { decoded = text ? JSON.parse(text) as unknown : {}; } catch {}
+          const body = decoded && typeof decoded === 'object' ? decoded as Record<string, unknown> : {};
+          const data = body.data && typeof body.data === 'object' ? body.data as Record<string, unknown> : body;
+          result.errorMessage = typeof data.message === 'string' ? data.message : text.slice(0, 300);
+        }
+      } catch (error) {
+        result.errorMessage = error instanceof Error ? error.message : 'Connexion SasPay indisponible.';
+      }
+      res.json(result);
+    });
+
+    router.post('/admin/saspay-test-session', requireSuperAdmin, async (_req, res) => {
+      const secretKey = process.env.SASPAY_SECRET_KEY?.trim() || '';
+      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+      if (!secretKey) {
+        res.status(503).json({ error: 'SASPAY_SECRET_KEY est absente.' });
+        return;
+      }
+      if (!siteUrl) {
+        res.status(503).json({ error: 'NEXT_PUBLIC_SITE_URL est absente.' });
+        return;
+      }
+      try {
+        const session = await createSasPayCheckoutSession({
+          amount: 100,
+          currency: 'XOF',
+          description: 'Session de test VotesLab — 100 F',
+          customerName: 'Diagnostic VotesLab',
+          customerEmail: 'diagnostic@voteslab.local',
+          returnUrl: `${siteUrl.replace(/\/$/, '')}/admin/diagnostic-paiement`,
+          orderId: `diagnostic-${generateId('diag')}`,
+        }, secretKey);
+        res.json({ checkoutUrl: session.checkout_url });
+      } catch (error) {
+        console.error('SasPay test session failed:', error);
+        res.status(502).json({
+          error: error instanceof Error ? error.message : 'SasPay n’a pas pu créer la session.',
+        });
+      }
     });
   });
 

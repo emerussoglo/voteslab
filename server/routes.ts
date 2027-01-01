@@ -2338,6 +2338,10 @@ export function createApiRouter(): express.Router {
       res.status(200).json({ ok: true, test: true });
       return;
     }
+    if (event === 'webhook.ping') {
+      res.status(200).json({ ok: true, ping: true });
+      return;
+    }
     if (!supportedSasPayEvents.has(event)) {
       res.status(400).json({ error: 'Type d’événement SasPay non pris en charge.' });
       return;

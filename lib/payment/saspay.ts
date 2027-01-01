@@ -252,10 +252,12 @@ export async function createSasPayCheckoutSession(
     throw new Error('SasPay n’a pas renvoyé checkout_url. Vérifiez la réponse dans les logs serveur.');
   }
   const checkoutUrl = new URL(result.checkout_url);
-  const expectedCheckoutHost = getSasPayMode(secretKey) === 'test'
-    ? 'sandbox-checkout.saspay.me'
-    : 'pay.saspay.me';
-  if (checkoutUrl.protocol !== 'https:' || checkoutUrl.hostname !== expectedCheckoutHost) {
+  const mode = getSasPayMode(secretKey);
+  const allowedCheckoutHosts =
+    mode === 'test'
+      ? new Set(['sandbox-checkout.saspay.me'])
+      : new Set(['checkout.saspay.me', 'pay.saspay.me']);
+  if (checkoutUrl.protocol !== 'https:' || !allowedCheckoutHosts.has(checkoutUrl.hostname)) {
     console.error('SasPay checkout URL host is not allowed:', {
       status: response.status,
       checkoutHost: checkoutUrl.hostname,

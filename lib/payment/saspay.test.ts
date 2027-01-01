@@ -93,6 +93,33 @@ test('checkout creation accepts the unwrapped SasPay response shape', async () =
   }
 });
 
+test('live checkout accepts the actual checkout.saspay.me host', async () => {
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'session-id',
+    slug: 'session-slug',
+    checkout_url: 'https://checkout.saspay.me/session-slug',
+    status: 'PENDING',
+  }), { status: 201 });
+
+  try {
+    const session = await createSasPayCheckoutSession({
+      amount: 500,
+      currency: 'XOF',
+      description: 'Don',
+      customerName: 'Client Test',
+      customerEmail: 'client@example.com',
+      returnUrl: 'https://voteslab.example/paiement/retour?commande=order-id',
+      orderId: 'order-id',
+    }, FAKE_LIVE_KEY);
+
+    assert.equal(session.checkout_url, 'https://checkout.saspay.me/session-slug');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('sandbox checkout URLs cannot point to the live checkout host', async () => {
   const originalFetch = globalThis.fetch;
 
@@ -125,7 +152,11 @@ test('checkout errors retain their HTTP status and response body for server logs
   const originalFetch = globalThis.fetch;
   const originalConsoleError = console.error;
 
-  globalThis.fetch = async () => new Response('{"message":"invalid checkout"}', { status: 422 });
+  globalThis.fetch = async () => new Response(
+    '{"message":"invalid checkout"}',
+    { status: 422 },
+  );
+
   console.error = () => undefined;
 
   try {

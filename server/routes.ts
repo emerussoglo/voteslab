@@ -2043,6 +2043,10 @@ export function createApiRouter(): express.Router {
         res.status(502).json({ error: 'SasPay n’a pas fourni d’adresse de checkout valide. Contactez le support.' });
         return;
       }
+      if (error instanceof Error && error.message.startsWith('SasPay ')) {
+        res.status(502).json({ error: error.message });
+        return;
+      }
       res.status(502).json({ error: 'Impossible de créer la session de paiement. Réessayez.' });
       return;
     }

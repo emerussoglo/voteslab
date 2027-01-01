@@ -42,6 +42,7 @@ import {
   isSandboxWebhookSimulationAllowed,
   createSasPayCheckoutSession,
   getSasPayMode,
+  getConfiguredSasPaySecretKey,
   getSasPayCheckoutStatus,
   parseSasPayAmount,
   parseSasPayCents,
@@ -6097,6 +6098,12 @@ export function createApiRouter(): express.Router {
     router.get('/admin/saspay-diagnostic', requireSuperAdmin, async (_req, res) => {
       const secretKey = process.env.SASPAY_SECRET_KEY?.trim() || '';
       const mode = getSasPayMode(secretKey);
+      let keyFormatError = '';
+      try {
+        getConfiguredSasPaySecretKey(secretKey);
+      } catch (error) {
+        keyFormatError = error instanceof Error ? error.message : 'Clé SasPay invalide.';
+      }
       const result = {
         keyPresent: Boolean(secretKey),
         mode,
@@ -6105,8 +6112,9 @@ export function createApiRouter(): express.Router {
         liveWebhookSecretPresent: Boolean(process.env.SASPAY_WEBHOOK_SECRET_LIVE?.trim()),
         testWebhookSecretPresent: Boolean(process.env.SASPAY_WEBHOOK_SECRET_TEST?.trim()),
         siteUrlPresent: Boolean(process.env.NEXT_PUBLIC_SITE_URL?.trim()),
+        keyFormatError,
       };
-      if (!secretKey) {
+      if (!secretKey || keyFormatError) {
         res.json(result);
         return;
       }
@@ -6146,6 +6154,7 @@ export function createApiRouter(): express.Router {
         return;
       }
       try {
+        getConfiguredSasPaySecretKey(secretKey);
         const session = await createSasPayCheckoutSession({
           amount: 100,
           currency: 'XOF',

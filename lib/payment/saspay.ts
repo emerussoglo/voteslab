@@ -48,6 +48,26 @@ export function getSasPayMode(secretKey = process.env.SASPAY_SECRET_KEY?.trim() 
   return null;
 }
 
+export function getConfiguredSasPaySecretKey(
+  secretKey = process.env.SASPAY_SECRET_KEY?.trim() || '',
+): string {
+  if (!secretKey) throw new Error('SASPAY_SECRET_KEY est absente.');
+  if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
+    throw new Error('SASPAY_SECRET_KEY doit commencer par sk_test_ ou sk_live_.');
+  }
+  if (
+    /placeholder/i.test(secretKey) ||
+    /x{4,}/i.test(secretKey) ||
+    secretKey.includes('9g8k7j6h5g4f3d2s1a0b9c8v7n6m5l4k3j2h1g0f9e8d')
+  ) {
+    throw new Error('SASPAY_SECRET_KEY est une valeur placeholder. Remplacez-la par la clé réelle créée dans SasPay.');
+  }
+  if (!/^sk_(test|live)_[A-Za-z0-9]{32,64}$/.test(secretKey)) {
+    throw new Error('SASPAY_SECRET_KEY est incomplète ou mal formatée.');
+  }
+  return secretKey;
+}
+
 export function isSandboxWebhookSimulationAllowed(
   secretKey = process.env.SASPAY_SECRET_KEY?.trim() || '',
   configuredProvider = process.env.PAYMENT_PROVIDER,
@@ -78,7 +98,7 @@ export class SasPayApiError extends Error {
       return 'SasPay reçoit trop de demandes pour le moment. Réessayez dans quelques instants.';
     }
     if (this.status === 401) {
-      return 'La configuration SasPay est invalide. Contactez le support.';
+      return 'La clé API SasPay est invalide, expirée ou révoquée. Remplacez SASPAY_SECRET_KEY par la clé réelle du compte SasPay Live.';
     }
     return 'Le paiement est momentanément indisponible, réessayez dans un instant';
   }
@@ -201,6 +221,7 @@ export async function createSasPayCheckoutSession(
   },
   secretKey = process.env.SASPAY_SECRET_KEY || '',
 ): Promise<SasPayCheckoutSession> {
+  secretKey = getConfiguredSasPaySecretKey(secretKey);
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
     throw new Error('Montant de paiement SasPay invalide.');
   }

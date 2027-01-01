@@ -8,7 +8,7 @@ interface ChatMessage {
   id: string;
   role: 'assistant' | 'user';
   text: string;
-}
+} 
 
 const suggestions = [
   'Organiser un événement',

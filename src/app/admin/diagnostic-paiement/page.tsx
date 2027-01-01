@@ -11,6 +11,7 @@ type Diagnostic = {
   liveWebhookSecretPresent: boolean;
   testWebhookSecretPresent: boolean;
   siteUrlPresent: boolean;
+  keyFormatError: string;
 };
 
 export default function PaymentDiagnosticPage() {
@@ -50,6 +51,7 @@ export default function PaymentDiagnosticPage() {
             <dt>Mode détecté</dt><dd>{data.mode ? (data.mode === 'test' ? 'sk_test_' : 'sk_live_') : 'non détecté'}</dd>
             <dt>Statut HTTP</dt><dd>{data.httpStatus || '—'}</dd>
             <dt>Message d’erreur SasPay</dt><dd>{data.errorMessage || '—'}</dd>
+            <dt>Validation de la clé</dt><dd>{data.keyFormatError || 'OK'}</dd>
             <dt>SASPAY_WEBHOOK_SECRET_LIVE</dt><dd>{data.liveWebhookSecretPresent ? 'présente' : 'absente'}</dd>
             <dt>SASPAY_WEBHOOK_SECRET_TEST</dt><dd>{data.testWebhookSecretPresent ? 'présente' : 'absente'}</dd>
             <dt>NEXT_PUBLIC_SITE_URL</dt><dd>{data.siteUrlPresent ? 'présente' : 'absente'}</dd>

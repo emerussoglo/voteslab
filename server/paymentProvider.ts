@@ -1,5 +1,6 @@
 import { generateId, signWebhookPayload } from './crypto.ts';
 import { createSasPayCheckoutSession } from '../lib/payment/saspay.ts';
+import { getConfiguredSasPaySecretKey } from '../lib/payment/saspay.ts';
 
 export interface PaymentInitiationRequest {
   orderId: string;
@@ -87,9 +88,7 @@ export class SasPayPaymentProvider implements PaymentProvider {
 export function getPaymentProvider(): PaymentProvider {
   const secretKey = process.env.SASPAY_SECRET_KEY?.trim();
   if (secretKey) {
-    if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('sk_live_')) {
-      throw new Error('SASPAY_SECRET_KEY doit commencer par sk_test_ ou sk_live_.');
-    }
+    getConfiguredSasPaySecretKey(secretKey);
     return new SasPayPaymentProvider();
   }
   const configured = process.env.PAYMENT_PROVIDER || 'sandbox';

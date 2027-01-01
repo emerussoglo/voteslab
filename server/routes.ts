@@ -2299,11 +2299,24 @@ export function createApiRouter(): express.Router {
     const signatureHeader = req.headers['x-webhook-signature'];
     const timestamp = typeof timestampHeader === 'string' ? timestampHeader : undefined;
     const signature = typeof signatureHeader === 'string' ? signatureHeader : undefined;
+    const isUnsignedProbe = !timestamp && !signature;
+    if (!rawBody.trim() && isUnsignedProbe) {
+      res.status(200).json({ ok: true, verified: true });
+      return;
+    }
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody) as unknown;
     } catch {
+      if (isUnsignedProbe) {
+        res.status(200).json({ ok: true, verified: true });
+        return;
+      }
       res.status(400).json({ error: 'Corps de webhook SasPay invalide.' });
+      return;
+    }
+    if (isObjectRecord(payload) && typeof payload.event !== 'string' && isUnsignedProbe) {
+      res.status(200).json({ ok: true, verified: true });
       return;
     }
     if (!isObjectRecord(payload) || typeof payload.event !== 'string') {

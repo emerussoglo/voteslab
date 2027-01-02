@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { CONTACT_PHONE } from '../lib/constants.ts';
+import { PAYMENT_COUNTRIES } from '../src/lib/paymentCountries.ts';
 
 export const SITE_NAME = process.env.SITE_NAME || 'VotesLab';
 export { CONTACT_PHONE };
@@ -63,12 +64,12 @@ export function assertRuntimeSecrets(): void {
 export interface CountryConfig {
   code: string;
   name: string;
-  currency: 'XOF' | 'XAF' | 'NGN' | 'GHS';
+  currency: 'XOF' | 'XAF' | 'NGN' | 'GHS' | 'KES' | 'TZS' | 'UGX' | 'RWF' | 'MZN' | 'MWK' | 'LSL' | 'SLL' | 'ETB' | 'ZMW';
   operators: { id: string; name: string; label: string }[];
   active: boolean;
 }
 
-export const DEFAULT_COUNTRIES: CountryConfig[] = [
+const legacyCountries: CountryConfig[] = [
   {
     code: 'CI',
     name: "Côte d'Ivoire",
@@ -132,5 +133,20 @@ export const DEFAULT_COUNTRIES: CountryConfig[] = [
     active: true,
   },
 ];
+
+const currencyByCode: Record<string, CountryConfig['currency']> = {
+  CI: 'XOF', SN: 'XOF', TG: 'XOF', BJ: 'XOF', BF: 'XOF', ML: 'XOF', NE: 'XOF', GN: 'XOF',
+  CM: 'XAF', GA: 'XAF', CD: 'XAF', CG: 'XAF',
+  GH: 'GHS', NG: 'NGN', KE: 'KES', TZ: 'TZS', UG: 'UGX', RW: 'RWF',
+  MZ: 'MZN', MW: 'MWK', LS: 'LSL', SL: 'SLL', ET: 'ETB', ZM: 'ZMW',
+};
+
+export const DEFAULT_COUNTRIES: CountryConfig[] = PAYMENT_COUNTRIES.map((country) => ({
+  code: country.code,
+  name: country.name,
+  currency: currencyByCode[country.code] || 'XOF',
+  operators: legacyCountries.find((item) => item.code === country.code)?.operators || [],
+  active: true,
+}));
 
 DEFAULT_COUNTRIES.sort((a, b) => Number(b.code === 'BJ') - Number(a.code === 'BJ'));

@@ -6,6 +6,7 @@ import { Reveal } from '../components/UiHelpers';
 import { PegtopLoader } from '../components/PegtopLoader';
 import { useSessionContext } from '../components/SessionContext';
 import type { AppConfig } from '../components/PublicLayout';
+import { PAYMENT_COUNTRIES } from '../lib/paymentCountries';
 
 interface AuthMeResponse {
   user: { id: string; email: string; name: string; platform_role: string } | null;
@@ -42,6 +43,7 @@ export const AuthPage: React.FC<{
   const [resetNotice, setResetNotice] = useState('');
   const [registrationStep, setRegistrationStep] = useState<1 | 2>(1);
   const [countryMenuOpen, setCountryMenuOpen] = useState(false);
+  const [countrySearch, setCountrySearch] = useState('');
   const countryWrapRef = useRef<HTMLDivElement>(null);
   const resetCodeRefs = useRef<Array<HTMLInputElement | null>>([]);
 
@@ -148,6 +150,11 @@ export const AuthPage: React.FC<{
       operators: [],
     };
   const countryMeta = getCountryMeta(selectedCountry.code);
+  const paymentCountry = PAYMENT_COUNTRIES.find((item) => item.code === selectedCountry.code);
+  const dialCode = paymentCountry?.dial || countryMeta.dialCode;
+  const filteredCountries = config.countries.filter((item) =>
+    item.name.toLowerCase().includes(countrySearch.trim().toLowerCase()),
+  );
 
   const handleSelectCountry = (code: string) => {
     setCountry(code);
@@ -613,8 +620,17 @@ export const AuthPage: React.FC<{
                   </button>
                   {countryMenuOpen && (
                     <div className="vl-country-menu" role="listbox" aria-label="Sélectionner un pays">
-                      {config.countries.map((item) => {
+                      <input
+                        type="search"
+                        className="vl-input"
+                        placeholder="Rechercher un pays"
+                        value={countrySearch}
+                        onChange={(e) => setCountrySearch(e.target.value)}
+                        style={{ margin: 8, width: 'calc(100% - 16px)' }}
+                      />
+                      {filteredCountries.map((item) => {
                         const meta = getCountryMeta(item.code);
+                        const itemPaymentCountry = PAYMENT_COUNTRIES.find((countryItem) => countryItem.code === item.code);
                         const selected = item.code === country;
                         return (
                           <button
@@ -629,7 +645,7 @@ export const AuthPage: React.FC<{
                               <CountryFlag code={item.code} size={20} /><span>{item.name}</span>
                             </span>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                              <span className="tabular-nums" style={{ fontSize: '0.78rem', color: 'var(--text-soft)', fontWeight: 600 }}>{meta.dialCode}</span>
+                              <span className="tabular-nums" style={{ fontSize: '0.78rem', color: 'var(--text-soft)', fontWeight: 600 }}>{itemPaymentCountry?.dial || meta.dialCode}</span>
                               <span className="vl-country-currency-pill">{item.currency}</span>
                             </span>
                           </button>
@@ -643,9 +659,9 @@ export const AuthPage: React.FC<{
               <div className="vl-field">
                 <label className="vl-label">Téléphone</label>
                 <div className="vl-phone-wrap">
-                  <span className="vl-phone-prefix" title={`${selectedCountry.name} (${countryMeta.dialCode})`}>
+                  <span className="vl-phone-prefix" title={`${selectedCountry.name} (${dialCode})`}>
                     <CountryFlag code={selectedCountry.code} size={18} />
-                    <span className="tabular-nums">{countryMeta.dialCode}</span>
+                    <span className="tabular-nums">{dialCode}</span>
                   </span>
                   <input
                     type="tel"

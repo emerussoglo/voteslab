@@ -405,6 +405,7 @@ async function processConfirmedPayment(
     transactionId: string;
     reference: string;
     amounts?: SasPayTransactionAmounts;
+    status?: 'failed' | 'cancelled' | 'expired';
   },
 ) {
   const orderRes = await db.execute({ sql: `SELECT * FROM orders WHERE id = ?`, args: [orderId] });
@@ -443,12 +444,19 @@ async function processConfirmedPayment(
   const nowIso = new Date().toISOString();
 
   if (eventType === 'payment.failed') {
+    const failedStatus = payment?.status || 'failed';
     await db.execute({
       sql: `UPDATE orders
             SET status = 'failed', saspay_transaction_id = COALESCE(?, saspay_transaction_id),
-                saspay_reference = COALESCE(?, saspay_reference), saspay_status = 'FAILED'
+                saspay_reference = COALESCE(?, saspay_reference),
+                saspay_status = ?
             WHERE id = ? AND status = 'pending'`,
-      args: [payment?.transactionId ?? null, payment?.reference ?? null, orderId],
+      args: [
+        payment?.transactionId ?? null,
+        payment?.reference ?? null,
+        failedStatus === 'cancelled' ? 'CANCELLED' : failedStatus === 'expired' ? 'EXPIRED' : 'FAILED',
+        orderId,
+      ],
     });
     return { ok: true, status: 'failed' };
   }
@@ -865,10 +873,24 @@ async function reconcileSasPayOrder(order: Record<string, unknown>): Promise<voi
       return;
     }
 
-    if (
-      session.status === 'PAID' ||
-      ['SUCCESS', 'FAILED', 'CANCELLED'].includes(String(session.transaction_status || ''))
-    ) {
+    const transactionStatus = String(session.transaction_status || '');
+    if (transactionStatus === 'CANCELLED') {
+      await processConfirmedPayment(orderId, 'payment.failed', {
+        transactionId,
+        reference,
+        status: 'cancelled',
+      });
+      return;
+    }
+    if (transactionStatus === 'FAILED') {
+      await processConfirmedPayment(orderId, 'payment.failed', {
+        transactionId,
+        reference,
+        status: 'failed',
+      });
+      return;
+    }
+    if (session.status === 'PAID' || transactionStatus === 'SUCCESS') {
       const payment = await verifySasPayPayment(transactionId);
       if (payment.status === 'SUCCESS') {
         const amounts = transactionAmountsFromVerification(payment);
@@ -888,6 +910,7 @@ async function reconcileSasPayOrder(order: Record<string, unknown>): Promise<voi
         await processConfirmedPayment(orderId, 'payment.failed', {
           transactionId,
           reference: payment.reference || reference,
+          status: payment.status === 'CANCELLED' ? 'cancelled' : 'failed',
         });
         await db.execute({
           sql: `UPDATE saspay_webhook_events SET processed_at = ?
@@ -896,6 +919,7 @@ async function reconcileSasPayOrder(order: Record<string, unknown>): Promise<voi
         });
         return;
       }
+      return;
     }
   }
 
@@ -1915,11 +1939,11 @@ export function createApiRouter(): express.Router {
         return;
       }
       computedAmount = amount;
-      if (donorName.length < 2) {
+      if (!anonymous && donorName.length < 2) {
         res.status(400).json({ error: 'Le prénom et le nom du donateur sont obligatoires, même pour un don anonyme.' });
         return;
       }
-      meta = { ...meta, donorName, anonymous };
+      meta = { ...meta, donorName: anonymous ? 'Donateur anonyme' : donorName, anonymous };
     } else {
       res.status(400).json({ error: 'Type de commande invalide.' });
       return;
@@ -6144,6 +6168,31 @@ export function createApiRouter(): express.Router {
         result.errorMessage = error instanceof Error ? error.message : 'Connexion SasPay indisponible.';
       }
       res.json(result);
+    });
+
+    router.get('/admin/saspay-paid-audit', requireSuperAdmin, async (_req, res) => {
+      const result = await db.execute(`
+        SELECT o.id, o.event_id, o.type, o.amount, o.currency, o.status,
+               o.payment_provider, o.saspay_transaction_id, o.saspay_reference,
+               o.saspay_status, o.created_at, o.paid_at,
+               (SELECT COUNT(*) FROM saspay_webhook_events w
+                WHERE w.transaction_id = o.saspay_transaction_id
+                  AND w.event = 'transaction.success'
+                  AND w.processed_at IS NOT NULL) AS processed_success_count,
+               (SELECT COUNT(*) FROM transactions_ledger l WHERE l.order_id = o.id) AS ledger_count,
+               (SELECT COUNT(*) FROM donations d WHERE d.order_id = o.id) AS donation_count,
+               (SELECT COUNT(*) FROM votes v WHERE v.order_id = o.id) AS vote_count,
+               (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id) AS ticket_count
+        FROM orders o
+        WHERE o.payment_provider = 'saspay' AND o.status = 'paid'
+          AND (
+            o.saspay_transaction_id IS NULL
+            OR o.saspay_status IS NULL
+            OR o.saspay_status NOT IN ('SUCCESS', 'PAID')
+          )
+        ORDER BY o.created_at DESC
+      `);
+      res.json({ suspicious: result.rows });
     });
 
     router.post('/admin/saspay-test-session', requireSuperAdmin, async (_req, res) => {

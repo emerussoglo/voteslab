@@ -270,6 +270,7 @@ export const DonationCampaignsPanel: React.FC<{ navigate: (path: string) => void
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => void performAction(campaign.id, 'close')}>Clôturer</button>
                       ) : null}
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate(publicPath)}>Voir la page</button>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate(`/dashboard/dons/${campaign.id}`)}>Gérer</button>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => exportDonors(campaign)}>Exporter PDF</button>
                     </div>
                   </div>

@@ -62,7 +62,7 @@ export function getConfiguredSasPaySecretKey(
   ) {
     throw new Error('SASPAY_SECRET_KEY est une valeur placeholder. Remplacez-la par la clé réelle créée dans SasPay.');
   }
-  if (!/^sk_(test|live)_[A-Za-z0-9]{32,64}$/.test(secretKey)) {
+  if (!/^sk_(test|live)_[A-Za-z0-9]{20,64}$/.test(secretKey)) {
     throw new Error('SASPAY_SECRET_KEY est incomplète ou mal formatée.');
   }
   return secretKey;

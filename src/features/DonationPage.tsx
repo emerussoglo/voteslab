@@ -68,7 +68,7 @@ export const DonationPage: React.FC<{
   }, [slug]);
 
   const event = data?.campaign;
-  const donorName = `${firstName.trim()} ${lastName.trim()}`.trim();
+  const donorName = anonymous ? 'Donateur anonyme' : `${firstName.trim()} ${lastName.trim()}`.trim();
   const progress = event?.goal_amount ? Math.min(100, Math.round(Number(event.raised_amount) / Number(event.goal_amount) * 100)) : 0;
 
   const refreshCampaign = async () => {
@@ -281,9 +281,11 @@ export const DonationPage: React.FC<{
                     <input type="checkbox" checked={anonymous} onChange={(change) => setAnonymous(change.target.checked)} />
                     Faire un don anonyme
                   </label>
-                  <label className="vl-field"><span className="vl-label">Prénom</span><input className="vl-input" autoComplete="given-name" required value={firstName} onChange={(change) => setFirstName(change.target.value)} /></label>
-                  <label className="vl-field"><span className="vl-label">Nom</span><input className="vl-input" autoComplete="family-name" required value={lastName} onChange={(change) => setLastName(change.target.value)} /></label>
-                  {anonymous && <p className="text-soft">Votre nom sera conservé pour le paiement et visible par l’administration, mais affiché comme « Anonyme » publiquement et à l’organisateur.</p>}
+                  {!anonymous && <>
+                    <label className="vl-field"><span className="vl-label">Prénom</span><input className="vl-input" autoComplete="given-name" required value={firstName} onChange={(change) => setFirstName(change.target.value)} /></label>
+                    <label className="vl-field"><span className="vl-label">Nom</span><input className="vl-input" autoComplete="family-name" required value={lastName} onChange={(change) => setLastName(change.target.value)} /></label>
+                  </>}
+                  {anonymous && <p className="text-soft">Votre email ne sera pas transmis à l’organisateur.</p>}
                   <label className="vl-field"><span className="vl-label">Téléphone (facultatif)</span><input className="vl-input" type="tel" autoComplete="tel" value={phone} onChange={(change) => setPhone(change.target.value)} /></label>
                   <label className="vl-field"><span className="vl-label">Email (obligatoire)</span><input className="vl-input" type="email" autoComplete="email" required value={email} onChange={(change) => setEmail(change.target.value)} /></label>
                   {error && <p role="alert" style={{ color: 'var(--danger)' }}>{error}</p>}

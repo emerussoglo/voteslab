@@ -314,11 +314,11 @@ export const HomePage: React.FC<{
                 Voir les événements en cours
               </button>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 18 }}>
+            {/* <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 18 }}>
               {['Votes en ligne', 'Billetterie QR', 'Dons / Cagnottes'].map((label) => (
                 <span key={label} className="pill-badge" style={{ background: 'rgba(255,255,255,.08)', color: '#fff', border: '1px solid rgba(255,255,255,.16)' }}>{label}</span>
               ))}
-            </div>
+            </div> */}
           </div>
 
           <RotatingGlobe />

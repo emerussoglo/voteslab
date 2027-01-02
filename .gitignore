@@ -10,6 +10,8 @@ coverage/
 .env*
 !.env.example
 
+lib/payment/saspay.test.ts
+
 .env
 .env.local
 .env.*
